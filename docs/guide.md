@@ -6,7 +6,7 @@ One standard place for what a project tracks (todos, root-cause analyses, releas
 
 Why bother: without it, an agent starts every session knowing nothing about your backlog, your release state or where your docs are. With it, the agent asks the workspace, and the rules you set (a todo cannot be tested until it has a changelog entry) apply to the agent as much as to you.
 
-**Status: early (pre-release).** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Not yet: plugins, inbound messages, session hooks for agents other than Claude Code, sprints. It is MIT licensed, but not on PyPI yet, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
+**Status: alpha (0.1.0a1), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Not yet: plugins, inbound messages, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
 
 ## The web UI
 
@@ -19,11 +19,11 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started
 **1. Install**
 
 ```sh
-uv tool install "keelhq[mcp] @ git+https://github.com/Eganathan/keel.git"
+uv tool install --prerelease allow "keelhq[mcp]"
 keel --version
 ```
 
-To update later, run the same command with `--force`. To try it without installing, put `uvx --from "keelhq[mcp] @ git+https://github.com/Eganathan/keel.git"` in front of any `keel` command below.
+`--prerelease allow` is needed while Keel is an alpha (with pip: `pip install --pre "keelhq[mcp]"`). To update later, run the same command with `--force`. To try it without installing, put `uvx --prerelease allow --from "keelhq[mcp]"` in front of any `keel` command below.
 
 **2. Create a workspace in your project**
 

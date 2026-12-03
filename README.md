@@ -4,7 +4,7 @@
 
 Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidden `.keel` folder next to your projects. You work mainly through your AI agent (Claude Code first; Codex and Gemini CLI too), and in a web page when you want to look around. The agent works through the same data, so it starts every session knowing what is in flight, instead of knowing nothing.
 
-> **Status: early.** It works and is tested, but it is not on PyPI yet, and some features are still missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying, not yet for depending on.
+> **Status: alpha (0.1.0a1), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is a first alpha: data formats may still change between alphas, and some features are still missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
 
 ## What you get
 
@@ -27,11 +27,11 @@ Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidd
 ## Install
 
 ```sh
-uv tool install "keelhq[mcp] @ git+https://github.com/Eganathan/keel.git"
+uv tool install --prerelease allow "keelhq[mcp]"
 keel --version
 ```
 
-To update later, run the same command with `--force`.
+`--prerelease allow` is needed while Keel is an alpha (with pip: `pip install --pre "keelhq[mcp]"`). To try it without installing: `uvx --prerelease allow --from "keelhq[mcp]" keel --version`. To update later, run the install command again with `--force`.
 
 ## Quick start
 
@@ -139,7 +139,7 @@ Everything, with options and examples, is in the [full guide](docs/guide.md).
 - **No inbound messages** (replying in Telegram to drive a session), no plugins, no sprints with carry-over.
 - **The doctor repairs only two things** (leftover temp files, `local/` not git-ignored), always with a backup you can undo. Anything else it only reports.
 - **Only Claude Code gets the session hook.** Other agents are told to call `briefing` first, which is less reliable.
-- **No PyPI release yet.** Keel is MIT licensed (see [`LICENSE`](LICENSE)).
+- **It is an alpha.** Data formats (`schema_version` 0) may change between alphas. Keel is MIT licensed (see [`LICENSE`](LICENSE)); changes are listed in the [changelog](CHANGELOG.md).
 
 ## Learn more
 

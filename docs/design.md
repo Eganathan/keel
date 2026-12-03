@@ -128,7 +128,7 @@ After those: connectors, sprints, the plugin loader, agent adapters, richer UI.
 
 ## Before this goes public
 
-Done: the licence is MIT (`LICENSE`) and the employer's approval has been received. Still to do: run a name search (GitHub, npm, domains, trademarks). Start the public repository without any private history. Pin third-party CI actions to commit SHAs. Add a contact to `SECURITY.md`. Use fake data only in examples.
+Done: the licence is MIT (`LICENSE`), the employer's approval has been received, the repository has no private history, third-party CI actions are pinned to commit SHAs, `SECURITY.md` points to GitHub private vulnerability reporting, examples use fake data only, and 0.1.0a1 is published on PyPI as `keelhq`. Still to do: the trademark and domain part of the name search (GitHub and PyPI are done).
 
 ## Open questions
 

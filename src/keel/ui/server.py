@@ -138,11 +138,7 @@ def api_call(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any
 
 def _mcp_commands(root: Path) -> dict[str, str]:
     path = shlex.quote(str(root))
-    runner = (
-        "keel"
-        if shutil.which("keel")
-        else 'uvx --from "keelhq[mcp] @ git+https://github.com/Eganathan/keel.git" keel'
-    )
+    runner = "keel" if shutil.which("keel") else 'uvx --prerelease allow --from "keelhq[mcp]" keel'
     return {
         "claude": f"claude mcp add keel -- {runner} mcp --workspace {path}",
         "generic": f"{runner} mcp --workspace {path}",
