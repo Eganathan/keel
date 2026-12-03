@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from keel import __version__
+from keel.doctor import diagnose
 from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.importers import (
     ImportReport,
@@ -26,18 +27,23 @@ from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 
 
-def _resolve_workspace(path: str | None) -> Workspace:
+def _workspace_folder(path: str | None) -> Path:
+    """The workspace folder a command should use, without opening (and so without validating) it."""
     given = path or os.environ.get("KEEL_WORKSPACE")
     if given:
         base = Path(given)
         for candidate in (base, base / ".keel"):
             if (candidate / Workspace.CONFIG).is_file():
-                return Workspace.open(candidate)
+                return candidate
         raise NotFoundError(f"{base} is not a Keel workspace (no {Workspace.CONFIG})")
     found = find_workspace(Path.cwd())
     if found is None:
         raise NotFoundError("no Keel workspace here or above: run `keel init` or pass --workspace")
-    return Workspace.open(found)
+    return found
+
+
+def _resolve_workspace(path: str | None) -> Workspace:
+    return Workspace.open(_workspace_folder(path))
 
 
 def _common() -> argparse.ArgumentParser:
@@ -170,6 +176,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="KEY[=FIELD]",
         help="copy a key into a field",
     )
+
+    doctor = commands.add_parser(
+        "doctor", parents=[common, readable], help="check the workspace files for problems"
+    )
+    doctor.add_argument("--strict", action="store_true", help="exit 1 on warnings as well")
 
     mcp = commands.add_parser(
         "mcp", parents=[common], help="run the MCP server on stdio (needs keelhq[mcp])"
@@ -328,6 +339,25 @@ def _cmd_delete(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    report = diagnose(_workspace_folder(args.workspace))
+
+    def render(data: dict[str, Any]) -> list[str]:
+        lines = [
+            f"{f['severity']:<7} {f['code']:<12} {f['where'] or '(workspace)'}: {f['message']}"
+            for f in data["findings"]
+        ]
+        counts = data["counts"]
+        lines.append(
+            f"{counts['collections']} collections, {counts['items']} items, {counts['workflows']} "
+            f"workflows: {data['errors']} errors, {data['warnings']} warnings"
+        )
+        return lines
+
+    _emit(report.to_document(), args.json, render)
+    return 0 if report.ok and not (args.strict and report.warnings) else 1
+
+
 def _cmd_mcp(args: argparse.Namespace) -> int:
     try:
         from keel.mcp_server import run
@@ -395,6 +425,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "import": _cmd_import,
     "delete": _cmd_delete,
     "mcp": _cmd_mcp,
+    "doctor": _cmd_doctor,
 }
 
 

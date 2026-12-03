@@ -67,7 +67,7 @@ A workspace lives in a hidden `.keel/` folder at the project root by default; `f
 
 ## MCP in M2 (as built)
 
-`keel mcp --workspace <folder> [--read-only]` serves ten tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `local/audit.jsonl` inside the workspace, without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
+`keel mcp --workspace <folder> [--read-only]` serves eleven tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `local/audit.jsonl` inside the workspace, without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
 
 ## Secrets and the model
 
@@ -118,8 +118,8 @@ Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plu
 | M0 | Scaffold, CI, secret scan, first schemas, contract tests (done) |
 | M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
 | M1b | Workflows and rules: states, moves, Definition-of-Done style rules; todos, RCAs, releases and a changelog as collections with workflows (done; sprints and their carry-over come later) |
-| M2 | MCP server: generic read and write tools, safety tiers and guards (done: ten tools, no delete, audit log) |
-| M3 | `doctor`: schema checks, route and tool probes, drift check, safe repairs with rollback |
+| M2 | MCP server: generic read and write tools, safety tiers and guards (done: no delete, audit log; ten tools, the doctor made it eleven) |
+| M3 | `doctor`: file checks (done, read-only: `keel doctor` and the `doctor` tool); route and tool probes, drift check, safe repairs with rollback later |
 | M4 | CLI: `keel init`, presets |
 | M5 | Minimal UI on the same core |
 
@@ -132,3 +132,13 @@ Choose a licence (MIT or Apache-2.0). Get written approval from any employer who
 ## Open questions
 
 Which modules are core and which optional; the plugin discovery and trust model; the exact workflow and rule schemas (M1); whether a shared team mode is ever needed.
+
+## Doctor, first version (as built)
+
+`keel doctor` (and the read-only `doctor` MCP tool) reads every file of a workspace on its own and reports findings instead of stopping at the first bad file; it never writes. Each finding has a severity, a code, the file, and a value-free message.
+
+- **Errors** (exit code 1): missing or invalid JSON, schema violations, an id that does not match its file or folder, an item that does not fit its collection (unknown field, wrong type, missing required field), a bad `url` or `last_verified`, a state outside the workflow, a missing parent, a parent cycle, a collection naming a missing workflow, a workflow with unknown states or rules naming a missing collection or field.
+- **Warnings** (exit 0, or 1 with `--strict`): a state unreachable from the initial state, an `env:` secret whose variable is not set (the variable's name only), a `keychain:` reference (not supported yet), an item `path` that does not exist (relative to the project folder, the parent of `.keel`), leftover temporary files from an interrupted write.
+- `Workspace.list_collections` and `list_items` take `skip_invalid=True`, so the secret scrubber and the MCP server still start on a damaged workspace and the doctor can be run through an agent.
+
+Not yet: repairs (`--fix` with backups), route and tool probes, drift check of the core files, migrations.

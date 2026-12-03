@@ -9,7 +9,7 @@ The schemas here are the contract. Code implements them; contract tests in `test
 | `schemas/config.schema.json` | Workspace configuration: projects, modules, connectors, safety policy |
 | `schemas/workflow.schema.json` | States, allowed moves and the rules (`require_field`, `require_related`) a move must satisfy |
 | `schemas/tool.schema.json` | One MCP tool: name, agent-facing description, tier, hints and input schema |
-| `mcp/*.json` | The ten tools of the MCP server (the server registers its tools from these files) |
+| `mcp/*.json` | The tools of the MCP server (the server registers its tools from these files) |
 | `examples/` | Valid and invalid documents the tests use. Fake data only. |
 
 ## Conventions

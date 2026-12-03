@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from keel.errors import ConflictError, NotFoundError, ValidationError
+from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.model import SCHEMA_VERSION, Collection, FieldValue, Item
 from keel.secrets import SecretRef
 from keel.spec import validate
@@ -192,15 +192,22 @@ class Workspace:
         validate("collection", document)
         return Collection.from_document(document)
 
-    def list_collections(self) -> list[Collection]:
+    def list_collections(self, *, skip_invalid: bool = False) -> list[Collection]:
+        """All collections. With `skip_invalid`, a collection whose files are broken is left out
+        instead of raising (for callers that must keep working on a damaged workspace)."""
         base = self.root / "collections"
         if not base.is_dir():
             return []
-        return [
-            self.get_collection(entry.name)
-            for entry in sorted(base.iterdir())
-            if (entry / "collection.json").is_file()
-        ]
+        found: list[Collection] = []
+        for entry in sorted(base.iterdir()):
+            if not (entry / "collection.json").is_file():
+                continue
+            try:
+                found.append(self.get_collection(entry.name))
+            except KeelError:
+                if not skip_invalid:
+                    raise
+        return found
 
     # -- workflows ------------------------------------------------------------------------------------
 
@@ -254,13 +261,21 @@ class Workspace:
             raise ValidationError(f"{path.name} is invalid", error.problems) from error
         return Item.from_document(document)
 
-    def list_items(self, collection_id: str) -> list[Item]:
+    def list_items(self, collection_id: str, *, skip_invalid: bool = False) -> list[Item]:
+        """All items of a collection. With `skip_invalid`, a broken item file is left out instead of raising."""
         self.get_collection(collection_id)
         directory = self._collection_dir(collection_id) / "items"
         if not directory.is_dir():
             return []
         paths = sorted(p for p in directory.glob("*.json") if not p.name.startswith(_TMP_PREFIX))
-        return [self._read_item(p) for p in paths]
+        items: list[Item] = []
+        for path in paths:
+            try:
+                items.append(self._read_item(path))
+            except KeelError:
+                if not skip_invalid:
+                    raise
+        return items
 
     def get_item(self, collection_id: str, item_id: str) -> Item:
         path = self._item_path(collection_id, item_id)

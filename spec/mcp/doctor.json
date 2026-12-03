@@ -1,0 +1,17 @@
+{
+  "name": "doctor",
+  "description": "Check the workspace's files for problems and report them without changing anything: invalid or mismatched files, items that do not fit their collection, missing parents, parent cycles, states outside a workflow, unreachable workflow states, unset secret variables (by name only), missing linked files and leftover temporary files. Run it after an import or a manual edit.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

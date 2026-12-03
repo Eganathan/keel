@@ -35,8 +35,8 @@ class Scrubber:
     def refresh(self) -> None:
         """Re-read which secrets the workspace refers to. Call after a change that may add a reference."""
         names: set[str] = set()
-        for collection in self._workspace.list_collections():
-            for item in self._workspace.list_items(collection.id):
+        for collection in self._workspace.list_collections(skip_invalid=True):
+            for item in self._workspace.list_items(collection.id, skip_invalid=True):
                 names.update(
                     v.name
                     for v in item.fields.values()

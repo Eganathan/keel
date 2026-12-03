@@ -2,7 +2,7 @@
 
 A solid base for agent-ready project workspaces. Keel gives a team one standard place for what it tracks (todos, root-cause analyses, releases, docs, links, scripts, projects, notes, and any category you define), an MCP server so AI agents such as Claude, Codex or Gemini CLI can read and update it, and a `doctor` that keeps it healthy.
 
-**Status: M2 plus a command line and importers.** No UI, doctor or connectors yet. The specification and the contract tests come first; the code that satisfies them follows milestone by milestone. Licence: not chosen yet. Do not publish.
+**Status: M2 plus a command line, importers and a first doctor.** No UI or connectors yet. The specification and the contract tests come first; the code that satisfies them follows milestone by milestone. Licence: not chosen yet. Do not publish.
 
 ## What works today
 
@@ -24,7 +24,7 @@ A Python API for a workspace of collections and items (`keel.store.Workspace`, `
 | M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
 | M1b | Workflows and rules; todos, RCAs, releases and a changelog built on them (done; sprints later) |
 | M2 | MCP server: generic read and write tools, safety tiers and guards (done; no delete tool yet) |
-| M3 | `keel doctor`: schema checks, route and tool probes, drift check, repairs with rollback |
+| M3 | `keel doctor`: file checks (first version done, read-only); route and tool probes, drift check and repairs with rollback later |
 | M4 | CLI: `keel init`, presets (first version done: init, read, add, move, delete, import) |
 | M5 | Minimal UI on the same core |
 
@@ -41,6 +41,7 @@ keel move todos fix-login in-progress
 keel list todos --state in-progress
 keel search login
 keel context                         # what the workspace holds
+keel doctor                          # check the files; exit 1 on errors (--strict: on warnings too)
 keel delete todos fix-login --yes    # people only: agents have no delete tool
 ```
 
@@ -66,7 +67,7 @@ keel mcp --workspace /path/to/workspace --read-only  # read and search only
 
 In Claude Code: `claude mcp add keel -- keel mcp --workspace /path/to/workspace`. Codex and Gemini CLI also read MCP servers from their own settings; check each tool's current documentation for the exact syntax.
 
-The ten tools (`spec/mcp/`): `get_context` (call it first), `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, and the write tools `add_collection`, `add_item`, `update_item`, `move_item`. Secret fields are always shown masked and are stored only as references. Every result and error is scrubbed of secret values, and each write call is recorded in `<workspace>/local/audit.jsonl` (tool, target, outcome, never a value). There is no delete tool yet: an agent can move an item to a final state, and deleting stays a person's action.
+The eleven tools (`spec/mcp/`): `get_context` (call it first), `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor` (read-only health check), and the write tools `add_collection`, `add_item`, `update_item`, `move_item`. Secret fields are always shown masked and are stored only as references. Every result and error is scrubbed of secret values, and each write call is recorded in `<workspace>/local/audit.jsonl` (tool, target, outcome, never a value). There is no delete tool yet: an agent can move an item to a final state, and deleting stays a person's action.
 
 ## Develop
 

@@ -19,6 +19,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from keel.doctor import diagnose
 from keel.errors import KeelError
 from keel.model import Collection, Item
 from keel.scrub import Scrubber
@@ -204,6 +205,9 @@ class Toolbox:
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
         return item_view(self.workspace.get_item(collection.id, args["id"]), collection)
+
+    def _tool_doctor(self, _: dict[str, Any]) -> dict[str, Any]:
+        return diagnose(self.workspace.root).to_document()
 
     def _tool_search(self, args: dict[str, Any]) -> dict[str, Any]:
         hits = search(
