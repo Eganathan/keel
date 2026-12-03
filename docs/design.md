@@ -119,7 +119,7 @@ Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plu
 | M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
 | M1b | Workflows and rules: states, moves, Definition-of-Done style rules; todos, RCAs, releases and a changelog as collections with workflows (done; sprints and their carry-over come later) |
 | M2 | MCP server: generic read and write tools, safety tiers and guards (done: no delete, audit log; ten tools, the doctor made it eleven) |
-| M3 | `doctor`: file checks (done, read-only: `keel doctor` and the `doctor` tool); route and tool probes, drift check, safe repairs with rollback later |
+| M3 | `doctor`: file checks (read-only: `keel doctor` and the `doctor` tool), probes, drift check, safe repairs with undo (all done) |
 | M4 | CLI: `keel init`, presets |
 | M5 | Minimal UI on the same core |
 
@@ -127,7 +127,7 @@ After those: connectors, sprints, the plugin loader, agent adapters, richer UI.
 
 ## Before this goes public
 
-Choose a licence (MIT or Apache-2.0). Get written approval from any employer whose work the project builds on. Run a name search (GitHub, npm, domains, trademarks). Start the public repository without any private history. Pin third-party CI actions to commit SHAs. Add a contact to `SECURITY.md`. Use fake data only in examples.
+Done: the licence is MIT (`LICENSE`) and the employer's approval has been received. Still to do: run a name search (GitHub, npm, domains, trademarks). Start the public repository without any private history. Pin third-party CI actions to commit SHAs. Add a contact to `SECURITY.md`. Use fake data only in examples.
 
 ## Open questions
 
@@ -138,10 +138,15 @@ Which modules are core and which optional; the plugin discovery and trust model;
 `keel doctor` (and the read-only `doctor` MCP tool) reads every file of a workspace on its own and reports findings instead of stopping at the first bad file; it never writes. Each finding has a severity, a code, the file, and a value-free message.
 
 - **Errors** (exit code 1): missing or invalid JSON, schema violations, an id that does not match its file or folder, an item that does not fit its collection (unknown field, wrong type, missing required field), a bad `url` or `last_verified`, a state outside the workflow, a missing parent, a parent cycle, a collection naming a missing workflow, a workflow with unknown states or rules naming a missing collection or field.
-- **Warnings** (exit 0, or 1 with `--strict`): a state unreachable from the initial state, an `env:` secret whose variable is not set (the variable's name only), a `keychain:` reference (not supported yet), an item `path` that does not exist (relative to the project folder, the parent of `.keel`), leftover temporary files from an interrupted write.
+- **Warnings** (exit 0, or 1 with `--strict`): a state unreachable from the initial state, an `env:` secret whose variable is not set (the variable's name only), a `keychain:` reference whose entry is not found (the entry's name only), an item `path` that does not exist (relative to the project folder, the parent of `.keel`), leftover temporary files from an interrupted write.
 - `Workspace.list_collections` and `list_items` take `skip_invalid=True`, so the secret scrubber and the MCP server still start on a damaged workspace and the doctor can be run through an agent.
 
-Not yet: repairs (`--fix` with backups), route and tool probes, drift check of the core files, migrations.
+### Deeper checks and repairs (as built, `keel.health`)
+
+- `keel doctor --deep` adds **probes** (every read tool is called once, as an agent would; a failure is an error, a call over 2 seconds a warning) and a **drift check** (the installed package's files are compared with the hashes recorded at install; edited or missing files give one "modified core" warning that points to the workspace or an `overrides/` folder; a source checkout has nothing to compare and reports nothing).
+- `keel doctor --fix` makes the only repairs judged safe and mechanical: leftover `.tmp-` files from an interrupted write are **moved** (never deleted) into `local/repair-backup/<time>/`, and `local/` is added to `.gitignore`. A manifest records each step, and `keel doctor --undo` puts everything back (it refuses if a moved file's place has been taken). Items, collections and workflows are never touched.
+
+Not yet: migrations, and repairs beyond those two.
 
 ## Agent instructions (as built)
 
@@ -189,4 +194,4 @@ Access: the server prints a link with a one-time session token; the first reques
 
 API: `GET /api/state`, `/api/setup/status`, `/api/setup/discover`, `/api/setup/agent?what=`, `/api/help[/name]`; `POST /api/call` (any tool the toolbox offers), `/api/setup/init`, `/api/setup/discover` (registers only folders `discover` itself found), `/api/setup/agent` (writes the previewed files). Errors become 404 (not found), 409 (conflict, including a settings file the setup refuses to overwrite) or 400 with a message.
 
-Pages: first-run welcome (creates `.keel`), Home (briefing, project picker, onboarding card), collection and item pages (read-only), Setup (workspace, projects, agent files with diffs, MCP command, doctor) and Help (six pages shipped in the package). Next: add, edit, move and delete with confirmation, the connectors page (secrets as environment names by default, with an opt-in local `.env`), reports, an RSS reader, sprints, sidebar rename and reorder.
+Pages: first-run welcome (creates `.keel`), Home (briefing, project picker, onboarding card), collection and item pages (add, edit, move, delete with confirmation, docs, import), Connectors (add or replace a connector with a secret given as an environment variable or keychain entry name, the master switch, remove, and a send form that shows the preview in confirm mode), Reports (make a PDF from Markdown, open it, send it), Setup (workspace, projects, agent files with diffs, MCP command, doctor) and Help (six pages shipped in the package). API additions: `GET /api/connectors`, `/api/reports`, `/report/<name>.pdf` (a PDF in the reports folder by exact name only); `POST /api/connectors/save`, `/remove`, `/outbound`. Next: an RSS reader, sprints, sidebar rename and reorder.

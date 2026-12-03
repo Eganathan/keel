@@ -29,7 +29,7 @@ from keel.connectors import (
     MAX_TEXT,
     load_connectors,
     resolve_target,
-    secret_variable,
+    secret_ready,
     send_cliq,
     send_email,
     send_telegram,
@@ -296,8 +296,7 @@ class Toolbox:
                     "name": name,
                     "kind": connector["kind"],
                     "targets": targets(connector),
-                    "ready": secret_variable(connector) is None
-                    or bool(os.environ.get(secret_variable(connector) or "")),
+                    "ready": secret_ready(connector),
                 }
                 for name, connector in sorted(settings["connectors"].items())
             ],
@@ -412,6 +411,8 @@ class Toolbox:
             )
         reference = connector.get("secret_ref")
         secret = resolve(SecretRef.parse(reference)) if reference else None
+        if secret:
+            self._scrubber.learn(secret)
         if connector["kind"] == "telegram":
             chunks = send_telegram(connector, secret or "", address, text, attachment)
         elif connector["kind"] == "cliq":

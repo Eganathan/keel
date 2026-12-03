@@ -188,13 +188,6 @@ def test_an_unset_secret_variable_is_a_warning_naming_only_the_variable(
     assert report.findings == []
 
 
-def test_a_keychain_reference_is_reported_as_unsupported(workspace: Workspace) -> None:
-    workspace.add_item(
-        make_item(fields={"email": "a@example.com", "password": SecretRef("keychain", "pw")})
-    )
-    assert "not supported" in only(diagnose(workspace.root, NO_ENV).findings, "secret").message
-
-
 def test_a_path_that_does_not_exist_is_a_warning(tmp_path: Path) -> None:
     project = tmp_path / "project"
     ws = Workspace.init(project / ".keel", "T")

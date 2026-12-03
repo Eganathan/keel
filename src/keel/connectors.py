@@ -10,11 +10,13 @@ traffic with its own certificate (common at companies) works once that certifica
 from __future__ import annotations
 
 import json
+import os
 import smtplib
 import ssl
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from urllib.parse import urlparse
 import truststore
 
 from keel.errors import KeelError, NotFoundError, ValidationError
+from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
 from keel.store import _write_json
 
@@ -69,9 +72,25 @@ def save_connectors(root: Path, document: dict[str, Any]) -> None:
 
 
 def secret_variable(connector: dict[str, Any]) -> str | None:
-    """The environment variable that holds a connector's secret, or None for a relay that needs none."""
+    """The environment variable that holds a connector's secret, or None (a keychain entry, or no secret)."""
     reference = connector.get("secret_ref")
-    return None if reference is None else str(reference).split(":", 1)[1]
+    if reference is None:
+        return None
+    ref = SecretRef.parse(str(reference))
+    return ref.name if ref.scheme == "env" else None
+
+
+def secret_ready(connector: dict[str, Any], environ: Mapping[str, str] | None = None) -> bool:
+    """Whether a connector's secret can be found: no secret needed, the variable is set, or the entry exists.
+
+    A keychain entry is only checked for, never read, so asking never shows an access dialog."""
+    reference = connector.get("secret_ref")
+    if reference is None:
+        return True
+    ref = SecretRef.parse(str(reference))
+    if ref.scheme == "keychain":
+        return keychain_has(ref.name)
+    return bool((os.environ if environ is None else environ).get(ref.name))
 
 
 def targets(connector: dict[str, Any]) -> list[str]:

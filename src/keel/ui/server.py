@@ -24,25 +24,37 @@ from urllib.parse import parse_qs, urlparse
 
 from keel import __version__
 from keel.agents import plan_agent_files, write_plans
+from keel.connectors import (
+    load_connectors,
+    save_connectors,
+    secret_ready,
+    secret_variable,
+    targets,
+)
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError
-from keel.importers import run_import
+from keel.importers import checklist_items, docs_items, run_import
 from keel.minimd import to_html
 from keel.presets import install_tracker
 from keel.projects import PROJECTS, project_dir
+from keel.report import reports_dir
+from keel.secrets import SecretRef
 from keel.store import Workspace
-from keel.tools import Toolbox, ToolError
+from keel.tools import Audit, Toolbox, ToolError
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
 MAX_BODY = 1_000_000
+MAX_DOC = 500_000
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
 }
 AGENT_CHOICES = {"skill", "agents-md", "hooks", "all"}
+REPORT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$")
+OUTBOUND_MODES = {"off", "confirm", "on"}
 _LOCK = threading.Lock()  # a workspace has one writer at a time
 
 
@@ -88,6 +100,7 @@ def api_state(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]
         "folder": str(state.create_in),
         "workspace": None,
         "collections": [],
+        "workflows": [],
     }
     if state.exists:
         ws = state.workspace()
@@ -96,7 +109,9 @@ def api_state(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]
             "root": str(ws.root),
             "project_dir": str(project_dir(ws)),
         }
-        info["collections"] = Toolbox(ws, client="ui").call("get_context")["collections"]
+        context = Toolbox(ws, client="ui").call("get_context")
+        info["collections"] = context["collections"]
+        info["workflows"] = context["workflows"]
     return info
 
 
@@ -234,15 +249,264 @@ def api_help_page(name: str) -> dict[str, Any]:
     return {"name": name, "title": _help_title(text, name), "html": to_html(text)}
 
 
+def api_delete(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """Delete an item. Only people can: agents have no delete tool. The page asks for confirmation first."""
+    workspace = state.workspace()
+    collection, item = str(body.get("collection", "")), str(body.get("id", ""))
+    audit = Audit(workspace.root / "local" / "audit.jsonl")
+    try:
+        deleted = workspace.delete_item(collection, item, cascade=bool(body.get("cascade")))
+    except KeelError:
+        audit.record("delete_item", False, collection, item, "ui")
+        raise
+    audit.record("delete_item", True, collection, item, "ui")
+    return {"deleted": deleted}
+
+
+def _doc_file(workspace: Workspace, collection: str, item_id: str) -> Path:
+    """The Markdown file an item points at, only if it lies inside the workspace's own docs folder."""
+    item = workspace.get_item(collection, item_id)
+    if item.path is None:
+        raise ApiError(404, "this item has no file")
+    target = (project_dir(workspace) / item.path).resolve()
+    if not target.is_relative_to((workspace.root / "docs").resolve()) or target.suffix != ".md":
+        raise ApiError(404, "this item's file is not a Keel doc")
+    return target
+
+
+def api_doc(state: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    workspace = state.workspace()
+    target = _doc_file(
+        workspace, (query.get("collection") or [""])[0], (query.get("id") or [""])[0]
+    )
+    if not target.is_file():
+        raise ApiError(404, "the file does not exist yet")
+    text = target.read_text(encoding="utf-8")
+    return {"markdown": text, "html": to_html(text)}
+
+
+def api_doc_save(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    workspace = state.workspace()
+    target = _doc_file(workspace, str(body.get("collection", "")), str(body.get("id", "")))
+    text = body.get("markdown")
+    if not isinstance(text, str) or len(text) > MAX_DOC:
+        raise ApiError(400, "markdown must be text of at most 500 KB")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".tmp-{target.name}")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(target)
+    Audit(workspace.root / "local" / "audit.jsonl").record(
+        "save_doc", True, str(body.get("collection")), str(body.get("id")), "ui"
+    )
+    return {"html": to_html(text)}
+
+
+def _inside_project(workspace: Workspace, text: Any) -> Path:
+    """A path the person typed, resolved against the project folder and kept inside it."""
+    base = project_dir(workspace).resolve()
+    target = (base / str(text or "")).resolve()
+    if not text or not target.is_relative_to(base):
+        raise ApiError(400, "choose a file or folder inside the project folder")
+    if not target.exists():
+        raise ApiError(404, "that path does not exist")
+    return target
+
+
+def api_import(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """Bring a Markdown checklist or a folder of Markdown files into a collection. A dry run unless `apply`."""
+    workspace = state.workspace()
+    collection = str(body.get("collection", ""))
+    workspace.get_collection(collection)
+    target = _inside_project(workspace, body.get("path"))
+    kind = body.get("kind")
+    try:
+        if kind == "checklist":
+            if not target.is_file():
+                raise ApiError(400, "a checklist is a file")
+            candidates = checklist_items(
+                workspace, target, collection, project=body.get("project") or None
+            )
+        elif kind == "docs":
+            if not target.is_dir():
+                raise ApiError(400, "docs are imported from a folder")
+            candidates = docs_items(target, collection, root=project_dir(workspace).resolve())
+        else:
+            raise ApiError(400, "kind must be checklist or docs")
+    except (
+        ValueError,
+        UnicodeDecodeError,
+    ) as error:  # a link that leaves the folder, or a binary file
+        raise ApiError(400, "that file or folder cannot be imported") from error
+    apply = bool(body.get("apply"))
+    report = run_import(
+        workspace, collection, candidates, apply=apply, overwrite=bool(body.get("overwrite"))
+    )
+    if apply:
+        Audit(workspace.root / "local" / "audit.jsonl").record(
+            "import", not report.problems, collection, None, "ui"
+        )
+    return {
+        "applied": report.applied,
+        "created": report.created,
+        "updated": report.updated,
+        "unchanged": report.unchanged,
+        "skipped": report.skipped,
+        "problems": report.problems,
+    }
+
+
+# -- connectors and reports ----------------------------------------------------------------------------------
+
+
+def _audit(workspace: Workspace, tool: str, ok: bool, connector: str | None = None) -> None:
+    Audit(workspace.root / "local" / "audit.jsonl").record(tool, ok, connector, None, "ui")
+
+
+def api_connectors(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """The connectors as the page may show them: names, kinds, the names of targets and of the variable that
+    holds the secret. Never a chat id, an address or a value."""
+    settings = load_connectors(state.workspace().root)
+    rows = []
+    for name, connector in sorted(settings["connectors"].items()):
+        rows.append(
+            {
+                "name": name,
+                "kind": connector["kind"],
+                "targets": targets(connector),
+                "secret": connector.get("secret_ref"),
+                "secret_env": secret_variable(connector),
+                "ready": secret_ready(connector),
+            }
+        )
+    return {"outbound": settings["outbound"], "connectors": rows}
+
+
+def _text(body: dict[str, Any], key: str) -> str:
+    value = body.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ApiError(400, f"{key} is required")
+    return value.strip()
+
+
+def _secret_ref(body: dict[str, Any]) -> str | None:
+    """`env:NAME` or `keychain:NAME` from the form, or None. Only a name, never a value; one place only."""
+    variable, entry = body.get("secret_env"), body.get("secret_keychain")
+    if variable and entry:
+        raise ApiError(400, "give an environment variable or a keychain entry, not both")
+    if entry:
+        return str(SecretRef("keychain", _text(body, "secret_keychain")))
+    return f"env:{_text(body, 'secret_env')}" if variable else None
+
+
+def _connector_from(body: dict[str, Any]) -> dict[str, Any]:
+    kind = body.get("kind")
+    wanted = body.get("targets") or {}
+    if not isinstance(wanted, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in wanted.items()
+    ):
+        raise ApiError(400, "targets must be names with their ids or addresses")
+    secret = _secret_ref(body)
+    if kind == "telegram":
+        return {"kind": kind, "secret_ref": secret or _text(body, "secret_env"), "chats": wanted}
+    if kind == "cliq":
+        return {"kind": kind, "secret_ref": secret or _text(body, "secret_env")}
+    if kind == "email":
+        connector: dict[str, Any] = {
+            "kind": kind,
+            "host": _text(body, "host"),
+            "from": _text(body, "sender"),
+            "security": body.get("security") or "starttls",
+            "recipients": wanted,
+        }
+        if body.get("port"):
+            connector["port"] = body["port"]
+        if body.get("username"):
+            connector["username"] = body["username"]
+        if secret:
+            connector["secret_ref"] = secret
+        return connector
+    raise ApiError(400, "kind must be telegram, cliq or email")
+
+
+def api_connector_save(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    workspace = state.workspace()
+    name = _text(body, "name")
+    settings = load_connectors(workspace.root)
+    settings["connectors"][name] = _connector_from(body)
+    try:
+        save_connectors(workspace.root, settings)  # validates the whole file against its schema
+    except KeelError:
+        _audit(workspace, "connector_save", False, name)
+        raise
+    _audit(workspace, "connector_save", True, name)
+    return {"ok": True}
+
+
+def api_connector_remove(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    workspace = state.workspace()
+    name = _text(body, "name")
+    settings = load_connectors(workspace.root)
+    if name not in settings["connectors"]:
+        raise NotFoundError("there is no connector with that name")
+    del settings["connectors"][name]
+    save_connectors(workspace.root, settings)
+    _audit(workspace, "connector_remove", True, name)
+    return {"ok": True}
+
+
+def api_outbound(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    workspace = state.workspace()
+    mode = body.get("mode")
+    if mode not in OUTBOUND_MODES:
+        raise ApiError(400, "mode must be off, confirm or on")
+    settings = load_connectors(workspace.root)
+    settings["outbound"] = mode
+    save_connectors(workspace.root, settings)
+    _audit(workspace, "connector_outbound", True)
+    return {"outbound": mode}
+
+
+def api_reports(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    folder = reports_dir(state.workspace().root)
+    found = (
+        sorted(p for p in folder.iterdir() if p.is_file() and REPORT_NAME.match(p.name))
+        if folder.is_dir()
+        else []
+    )
+    return {
+        "reports": [
+            {"name": p.name, "bytes": p.stat().st_size, "modified": int(p.stat().st_mtime)}
+            for p in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+        ]
+    }
+
+
+def report_file(state: State, name: str) -> Path | None:
+    """A PDF in the reports folder, by exact name; anything else (a path, a dot-file, another type) is None."""
+    if not state.exists or not REPORT_NAME.match(name):
+        return None
+    path = reports_dir(state.folder) / name
+    return path if path.is_file() and not path.is_symlink() else None
+
+
 GET_ROUTES = {
     "/api/state": api_state,
     "/api/setup/status": api_status,
     "/api/setup/discover": api_discover,
     "/api/setup/agent": api_agent_preview,
     "/api/help": api_help_list,
+    "/api/doc": api_doc,
+    "/api/connectors": api_connectors,
+    "/api/reports": api_reports,
 }
 POST_ROUTES = {
     "/api/call": api_call,
+    "/api/item/delete": api_delete,
+    "/api/doc/save": api_doc_save,
+    "/api/import": api_import,
+    "/api/connectors/save": api_connector_save,
+    "/api/connectors/remove": api_connector_remove,
+    "/api/connectors/outbound": api_outbound,
     "/api/setup/init": api_init,
     "/api/setup/discover": api_discover_apply,
     "/api/setup/agent": api_agent_apply,
@@ -325,6 +589,19 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/api/help/"):
             if self._guard(api=True):
                 self._run(lambda: api_help_page(url.path.removeprefix("/api/help/")))
+            return
+        if url.path.startswith("/report/"):
+            if self._guard(api=False):
+                path = report_file(self.state, url.path.removeprefix("/report/"))
+                if path is None:
+                    self._text(404, "not found")
+                else:
+                    self._send(
+                        200,
+                        path.read_bytes(),
+                        "application/pdf",
+                        {"Content-Disposition": f'inline; filename="{path.name}"'},
+                    )
             return
         if url.path.startswith("/api/"):
             handler = GET_ROUTES.get(url.path)

@@ -6,11 +6,11 @@ One standard place for what a project tracks (todos, root-cause analyses, releas
 
 Why bother: without it, an agent starts every session knowing nothing about your backlog, your release state or where your docs are. With it, the agent asks the workspace, and the rules you set (a todo cannot be tested until it has a changelog entry) apply to the agent as much as to you.
 
-**Status: early (pre-release).** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor and agent instructions. Not yet: a UI, connectors (Telegram, Cliq), plugins, session hooks, sprints. It is not on PyPI yet and has no licence chosen, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
+**Status: early (pre-release).** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Not yet: plugins, inbound messages, session hooks for agents other than Claude Code, sprints. It is MIT licensed, but not on PyPI yet, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
 
 ## The web UI
 
-`keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Today the collection pages are read-only: add, edit, move and delete in the UI, a connectors page and an RSS reader are next, and until then use the commands below.
+`keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Collections are fully editable in the page: add and edit items (secret fields take an `env:NAME` reference, never a value), move them along their workflow (a refused move shows the rule that blocked it), add sub-items, filter and search, view the lists as a table, cards, links or a tree, read and edit the Markdown docs that live in `.keel/docs`, and import a checklist or a folder of Markdown files (a preview first). Delete asks for confirmation, offers to take sub-items with it, and is audited; agents still cannot delete. The Connectors page adds or removes a connector, switches sending off, confirm or on, and sends a message (with a preview in confirm mode); the Reports page makes a PDF from Markdown, opens it and sends it. An RSS reader is not built.
 
 ## Quick start (about ten minutes)
 
@@ -133,7 +133,9 @@ keel connect email --name mail --host smtp.example.com --from me@example.com \
 keel send mail --to me --subject "Weekly report" --text "See attached." --attach weekly.pdf
 ```
 
-Email takes a host, a From address, named recipients, `--security starttls|ssl|none` (`none` only to this machine) and, if the server wants a login, a username and the name of the variable holding the password.
+Email takes a host, a From address, named recipients, `--security starttls|ssl|none` (`none` only to this machine) and, if the server wants a login, a username and the place holding the password.
+
+The secret lives in one of two places: an environment variable (`--token-env`, `--webhook-env`, `--password-env`) or the system keychain (`--token-keychain NAME`, `--webhook-keychain NAME`, `--password-keychain NAME`). Settings only ever hold the name. For the keychain, add the entry yourself under service name `keel`; on macOS that is `security add-generic-password -s keel -a NAME -w` (the final `-w` makes it ask for the value, so it never appears in your shell history). Linux uses `secret-tool` (libsecret); Windows has no supported keychain yet, so use an environment variable there. Keel only checks that a keychain entry exists; it reads the value at the moment of sending.
 
 For an agent, `list_connectors` shows the names it may use (never a token, address or chat id) and `send_message` sends. The default is **confirm** mode: the agent's first call returns a preview of exactly what would go out, and only an identical second call sends, so you see the text twice, once before it leaves. Only the chats you named can be addressed, secret values are removed from the text, long text is split to fit, at most 20 messages an hour go out, and each send is audited by connector and target, never by content. `--read-only` removes the send tool.
 
@@ -198,6 +200,19 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 
 The seventeen tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
 
+## Checking and repairing a workspace
+
+```sh
+keel doctor            # read every file; reports errors and warnings, writes nothing
+keel doctor --deep     # also call every read tool once (probes) and check the installed core for edits
+keel doctor --fix      # make the safe repairs, with a backup
+keel doctor --undo     # put back what the last --fix changed
+```
+
+`--deep` tells you if a tool fails or is slow against your real data, and warns "modified core" if files of the installed Keel were edited (put changes in the workspace instead, or reinstall). A source checkout reports nothing for the edit check.
+
+`--fix` does two things only: it moves leftover `.tmp-` files from an interrupted write into `.keel/local/repair-backup/` (never deletes them), and adds `local/` to `.keel/.gitignore` if it is missing. It never touches an item, collection or workflow, and `--undo` reverses it. Anything else the doctor finds, it reports and leaves to you.
+
 ## Commands
 
 | Command | What it does |
@@ -211,7 +226,7 @@ The seventeen tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `dis
 | `keel add` / `keel move <collection> <id> <state>` | write; the same checks as the agent's tools |
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
 | `keel import checklist\|docs\|json` | bring existing files in |
-| `keel doctor [--strict]` | check every file; exit 1 on errors |
+| `keel doctor [--strict] [--deep] [--fix] [--undo]` | check every file; exit 1 on errors. `--deep` adds probes and the core-edit check; `--fix` and `--undo` are described under [Checking and repairing](#checking-and-repairing-a-workspace) |
 | `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
 | `keel report [FILE \| --briefing]` | make a PDF report |
 | `keel init-agent [--write skill\|agents-md\|all]` | agent instructions |
@@ -227,8 +242,8 @@ Be clear about the gap between this and a full project command centre:
 - **Only Claude Code gets a hook.** `--write hooks` is for Claude Code's `SessionStart`; for other agents the `AGENTS.md` block tells the agent to call `briefing` first, which is less reliable than a hook.
 - **No hooks or slash commands.** Keel does not install session-start or after-edit hooks, or commands like `/daily`. The plan is to offer them as opt-in generated files, like `init-agent`.
 - **Outbound only.** Telegram, Cliq and email can be sent to, with a PDF attached; nothing comes back in (replying in a chat to drive a session is not built).
-- **A partial UI, no plugins**: the UI is read-only for collections so far (setup, Home and Help work); no sprints with carry-over, no OS keychain for secrets (`env:` only).
-- **The doctor only reads.** It reports problems; it does not repair them.
+- **A partial UI, no plugins**: the UI has no RSS reader; no sprints with carry-over.
+- **The doctor repairs two things only**: leftover temp files (moved aside, never deleted) and a missing `local/` line in `.gitignore`. Everything else it reports and leaves to you.
 
 ## Design and principles
 
@@ -244,9 +259,9 @@ The full design, including parts not built yet, is in [`docs/design.md`](design.
 | M0 | Repository scaffold, CI, secret scan, schemas, contract tests (done) |
 | M1 | Data layer, collections, items, sub-items, secrets, search, workflows and rules (done; sprints later) |
 | M2 | MCP server: generic tools, safety tiers, audit log (done) |
-| M3 | Doctor (file checks done; probes, drift check and repairs later) |
+| M3 | Doctor (file checks, probes, core-edit check and safe repairs with undo done) |
 | M4 | CLI, importers, presets, agent instructions (first version done) |
-| M5 | Web UI on the same core (setup wizard, Home, read-only collections, Help done; CRUD, connectors page, feeds next) |
+| M5 | Web UI on the same core (setup wizard, Home, collections with add/edit/move/delete, docs, search, import and Help done; connectors page and reports done; feeds not built) |
 
 ## Develop
 
@@ -260,4 +275,4 @@ uv run pytest
 bash scripts/check_secrets.sh
 ```
 
-Read [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) first: the specification changes together with its example and its contract test. Licence: not chosen yet.
+Read [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) first: the specification changes together with its example and its contract test. Licence: MIT (see `LICENSE`).

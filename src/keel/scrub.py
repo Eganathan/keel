@@ -41,6 +41,7 @@ class Scrubber:
         self._workspace = workspace
         self._environ = os.environ if environ is None else environ
         self._values: list[str] = []
+        self._learned: set[str] = set()  # secrets read at the moment of use, e.g. from the keychain
         self.refresh()
 
     def refresh(self) -> None:
@@ -58,9 +59,17 @@ class Scrubber:
         values = {
             self._environ[n] for n in names if len(self._environ.get(n, "")) >= MIN_SECRET_LENGTH
         }
-        self._values = sorted(
-            values, key=len, reverse=True
-        )  # longest first, so a value inside another is safe
+        self._set(values)
+
+    def _set(self, values: set[str]) -> None:
+        # longest first, so a value inside another is safe
+        self._values = sorted(values | self._learned, key=len, reverse=True)
+
+    def learn(self, value: str) -> None:
+        """Also remove `value` from now on. For a secret Keel reads itself (the keychain), not from the environment."""
+        if len(value) >= MIN_SECRET_LENGTH:
+            self._learned.add(value)
+            self._set(set(self._values))
 
     def text(self, value: str) -> str:
         for secret in self._values:

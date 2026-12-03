@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import sys
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -11,7 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.helpers import FakeOS
 
+from keel import secrets
 from keel.presets import install_tracker
 from keel.store import Workspace
 from keel.ui.server import build_server
@@ -283,3 +286,277 @@ def test_help_pages_are_listed_and_rendered(live: Client) -> None:
     assert status == 200 and "<h1>" in page["html"] and page["title"]
     assert live.get("/api/help/ghost")[0] == 404
     assert live.get("/api/help/..%2fserver")[0] == 404
+
+
+# -- editing: delete and docs ------------------------------------------------------------------------------
+
+
+def _add(live: Client, item_id: str, **extra: Any) -> None:
+    arguments = {
+        "collection": "todos",
+        "id": item_id,
+        "title": item_id,
+        "description": "d",
+        **extra,
+    }
+    status, body = live.post("/api/call", {"tool": "add_item", "arguments": arguments})
+    assert status == 200, body
+
+
+def test_the_state_carries_the_workflows_the_page_needs_for_moves(live: Client) -> None:
+    info = live.get("/api/state")[1]
+    assert info["workflows"] and {"id", "states", "moves"} <= set(info["workflows"][0])
+
+
+def test_delete_needs_cascade_for_sub_items_and_is_audited(live: Client, project: Path) -> None:
+    _add(live, "parent-todo")
+    _add(live, "child-todo", parent="parent-todo")
+    status, body = live.post("/api/item/delete", {"collection": "todos", "id": "parent-todo"})
+    assert status == 409 and "sub-item" in body["error"]
+    status, body = live.post(
+        "/api/item/delete", {"collection": "todos", "id": "parent-todo", "cascade": True}
+    )
+    assert status == 200 and body["deleted"] == ["child-todo", "parent-todo"]
+    assert live.post("/api/item/delete", {"collection": "todos", "id": "ghost"})[0] == 404
+    log = (project / ".keel" / "local" / "audit.jsonl").read_text(encoding="utf-8")
+    assert '"tool": "delete_item"' in log and '"client": "ui"' in log
+
+
+def test_an_agent_toolbox_still_has_no_delete(live: Client) -> None:
+    assert live.post("/api/call", {"tool": "delete_item", "arguments": {}})[0] == 400
+
+
+def _doc(live: Client, project: Path, relative: str, text: str = "# Hello\n") -> None:
+    target = project / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    arguments = {
+        "collection": "docs",
+        "id": "my-doc",
+        "title": "My doc",
+        "description": "d",
+        "path": relative,
+    }
+    assert live.post("/api/call", {"tool": "add_item", "arguments": arguments})[0] == 200
+
+
+def test_a_doc_in_the_keel_folder_can_be_read_and_saved(live: Client, project: Path) -> None:
+    _doc(live, project, ".keel/docs/app/structure.md")
+    status, doc = live.get("/api/doc?collection=docs&id=my-doc")
+    assert status == 200 and "<h1>Hello</h1>" in doc["html"]
+    status, saved = live.post(
+        "/api/doc/save",
+        {"collection": "docs", "id": "my-doc", "markdown": "# Changed <script>x</script>\n"},
+    )
+    assert status == 200 and "<script>" not in saved["html"]
+    assert (project / ".keel/docs/app/structure.md").read_text().startswith("# Changed")
+    assert not list((project / ".keel/docs/app").glob(".tmp-*"))
+
+
+def test_only_docs_inside_the_keel_docs_folder_can_be_touched(live: Client, project: Path) -> None:
+    _doc(live, project, "README.md", "# mine\n")  # a project file, not a Keel doc
+    assert live.get("/api/doc?collection=docs&id=my-doc")[0] == 404
+    body = {"collection": "docs", "id": "my-doc", "markdown": "overwritten"}
+    assert live.post("/api/doc/save", body)[0] == 404
+    assert (project / "README.md").read_text() == "# mine\n"
+    escape = "../README.md"  # a path that climbs out of the docs folder
+    (project / ".keel" / "docs").mkdir(exist_ok=True)
+    assert (
+        live.post(
+            "/api/call",
+            {
+                "tool": "update_item",
+                "arguments": {"collection": "docs", "id": "my-doc", "path": ".keel/docs/" + escape},
+            },
+        )[0]
+        == 200
+    )
+    assert live.post("/api/doc/save", body)[0] == 404
+    assert (project / "README.md").read_text() == "# mine\n"
+
+
+def test_a_doc_is_refused_when_it_is_too_large(live: Client, project: Path) -> None:
+    _doc(live, project, ".keel/docs/app/big.md")
+    body = {"collection": "docs", "id": "my-doc", "markdown": "x" * 600_000}
+    assert live.post("/api/doc/save", body)[0] in {400, 413}
+
+
+# -- import ------------------------------------------------------------------------------------------------
+
+
+def test_a_checklist_is_previewed_then_imported_and_audited(live: Client, project: Path) -> None:
+    (project / "backlog.md").write_text("- [ ] first thing\n- [x] second thing\n", encoding="utf-8")
+    body = {"kind": "checklist", "path": "backlog.md", "collection": "todos"}
+    status, preview = live.post("/api/import", body)
+    assert status == 200 and not preview["applied"] and len(preview["created"]) == 2
+    assert (
+        live.post("/api/call", {"tool": "list_items", "arguments": {"collection": "todos"}})[1][
+            "result"
+        ]["items"]
+        == []
+    )
+    status, done = live.post("/api/import", {**body, "apply": True})
+    assert status == 200 and done["applied"] and len(done["created"]) == 2
+    items = live.post("/api/call", {"tool": "list_items", "arguments": {"collection": "todos"}})
+    assert len(items[1]["result"]["items"]) == 2
+    assert '"tool": "import"' in (project / ".keel/local/audit.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_docs_folder_can_be_imported(live: Client, project: Path) -> None:
+    (project / "notes").mkdir()
+    (project / "notes" / "design.md").write_text("# Design\n\nHow it works.\n", encoding="utf-8")
+    status, done = live.post(
+        "/api/import", {"kind": "docs", "path": "notes", "collection": "docs", "apply": True}
+    )
+    assert status == 200 and len(done["created"]) == 1
+
+
+def test_import_refuses_paths_outside_the_project_and_bad_input(
+    live: Client, project: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "secret.md"
+    outside.write_text("- [ ] stolen\n", encoding="utf-8")
+    base = {"kind": "checklist", "collection": "todos"}
+    for path in ("../secret.md", str(outside), "", "nothing.md"):
+        status, _ = live.post("/api/import", {**base, "path": path})
+        assert status in {400, 404}, path
+    (project / "link.md").symlink_to(outside)
+    assert live.post("/api/import", {**base, "path": "link.md"})[0] == 400  # a link out is refused
+    (project / "dir").mkdir()
+    assert live.post("/api/import", {**base, "path": "dir"})[0] == 400
+    assert live.post("/api/import", {**base, "path": "dir", "kind": "other"})[0] == 400
+    assert live.post("/api/import", {**base, "collection": "ghost", "path": "dir"})[0] == 404
+
+
+# -- connectors and reports -------------------------------------------------------------------------------
+
+
+def telegram(name: str = "ops") -> dict[str, Any]:
+    return {
+        "name": name,
+        "kind": "telegram",
+        "secret_env": "KEEL_TEST_TOKEN",  # secret-scan: allow
+        "targets": {"me": "123456"},
+    }
+
+
+def test_there_are_no_connectors_and_sending_is_off_at_first(live: Client) -> None:
+    status, body = live.get("/api/connectors")
+    assert status == 200 and body == {"outbound": "off", "connectors": []}
+
+
+def test_a_connector_is_saved_with_a_variable_name_never_a_value(
+    live: Client, project: Path
+) -> None:
+    status, _ = live.post("/api/connectors/save", telegram())
+    assert status == 200
+    _, body = live.get("/api/connectors")
+    [one] = body["connectors"]
+    assert one["name"] == "ops" and one["kind"] == "telegram" and one["targets"] == ["me"]
+    assert one["secret_env"] == "KEEL_TEST_TOKEN" and one["ready"] is False
+    assert "123456" not in json.dumps(body)  # a chat id is not shown, only its name
+    saved = (project / ".keel/local/connectors.json").read_text(encoding="utf-8")
+    assert '"secret_ref": "env:KEEL_TEST_TOKEN"' in saved
+    assert "connector_save" in (project / ".keel/local/audit.jsonl").read_text(encoding="utf-8")
+
+
+def test_each_kind_of_connector_can_be_saved(live: Client) -> None:
+    kinds = [
+        telegram("a"),
+        {"name": "b", "kind": "cliq", "secret_env": "KEEL_TEST_HOOK"},  # secret-scan: allow
+        {
+            "name": "c",
+            "kind": "email",
+            "host": "smtp.example.com",
+            "sender": "me@example.com",
+            "security": "starttls",
+            "targets": {"me": "me@example.com"},
+        },
+    ]
+    for kind in kinds:
+        assert live.post("/api/connectors/save", kind)[0] == 200, kind
+    _, body = live.get("/api/connectors")
+    assert [c["name"] for c in body["connectors"]] == ["a", "b", "c"]
+
+
+def test_a_bad_connector_is_refused_and_nothing_is_saved(live: Client, project: Path) -> None:
+    bad = [
+        {**telegram(), "name": "Bad Name"},
+        {**telegram(), "secret_env": "not a name"},  # secret-scan: allow
+        {**telegram(), "targets": {}},
+        {**telegram(), "kind": "pigeon"},
+        {"name": "x", "kind": "email", "host": "h", "sender": "nope", "targets": {"a": "b@c.d"}},
+    ]
+    for body in bad:
+        assert live.post("/api/connectors/save", body)[0] == 400, body
+    assert not (project / ".keel/local/connectors.json").exists()
+
+
+def test_the_master_switch_takes_three_values(live: Client) -> None:
+    live.post("/api/connectors/save", telegram())
+    assert live.post("/api/connectors/outbound", {"mode": "confirm"})[0] == 200
+    assert live.get("/api/connectors")[1]["outbound"] == "confirm"
+    assert live.post("/api/connectors/outbound", {"mode": "always"})[0] == 400
+    assert live.post("/api/connectors/outbound", {"mode": "off"})[0] == 200
+
+
+def test_a_connector_can_be_removed(live: Client) -> None:
+    live.post("/api/connectors/save", telegram())
+    assert live.post("/api/connectors/remove", {"name": "ops"})[0] == 200
+    assert live.get("/api/connectors")[1]["connectors"] == []
+    assert live.post("/api/connectors/remove", {"name": "ops"})[0] == 404
+
+
+def test_reports_are_listed_and_served_as_pdf_only_from_the_reports_folder(
+    live: Client, project: Path
+) -> None:
+    assert live.get("/api/reports") == (200, {"reports": []})
+    folder = project / ".keel/local/reports"
+    folder.mkdir(parents=True)
+    (folder / "weekly-2026-12-03.pdf").write_bytes(b"%PDF-1.4 fake")
+    (folder / "notes.txt").write_text("not a report", encoding="utf-8")
+    (folder / ".tmp-half.pdf").write_bytes(b"%PDF-")
+    _, listing = live.get("/api/reports")
+    assert [r["name"] for r in listing["reports"]] == ["weekly-2026-12-03.pdf"]
+    status, body, headers = live.request("GET", "/report/weekly-2026-12-03.pdf")
+    assert status == 200 and body == b"%PDF-1.4 fake"
+    assert headers["Content-Type"] == "application/pdf"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    for name in (
+        "notes.txt",
+        "../keel.config.json",
+        "..%2Fkeel.config.json",
+        ".tmp-half.pdf",
+        "x.pdf",
+    ):
+        assert live.get(f"/report/{name}")[0] == 404, name
+
+
+def test_a_report_needs_the_session_like_everything_else(live: Client, project: Path) -> None:
+    folder = project / ".keel/local/reports"
+    folder.mkdir(parents=True)
+    (folder / "a.pdf").write_bytes(b"%PDF-1.4")
+    assert live.get("/report/a.pdf", authed=False)[0] == 401
+    assert live.get("/api/reports", authed=False)[0] == 401
+
+
+def test_a_connector_can_point_at_a_keychain_entry(
+    live: Client, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeOS({"bot": "fake-" + "keychain-value"})
+    monkeypatch.setattr(secrets, "_run", fake)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    body = {"name": "tg", "kind": "telegram", "secret_keychain": "bot", "targets": {"me": "1"}}
+    assert live.post("/api/connectors/save", body)[0] == 200
+    saved = (project / ".keel/local/connectors.json").read_text(encoding="utf-8")
+    assert '"secret_ref": "keychain:bot"' in saved
+    [one] = live.get("/api/connectors")[1]["connectors"]
+    assert one["secret"] == "keychain:bot" and one["secret_env"] is None and one["ready"] is True
+    assert "fake-keychain-value" not in json.dumps(live.get("/api/connectors")[1])
+
+
+def test_one_place_for_the_secret_and_a_valid_entry_name(live: Client) -> None:
+    both = {**telegram(), "secret_keychain": "bot"}
+    assert live.post("/api/connectors/save", both)[0] == 400
+    bad = {"name": "x", "kind": "cliq", "secret_keychain": "not a name"}  # secret-scan: allow
+    assert live.post("/api/connectors/save", bad)[0] == 400

@@ -8,8 +8,7 @@ version = "0.0.0"
 description = "Keel: a solid base for agent-ready project workspaces (skeleton, MCP server, doctor)."
 readme = "README.md"
 requires-python = ">=3.11"
-# Licence not chosen yet (MIT or Apache-2.0 are the candidates). Nothing is published until it is.
-license = { text = "UNLICENSED" }
+license = { file = "LICENSE" }  # MIT
 dependencies = ["jsonschema>=4.23",
     "truststore>=0.9"]
 

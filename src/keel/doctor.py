@@ -19,7 +19,7 @@ from typing import Any
 
 from keel.errors import ValidationError
 from keel.model import Collection, Item
-from keel.secrets import SecretRef
+from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
 from keel.store import _TMP_PREFIX, Workspace, _is_date, _is_url, check_fields
 from keel.workflow import ANY, Workflow
@@ -208,7 +208,8 @@ def _check_item(
         if not isinstance(value, SecretRef):
             continue
         if value.scheme == "keychain":
-            run.warn("secret", path, f"field {name}: keychain references are not supported yet")
+            if not keychain_has(value.name):
+                run.warn("secret", path, f"field {name}: keychain entry {value.name} was not found")
         elif value.name not in run.environ:
             run.warn("secret", path, f"field {name}: environment variable {value.name} is not set")
     if item.path is not None and not (project / item.path).exists():
@@ -250,10 +251,17 @@ def _check_connectors(run: _Run) -> None:
         return
     for name, connector in sorted(document["connectors"].items()):
         reference = connector.get("secret_ref")
-        variable = None if reference is None else str(reference).split(":", 1)[1]
-        if variable is not None and variable not in run.environ:
+        if reference is None:
+            continue
+        ref = SecretRef.parse(str(reference))
+        if ref.scheme == "keychain":
+            if not keychain_has(ref.name):
+                run.warn(
+                    "secret", path, f"connector {name}: keychain entry {ref.name} was not found"
+                )
+        elif ref.name not in run.environ:
             run.warn(
-                "secret", path, f"connector {name}: environment variable {variable} is not set"
+                "secret", path, f"connector {name}: environment variable {ref.name} is not set"
             )
 
 

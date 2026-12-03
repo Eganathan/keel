@@ -206,3 +206,42 @@ def test_mcp_without_a_workspace_is_an_error(
     monkeypatch.chdir(tmp_path)
     code, _, err = run(capsys, "mcp")
     assert code == 1 and "no Keel workspace" in err
+
+
+def test_doctor_deep_runs_the_probes_and_reports_a_broken_item(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(capsys, "doctor", "--deep")[0] == 0
+    items = project / ".keel" / "collections" / "todos" / "items"
+    items.mkdir(parents=True, exist_ok=True)
+    (items / "broken.json").write_text("{\n", encoding="utf-8")
+    code, out, _ = run(capsys, "doctor", "--deep")
+    assert code == 1
+    assert "probe" in out
+
+
+def test_doctor_fix_moves_a_leftover_file_aside_and_undo_puts_it_back(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    items = project / ".keel" / "collections" / "todos" / "items"
+    items.mkdir(parents=True, exist_ok=True)
+    stray = items / ".tmp-x.json"
+    stray.write_text("{", encoding="utf-8")
+    code, out, _ = run(capsys, "doctor", "--fix")
+    assert code == 0 and "moved" in out and not stray.exists()
+    code, out, _ = run(capsys, "doctor", "--undo")
+    assert code == 0 and stray.read_text(encoding="utf-8") == "{"
+
+
+def test_doctor_fix_with_nothing_to_fix_says_so(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = run(capsys, "doctor", "--fix")
+    assert code == 0 and "nothing to repair" in out
+
+
+def test_doctor_undo_without_a_backup_is_a_clear_error(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _, err = run(capsys, "doctor", "--undo")
+    assert code != 0 and "no repair" in err

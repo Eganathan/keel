@@ -18,10 +18,18 @@ from keel.agents import (
     plan_agent_files,
     write_plans,
 )
-from keel.connectors import load_connectors, save_connectors
+from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import KeelError, NotFoundError, ValidationError
+from keel.health import (
+    apply_repairs,
+    installed_drift,
+    latest_backup,
+    plan_repairs,
+    probe,
+    undo_repairs,
+)
 from keel.importers import (
     ImportReport,
     checklist_items,
@@ -31,6 +39,7 @@ from keel.importers import (
 )
 from keel.model import Collection
 from keel.presets import install_tracker
+from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 
@@ -149,16 +158,18 @@ def build_parser() -> argparse.ArgumentParser:
     kinds_c = connect.add_subparsers(dest="kind", required=True)
     tg = kinds_c.add_parser("telegram", parents=[common], help="a Telegram bot and its chats")
     tg.add_argument("--name", default="telegram")
+    tg.add_argument("--token-env", help="the environment variable holding the bot token")
     tg.add_argument(
-        "--token-env", required=True, help="the environment variable holding the bot token"
+        "--token-keychain", metavar="NAME", help="or the keychain entry (service keel) holding it"
     )
     tg.add_argument(
         "--chat", action="append", required=True, metavar="NAME=ID", help="a chat you may message"
     )
     cq = kinds_c.add_parser("cliq", parents=[common], help="a Zoho Cliq channel webhook")
     cq.add_argument("--name", default="cliq")
+    cq.add_argument("--webhook-env", help="the environment variable holding the webhook URL")
     cq.add_argument(
-        "--webhook-env", required=True, help="the environment variable holding the webhook URL"
+        "--webhook-keychain", metavar="NAME", help="or the keychain entry (service keel) holding it"
     )
 
     ml = kinds_c.add_parser(
@@ -178,6 +189,11 @@ def build_parser() -> argparse.ArgumentParser:
     ml.add_argument("--security", choices=["starttls", "ssl", "none"], default="starttls")
     ml.add_argument("--username")
     ml.add_argument("--password-env", help="the environment variable holding the SMTP password")
+    ml.add_argument(
+        "--password-keychain",
+        metavar="NAME",
+        help="or the keychain entry (service keel) holding it",
+    )
 
     rep = commands.add_parser(
         "report", parents=[common], help="make a PDF report from a Markdown file or the briefing"
@@ -276,6 +292,18 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", parents=[common, readable], help="check the workspace files for problems"
     )
     doctor.add_argument("--strict", action="store_true", help="exit 1 on warnings as well")
+    doctor.add_argument(
+        "--deep",
+        action="store_true",
+        help="also call every read tool (probes) and check the installed core for edits (drift)",
+    )
+    mend = doctor.add_mutually_exclusive_group()
+    mend.add_argument(
+        "--fix",
+        action="store_true",
+        help="repair what is safe (leftover temp files moved aside, local/ git-ignored), with a backup",
+    )
+    mend.add_argument("--undo", action="store_true", help="put back what the last --fix changed")
 
     agent = commands.add_parser(
         "init-agent",
@@ -562,20 +590,41 @@ def _cmd_preset(args: argparse.Namespace) -> int:
 
 
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_KEYCHAIN_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _secret_reference(args: argparse.Namespace) -> SecretRef | None:
+    """The one place the connector's secret lives, from --*-env or --*-keychain (never a value)."""
+    prefix = {"telegram": "token", "cliq": "webhook", "email": "password"}[args.kind]
+    variable = getattr(args, f"{prefix}_env")
+    entry = getattr(args, f"{prefix}_keychain")
+    if variable is not None and entry is not None:
+        raise ValidationError(
+            "two places for one secret", [f"give --{prefix}-env or --{prefix}-keychain, not both"]
+        )
+    if variable is None and entry is None:
+        if args.kind == "email":
+            return None
+        raise ValidationError("a secret is needed", [f"give --{prefix}-env or --{prefix}-keychain"])
+    if variable is not None:
+        if not _ENV_NAME.match(variable):
+            raise ValidationError(
+                "invalid environment variable name", ["letters, digits and underscores only"]
+            )
+        return SecretRef("env", variable)
+    if not _KEYCHAIN_NAME.match(entry):
+        raise ValidationError(
+            "invalid keychain entry name", ["letters, digits, dots, dashes and underscores only"]
+        )
+    return SecretRef("keychain", entry)
 
 
 def _cmd_connect(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
-    variable = getattr(
-        args, {"telegram": "token_env", "cliq": "webhook_env", "email": "password_env"}[args.kind]
-    )
-    if variable is not None and not _ENV_NAME.match(variable):
-        raise ValidationError(
-            "invalid environment variable name", ["letters, digits and underscores only"]
-        )
+    reference = _secret_reference(args)
     connector: dict[str, Any] = {"kind": args.kind}
-    if variable is not None:
-        connector["secret_ref"] = f"env:{variable}"
+    if reference is not None:
+        connector["secret_ref"] = str(reference)
     if args.kind == "email":
         recipients: dict[str, str] = {}
         for pair in args.to:
@@ -617,8 +666,14 @@ def _cmd_connect(args: argparse.Namespace) -> int:
         print(
             "sending is now in confirm mode: an agent shows a preview first and sends on a second, identical call"
         )
-    if variable is not None and variable not in os.environ:
-        print(f"note: {variable} is not set in this shell; set it before sending")
+    if reference is not None and not secret_ready(connector):
+        if reference.scheme == "env":
+            print(f"note: {reference.name} is not set in this shell; set it before sending")
+        else:
+            print(
+                f"note: no keychain entry {reference.name} yet; add one under service name keel "
+                "(macOS: security add-generic-password -s keel -a NAME -w)"
+            )
     return 0
 
 
@@ -673,13 +728,40 @@ def _connector_lines(data: dict[str, Any]) -> list[str]:
     lines = [f"sending: {data['outbound']}"]
     for c in data["connectors"]:
         targets_ = f" -> {', '.join(c['targets'])}" if c["targets"] else ""
-        ready = "ready" if c["ready"] else "variable not set"
+        ready = "ready" if c["ready"] else "secret not found"
         lines.append(f"  {c['name']} ({c['kind']}){targets_}  [{ready}]")
     return lines
 
 
+def _repair(folder: Path, args: argparse.Namespace) -> int | None:
+    """Handle --fix and --undo. Returns an exit code when the command is done, else None."""
+    if args.undo:
+        backup = latest_backup(folder)
+        if backup is None:
+            raise NotFoundError("no repair to undo")
+        undo_repairs(folder, backup)
+        print(f"put back what {backup.name} changed")
+        return 0
+    if args.fix:
+        plan = plan_repairs(folder)
+        backup = apply_repairs(folder, plan)
+        if backup is None:
+            print("nothing to repair")
+            return 0
+        for repair in plan:
+            print(f"moved or changed: {repair.where}: {repair.description}")
+        print(f"backup: {backup.relative_to(folder).as_posix()} (undo with: keel doctor --undo)")
+    return None
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
-    report = diagnose(_workspace_folder(args.workspace))
+    folder = _workspace_folder(args.workspace)
+    done = _repair(folder, args)
+    if done is not None:
+        return done
+    report = diagnose(folder)
+    if args.deep:
+        report.findings += probe(folder) + installed_drift()
 
     def render(data: dict[str, Any]) -> list[str]:
         lines = [

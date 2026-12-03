@@ -56,4 +56,20 @@ code { padding: 1px 5px; }
 #toast { position: fixed; bottom: 20px; right: 20px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; max-width: 420px; z-index: 5; }
 #toast.bad { background: var(--bad); color: #fff; }
 .kv { display: grid; grid-template-columns: 160px 1fr; gap: 6px 14px; } .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-word; }
+button.danger, button.danger-outline { border-color: var(--bad); }
+button.danger { background: var(--bad); color: #fff; } button.danger-outline { color: var(--bad); }
+input[type=search], input[type=number], input[type=date] { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); }
+#search-box { min-width: 220px; }
+textarea { width: 100%; min-height: 90px; resize: vertical; }
+.form label { font-weight: 600; margin-top: 14px; } .form .row { margin-top: 18px; }
+.form input[type=text], .form input[type=number], .form input[type=date], .form select { width: 100%; max-width: 560px; display: block; }
+.form textarea { max-width: 560px; display: block; }
+.hint { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+.form details { margin-top: 16px; } .form summary { cursor: pointer; color: var(--accent); }
+.filters { margin: 4px 0 14px; } .filters input[type=text] { min-width: 220px; }
+.moves { margin: 0 0 14px; } .moves button { padding: 4px 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; } .cards .card { margin: 0; } .card.link { cursor: pointer; } .card.link:hover { border-color: var(--accent); }
+ul.links, ul.tree { list-style: none; padding-left: 0; } ul.links li { padding: 8px 0; border-bottom: 1px solid var(--line); } ul.tree ul.tree { padding-left: 22px; border-left: 1px solid var(--line); margin-left: 6px; } ul.tree li { padding: 3px 0; }
+.doc-edit { min-height: 340px; font: 13px/1.5 Menlo, Consolas, monospace; max-width: none; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); max-width: 440px; padding: 18px 22px; } dialog::backdrop { background: rgba(0,0,0,.45); }
 @media (max-width: 760px) { .shell { flex-direction: column; } nav { width: auto; border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 18px 16px 48px; } .help { grid-template-columns: 1fr; } }

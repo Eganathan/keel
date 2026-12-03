@@ -4,11 +4,11 @@
 
 Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidden `.keel` folder next to your projects. You work in a web page or the terminal. Your AI agent (Claude Code, Codex, Gemini CLI) works through the same data, so it starts every session knowing what is in flight, instead of knowing nothing.
 
-> **Status: early.** It works and is tested, but it is not on PyPI yet, has no licence chosen, and the web UI is still growing (see [what is not there yet](#what-is-not-there-yet)). Good for trying, not yet for depending on.
+> **Status: early.** It works and is tested, but it is not on PyPI yet, and some features are still missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying, not yet for depending on.
 
 ## What you get
 
-- **A web page** (`keel ui`) with a setup wizard, a home page showing what is in flight, and your lists. It runs on your own machine only.
+- **A web page** (`keel ui`) with a setup wizard, a home page showing what is in flight, your lists (add, edit, move, delete, search, import) and your Markdown docs. It runs on your own machine only.
 - **A shared memory for your agent:** it reads and updates the same todos and docs you see, under rules you set (for example, no testing without a changelog entry).
 - **Safety built in:** agents cannot delete, never see secrets, and send messages only after you see a preview.
 - **Reports and messages:** PDF reports, and sending to Telegram, Cliq or email, with nothing for you to script.
@@ -122,7 +122,7 @@ The web page, the terminal and the agent all go through the same core, so the sa
 | `keel briefing` | what is in flight, per project |
 | `keel list todos` / `show` / `search words` | read |
 | `keel add` / `keel move todos fix-login testing` | write, with the same checks as the agent |
-| `keel doctor` | check every file |
+| `keel doctor [--deep] [--fix] [--undo]` | check every file; `--deep` also runs probes and the core-edit check; `--fix` makes the safe repairs, `--undo` reverses them |
 | `keel discover --apply` | register the project folders |
 | `keel init-agent --write all\|hooks` | teach an agent how to use Keel |
 | `keel connect telegram\|cliq\|email`, `keel send`, `keel report` | messages and PDF reports |
@@ -132,10 +132,11 @@ Everything, with options and examples, is in the [full guide](docs/guide.md).
 
 ## What is not there yet
 
-- **The web UI is read-only for lists so far.** Setup, Home and Help work. Adding, editing, moving and deleting items in the page, a connectors page and an RSS reader are next. Until then, use the commands above.
-- **No inbound messages** (replying in Telegram to drive a session), no plugins, no sprints with carry-over, no OS keychain for secrets.
+- **The web UI covers setup, home, lists, items (add, edit, move, delete with confirmation, sub-items), Markdown docs, search, import, connectors (add, switch sending, send a message) and PDF reports.** An RSS reader and sprints are not built.
+- **No inbound messages** (replying in Telegram to drive a session), no plugins, no sprints with carry-over.
+- **The doctor repairs only two things** (leftover temp files, `local/` not git-ignored), always with a backup you can undo. Anything else it only reports.
 - **Only Claude Code gets the session hook.** Other agents are told to call `briefing` first, which is less reliable.
-- **No PyPI release and no licence yet.**
+- **No PyPI release yet.** Keel is MIT licensed (see [`LICENSE`](LICENSE)).
 
 ## Learn more
 
