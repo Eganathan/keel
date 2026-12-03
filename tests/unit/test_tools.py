@@ -231,3 +231,13 @@ def test_an_unknown_collection_lists_the_valid_ones(box: Toolbox) -> None:
     message = str(caught.value)
     assert "collection backlog does not exist" in message and "known collections:" in message
     assert "todos" in message and "rcas" in message
+
+
+def test_a_refused_move_names_the_states_that_are_allowed(box: Toolbox) -> None:
+    box.call("add_item", {"collection": "todos", "id": "x", "title": "X", "description": "A todo."})
+    flow = box.workspace.get_workflow("todo")
+    allowed = flow.next_states("open")
+    assert allowed and "done" not in allowed
+    with pytest.raises(ToolError) as caught:
+        box.call("move_item", {"collection": "todos", "id": "x", "to_state": "done"})
+    assert f"from open you can move to: {', '.join(allowed)}" in str(caught.value)

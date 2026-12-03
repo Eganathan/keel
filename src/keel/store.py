@@ -435,8 +435,10 @@ class Workspace:
         current = item.state or workflow.initial.id
         move = workflow.find_move(current, to_state)
         if move is None:
+            options = ", ".join(workflow.next_states(current)) or "none"
             raise ConflictError(
-                f"workflow {workflow.id} does not allow moving from {current} to {to_state}"
+                f"workflow {workflow.id} does not allow moving from {current} to {to_state} "
+                f"(from {current} you can move to: {options})"
             )
         problems = self._rule_problems(item, move)
         if problems:

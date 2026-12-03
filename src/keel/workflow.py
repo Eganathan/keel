@@ -116,6 +116,18 @@ class Workflow:
     def initial(self) -> State:
         return next(s for s in self.states if s.initial)
 
+    def next_states(self, from_state: str) -> list[str]:
+        """The states an item in `from_state` can move to, in the order the workflow lists them."""
+        found: list[str] = []
+        for move in self.moves:
+            if (
+                move.from_state in (from_state, ANY)
+                and move.to != from_state
+                and move.to not in found
+            ):
+                found.append(move.to)
+        return found
+
     def find_move(self, from_state: str, to: str) -> Move | None:
         """The move from `from_state` to `to`; an exact match wins over a `*` (any state) move."""
         for wanted in (from_state, ANY):
