@@ -52,7 +52,7 @@ CONTENT_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
 }
-AGENT_CHOICES = {"skill", "agents-md", "hooks", "all"}
+AGENT_CHOICES = {"skill", "agents-md", "hooks", "mcp", "all"}
 REPORT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$")
 OUTBOUND_MODES = {"off", "confirm", "on"}
 _LOCK = threading.Lock()  # a workspace has one writer at a time
@@ -156,12 +156,20 @@ def api_status(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any
     def done(what: str) -> bool:
         return not any(p.changed for p in plan_agent_files(project, what))
 
-    try:
-        agent = {"skill": done("skill"), "agents_md": done("agents-md"), "hooks": done("hooks")}
-    except (
-        ConflictError
-    ):  # a settings file we cannot read: not done, and the wizard will say why on apply
-        agent = {"skill": done("skill"), "agents_md": done("agents-md"), "hooks": False}
+    def settled(what: str) -> bool:
+        try:
+            return done(what)
+        except (
+            ConflictError
+        ):  # a file we cannot read: not done, and the wizard will say why on apply
+            return False
+
+    agent = {
+        "skill": done("skill"),
+        "agents_md": done("agents-md"),
+        "hooks": settled("hooks"),
+        "mcp": settled("mcp"),
+    }
     return {
         "workspace": True,
         "project_dir": str(project),

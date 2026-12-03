@@ -482,6 +482,7 @@ async function pageSearch(query) {
 const AGENT_STEPS = [
   { what: "skill", key: "skill", title: "Claude Code skills", text: "Two skills: how to use the Keel tools, and how to onboard a folder." },
   { what: "agents-md", key: "agents_md", title: "AGENTS.md block", text: "The same guidance for Codex and other agents, in a marked block that only Keel edits." },
+  { what: "mcp", key: "mcp", title: "MCP server registration", text: "Registers Keel's tools for Claude Code in .mcp.json (Claude asks you to approve it the first time). Needs keel on your PATH. Other MCP clients: use the command below." },
   { what: "hooks", key: "hooks", title: "Session-start hook", text: "Claude Code runs the briefing at the start of every session, so it always begins informed. Edits .claude/settings.json (everything else in it is kept)." },
 ];
 
@@ -496,7 +497,7 @@ async function pageSetup() {
       <div class="row"><strong>${esc(a.title)}</strong> ${s.agent[a.key] ? UI.pill("installed", "ok") : ""}<span class="spacer"></span>
       ${UI.button("Preview", { "data-preview": a.what })} ${UI.button("Install", { kind: "primary", "data-apply": a.what, disabled: Boolean(s.agent[a.key]) })}</div>
       <p class="muted">${esc(a.text)}</p><div class="preview"></div>` })).join("");
-  const agentDone = s.agent.skill && s.agent.agents_md && s.agent.hooks;
+  const agentDone = s.agent.skill && s.agent.agents_md && s.agent.hooks && s.agent.mcp;
   const allRegistered = s.projects.found && s.projects.registered >= s.projects.found;
   main.innerHTML = UI.header({ title: "Setup", lead: "Each step is safe to repeat. Nothing is written until you press a button." }) + UI.steps([
     UI.step(1, "Workspace", `<p>“${esc(info.workspace.name)}” lives in <code>${esc(info.workspace.root)}</code>, which is git-friendly and hidden from your project's own folders.</p>`, true),

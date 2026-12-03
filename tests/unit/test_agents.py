@@ -174,3 +174,45 @@ def test_briefing_hook_mode_is_silent_without_a_workspace(
     monkeypatch.chdir(tmp_path)
     assert main(["briefing", "--hook"]) == 0
     assert capsys.readouterr().out == ""
+
+
+# -- the MCP registration -------------------------------------------------------------------------------------
+
+
+def test_the_mcp_server_is_registered_once_and_everything_else_is_kept() -> None:
+    from keel.agents import apply_mcp_server
+
+    created = json.loads(apply_mcp_server(""))
+    assert created["mcpServers"]["keel"] == {"command": "keel", "args": ["mcp"]}  # no machine paths
+    existing = json.dumps(
+        {"mcpServers": {"other": {"command": "x"}, "keel": {"command": "custom", "args": []}}}
+    )
+    merged = json.loads(apply_mcp_server(existing))
+    assert merged["mcpServers"]["other"] == {"command": "x"}
+    assert (
+        merged["mcpServers"]["keel"]["command"] == "custom"
+    )  # a person's own entry is never replaced
+    assert apply_mcp_server(apply_mcp_server("")) == apply_mcp_server("")
+
+
+def test_a_mcp_file_we_do_not_understand_is_not_overwritten() -> None:
+    from keel.agents import apply_mcp_server
+
+    for bad in ("{ nope", "[]", '{"mcpServers": []}'):
+        with pytest.raises(ValueError):
+            apply_mcp_server(bad)
+
+
+def test_init_agent_writes_mcp_json_but_all_does_not(project: Path) -> None:
+    assert main(["init-agent", "--write", "all"]) == 0
+    assert not (project / ".mcp.json").exists()
+    assert main(["init-agent", "--write", "mcp"]) == 0
+    assert json.loads((project / ".mcp.json").read_text())["mcpServers"]["keel"]["args"] == ["mcp"]
+
+
+def test_the_hook_text_does_not_depend_on_mcp_being_registered(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["briefing", "--hook"]) == 0
+    text = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "If the keel MCP tools are not available" in text and "keel list" in text

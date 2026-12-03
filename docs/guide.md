@@ -64,6 +64,7 @@ keel init-agent --write skill        # Claude Code skills: how to use Keel, and 
 keel init-agent --write agents-md    # a marked block in AGENTS.md (Codex and others)
 keel init-agent --write all          # both of those
 keel init-agent --write hooks        # session start: Claude Code runs the briefing for you
+keel init-agent --write mcp          # register Keel's tools for Claude Code in .mcp.json (needs `keel` on PATH)
 ```
 
 The `hooks` option adds one `SessionStart` hook to `.claude/settings.json` (keeping everything else in the file, and refusing a file it cannot read) that runs `keel briefing --hook`, so every session starts with what is in flight, each project's git branch and uncommitted files, and the workspace's health, without the agent having to remember to ask. It needs `keel` on your PATH (`uv tool install` puts it there) and is the only option that touches settings, which is why `all` does not include it. Without `--write` the command only prints the text. The instructions are generated from the tool specs, so they always match the tools, and rerunning replaces only the marked block in `AGENTS.md`.
@@ -242,7 +243,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel doctor [--strict] [--deep] [--fix] [--undo]` | check every file; exit 1 on errors. `--deep` adds probes and the core-edit check; `--fix` and `--undo` are described under [Checking and repairing](#checking-and-repairing-a-workspace) |
 | `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
 | `keel report [FILE \| --briefing]` | make a PDF report |
-| `keel init-agent [--write skill\|agents-md\|all]` | agent instructions |
+| `keel init-agent [--write skill\|agents-md\|hooks\|mcp\|all]` | agent instructions |
 | `keel mcp [--read-only]` | the MCP server on stdio |
 | `keel ui [--port N] [--no-open]` | the web UI, opened in your browser |
 

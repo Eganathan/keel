@@ -231,7 +231,9 @@ def test_setup_status_reflects_what_is_done(live: Client, project: Path) -> None
     status = live.get("/api/setup/status")[1]
     assert status["workspace"] is True
     assert status["projects"] == {"registered": 0, "found": 1}
-    assert status["agent"] == {"skill": False, "agents_md": False, "hooks": False}
+    assert status["agent"] == {"skill": False, "agents_md": False, "hooks": False, "mcp": False}
+    assert live.post("/api/setup/agent", {"what": "mcp"})[1]["written"] == [".mcp.json"]
+    assert live.get("/api/setup/status")[1]["agent"]["mcp"] is True
     assert status["doctor"]["errors"] == 0
     assert (
         "claude mcp add keel" in status["mcp"]["claude"]

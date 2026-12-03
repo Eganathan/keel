@@ -194,6 +194,34 @@ def apply_session_hook(existing: str) -> str:
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 
+MCP_FILE = ".mcp.json"
+MCP_SERVER = {
+    "command": "keel",
+    "args": ["mcp"],
+}  # no paths: keel finds the workspace from the folder it runs in
+
+
+def apply_mcp_server(existing: str) -> str:
+    """The text of a project `.mcp.json` with the Keel MCP server registered once.
+
+    Other servers, and a `keel` entry a person already wrote, are kept as they are. Raises ValueError if the file
+    is not shaped as Claude Code expects, so a file we do not understand is never overwritten.
+    """
+    try:
+        config: Any = json.loads(existing) if existing.strip() else {}
+    except json.JSONDecodeError as error:
+        raise ValueError(".mcp.json is not valid JSON; fix it by hand first") from error
+    if not isinstance(config, dict):
+        raise ValueError(".mcp.json is not a JSON object; fix it by hand first")
+    servers = config.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(
+            ".mcp.json has an mcpServers entry that is not an object; fix it by hand first"
+        )
+    servers.setdefault("keel", dict(MCP_SERVER))
+    return json.dumps(config, indent=2, ensure_ascii=False) + "\n"
+
+
 @dataclass(frozen=True)
 class FilePlan:
     """One file the agent setup would create or change: what it holds now and what it would hold."""
@@ -224,7 +252,8 @@ def _read(path: Path) -> str | None:
 
 def plan_agent_files(project: Path, what: str) -> list[FilePlan]:
     """What `init-agent --write <what>` would do in `project`, without doing it. `what` is skill, agents-md,
-    hooks or all (skill and agents-md only: settings are never part of `all`)."""
+    hooks, mcp or all (skill and agents-md only: files that change what an agent may run, settings.json and
+    .mcp.json, are never part of `all`)."""
     plans: list[FilePlan] = []
     if what in {"skill", "all"}:
         for label, folder, text in (
@@ -249,6 +278,14 @@ def plan_agent_files(project: Path, what: str) -> list[FilePlan]:
         except ValueError as error:
             raise ConflictError(str(error)) from error
         plans.append(FilePlan("Session-start hook (Claude Code)", path, current, proposed))
+    if what == "mcp":
+        path = project / MCP_FILE
+        current = _read(path)
+        try:
+            proposed = apply_mcp_server(current or "")
+        except ValueError as error:
+            raise ConflictError(str(error)) from error
+        plans.append(FilePlan("MCP server registration (Claude Code)", path, current, proposed))
     return plans
 
 

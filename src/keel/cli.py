@@ -329,10 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument(
         "--write",
-        choices=["skill", "agents-md", "hooks", "all"],
+        choices=["skill", "agents-md", "hooks", "mcp", "all"],
         help="skill: .claude/skills/keel/SKILL.md; agents-md: a marked block in AGENTS.md; "
         "hooks: a session-start hook in .claude/settings.json that runs the briefing; "
-        "all: skill and agents-md only, never settings (without --write the text is only printed)",
+        "mcp: register the Keel MCP server in .mcp.json; "
+        "all: skill and agents-md only, never settings or .mcp.json (without --write the text is only printed)",
     )
     agent.add_argument("--dir", help="the project folder to write into (default: the workspace's)")
 
@@ -590,8 +591,10 @@ def _cmd_delete(args: argparse.Namespace) -> int:
 
 
 HOOK_FOOTER = (
-    "This project keeps its work in Keel. Use the keel MCP tools (briefing, search, list_items, "
-    "add_item, move_item, doctor) for todos, RCAs, releases and docs; do not edit .keel/ by hand."
+    "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
+    "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
+    "available, use the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
+    "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script)."
 )
 
 
@@ -885,7 +888,7 @@ def _cmd_init_agent(args: argparse.Namespace) -> int:
     written = set(write_plans(plans))
     for plan in plans:
         state = "wrote" if plan.path in written else "already up to date:"
-        note = " (needs `keel` on PATH)" if args.write == "hooks" else ""
+        note = " (needs `keel` on PATH)" if args.write in {"hooks", "mcp"} else ""
         print(f"{state} {plan.path}{note}")
     return 0
 

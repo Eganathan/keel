@@ -7,6 +7,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - A collection can be named by its title as well as its id (`keel list Backlog`), in the CLI, the UI and agent tools; an unknown name lists the valid ids. (#2)
 - A refused move now names the states the item can move to from where it is. (#15, part)
 - `keel list` aligns its columns, shows the priority, and ends with totals ("showing 14 of 19 (open 14, done 5)") and the flags to narrow or script it. `--state` takes a list (`open,in-progress`) or `!done`; the `list_items` tool does too and returns `by_state`. (#3, #8)
+- `keel init-agent --write mcp` (and a Setup step in the UI) registers the Keel MCP server in the project's `.mcp.json`, with no machine paths and without replacing an entry you wrote. The session-start text now says what to do when the MCP tools are not available: use the same commands through the CLI. (#1)
 
 ## [0.1.0a1] - 2026-12-03
 

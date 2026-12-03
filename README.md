@@ -127,7 +127,7 @@ The web page, the terminal and the agent all go through the same core, so the sa
 | `keel overflow [--days N] [--apply]`, `keel retention [DAYS]` | for scripts: move finished work into the changelog (a dry run without `--apply`), show or set the retention. Your agent does this through its tools. |
 | `keel doctor [--deep] [--fix] [--undo]` | check every file; `--deep` also runs probes and the core-edit check; `--fix` makes the safe repairs, `--undo` reverses them |
 | `keel discover --apply` | register the project folders |
-| `keel init-agent --write all\|hooks` | teach an agent how to use Keel |
+| `keel init-agent --write all\|hooks\|mcp` | teach an agent how to use Keel |
 | `keel connect telegram\|cliq\|email`, `keel send`, `keel report` | messages and PDF reports |
 | `keel mcp [--read-only]` | the MCP server |
 
