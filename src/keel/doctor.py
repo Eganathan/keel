@@ -218,7 +218,10 @@ def _check_item(
             run.warn("secret", path, f"field {name}: environment variable {value.name} is not set")
     if item.path is not None and not (project / item.path).exists():
         run.warn(
-            "path", path, "path: the linked file does not exist (relative to the project folder)"
+            "path",
+            path,
+            "path: the linked file does not exist (looked for relative to the folder that holds .keel; "
+            "if the item came from `keel import docs`, the --root it was imported with is the likely cause)",
         )
     return item
 

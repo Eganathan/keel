@@ -34,7 +34,7 @@ from keel.connectors import (
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError
-from keel.importers import checklist_items, docs_items, run_import
+from keel.importers import checklist_items, docs_items, import_warnings, run_import
 from keel.minimd import to_html
 from keel.presets import install_tracker
 from keel.projects import PROJECTS, project_dir
@@ -342,8 +342,16 @@ def api_import(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, A
     ) as error:  # a link that leaves the folder, or a binary file
         raise ApiError(400, "that file or folder cannot be imported") from error
     apply = bool(body.get("apply"))
+    warnings = import_warnings(
+        workspace, collection, candidates, kind=kind, project=body.get("project") or None
+    )
     report = run_import(
-        workspace, collection, candidates, apply=apply, overwrite=bool(body.get("overwrite"))
+        workspace,
+        collection,
+        candidates,
+        apply=apply,
+        overwrite=bool(body.get("overwrite")),
+        warnings=warnings,
     )
     if apply:
         Audit(workspace.root / "local" / "audit.jsonl").record(
@@ -356,6 +364,7 @@ def api_import(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, A
         "unchanged": report.unchanged,
         "skipped": report.skipped,
         "problems": report.problems,
+        "warnings": report.warnings,
     }
 
 

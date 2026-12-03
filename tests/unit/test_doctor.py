@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -232,3 +233,9 @@ def test_the_doctor_tool_reports_findings(workspace: Workspace, damage: bool) ->
     result = Toolbox(workspace).call("doctor")
     assert result["ok"] is (not damage)
     assert bool(result["findings"]) is damage
+
+
+def test_a_missing_linked_file_says_which_folder_it_was_looked_for_in(workspace: Workspace) -> None:
+    workspace.add_item(replace(make_item(), path="notes/gone.md"))
+    finding = only(diagnose(workspace.root, NO_ENV).findings, "path")
+    assert "folder that holds .keel" in finding.message and "--root" in finding.message

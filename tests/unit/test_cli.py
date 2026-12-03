@@ -408,3 +408,50 @@ def test_update_can_clear_a_parent_and_refuses_nothing_to_do_or_unknown_fields(
     assert code == 1 and "nope" in err
     code, _, err = run(capsys, "update", "todos", "ghost", "--title", "X")
     assert code == 1 and "does not exist" in err
+
+
+def test_import_state_set_and_project_flags(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    notes = project / "notes"
+    notes.mkdir()
+    (notes / "plan.md").write_text("# Plan\n\nThe plan.\n", encoding="utf-8")
+    base = ["import", "docs", str(notes), "--collection", "docs", "--root", str(project)]
+    code, out, _ = run(capsys, *base, "--project", "blog", "--kind", "plan", "--apply")
+    assert code == 0, out
+    item = json.loads(run(capsys, "show", "docs", "notes-plan", "--json")[1])
+    assert item["fields"]["project"] == "blog" and item["fields"]["kind"] == "plan"
+    backlog = project / "b.md"
+    backlog.write_text("- [ ] One\n- [ ] Two\n", encoding="utf-8")
+    code, out, _ = run(
+        capsys,
+        "import",
+        "checklist",
+        str(backlog),
+        "--collection",
+        "todos",
+        "--state",
+        "in-progress",
+        "--set",
+        "priority=low",
+        "--apply",
+    )
+    assert code == 0, out
+    _, listing, _ = run(capsys, "list", "todos", "--state", "in-progress")
+    assert "showing 2 of 2" in listing and listing.count("low") >= 2
+    code, _, err = run(
+        capsys, "import", "checklist", str(backlog), "--collection", "todos", "--set", "oops"
+    )
+    assert code == 1 and "NAME=VALUE" in err
+
+
+def test_import_checklist_warns_without_a_project_when_projects_exist(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "app").mkdir()
+    (project / "app" / "package.json").write_text("{}", encoding="utf-8")
+    assert run(capsys, "discover", "--apply")[0] == 0
+    backlog = project / "b.md"
+    backlog.write_text("- [ ] One\n", encoding="utf-8")
+    code, out, _ = run(capsys, "import", "checklist", str(backlog), "--collection", "todos")
+    assert code == 0 and "warning:" in out and "--project" in out  # a warning is not a failure

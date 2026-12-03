@@ -10,6 +10,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - `keel init-agent --write mcp` (and a Setup step in the UI) registers the Keel MCP server in the project's `.mcp.json`, with no machine paths and without replacing an entry you wrote. The session-start text now says what to do when the MCP tools are not available: use the same commands through the CLI. (#1)
 - The doctor warns when the agent setup cannot work: the hook or the MCP registration is there but `keel` is not on the PATH, or the hook is there without the MCP server. It says the fix. A project with no agent setup is not nagged. (#6)
 - `keel update` edits an existing item from the command line (title, description, url, path, parent, tags, fields, secret references), validated like `add`; `keel mark-verified` records that a doc is up to date. Both were agent-only before. (#4, #12)
+- Importers: `--state` and `--set NAME=VALUE` give every imported item a state and fields; `import docs` takes `--project` and `--kind`. A dry run now warns about a checklist imported without `--project` into a workspace with projects, and about linked files that cannot be found (a wrong `--root`), in the CLI and the UI. The doctor's message for a missing linked file says which folder it looked in and points at `--root`, and `import docs` says in its help and the guide that it links the files rather than copying them. (#7, #9, #10, #11, #13)
 
 ## [0.1.0a1] - 2026-12-03
 

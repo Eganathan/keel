@@ -164,7 +164,16 @@ keel import docs notes/ --collection docs --root . --tag notes          # one it
 keel import json projects.json --collection projects --id-key id --title-key name --field stack
 ```
 
-Run without `--apply` first: it prints what would be created. Then run `keel doctor`. Anything specific to your folder layout belongs in a small script that calls these commands, not in Keel.
+Options every importer takes: `--state S` gives every imported item that state, as it is, with no walk through the workflow (for history that is already live); `--set NAME=VALUE` (repeatable) gives every item a field, for example `--set type=release`. `import docs` also takes `--project NAME` and `--kind KIND` (the `project` and `kind` fields, so the briefing and onboarding recognise the docs).
+
+Two things to know about `import docs`:
+
+- **It links, it does not copy.** An item keeps the file's path, its title and a one-line description. The text stays in the source folder, so deleting or moving that folder leaves items that point at nothing.
+- **`--root` should be the folder that holds `.keel`** (usually `.`). Paths are stored relative to it, and the doctor looks for each file there. An item's id comes from its path, so importing again with a different `--root` makes new items instead of repairing the old ones; delete the stale ones (`keel delete`), or import again with the right root. The dry run warns when the linked files cannot be found.
+
+A dry run also warns about a checklist imported without `--project` into a workspace that has registered projects (the items would have no project, so the briefing cannot group them).
+
+Run without `--apply` first: it prints what would be created, and any warnings. Then run `keel doctor`. Anything specific to your folder layout belongs in a small script that calls these commands, not in Keel.
 
 ## Make it yours: your own categories
 

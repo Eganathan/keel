@@ -33,8 +33,10 @@ from keel.health import (
 )
 from keel.importers import (
     ImportReport,
+    apply_defaults,
     checklist_items,
     docs_items,
+    import_warnings,
     json_items,
     run_import,
 )
@@ -308,17 +310,41 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument(
         "--list", action="store_true", help="list every id that would be created or updated"
     )
+    shared.add_argument(
+        "--state",
+        help="give every imported item this state (kept as given, no walk through the workflow)",
+    )
+    shared.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="give every imported item this field (repeatable), e.g. --set type=release",
+    )
     chk = kinds.add_parser(
         "checklist", parents=[common, shared], help="a Markdown file of - [ ] / - [x] bullets"
     )
     chk.add_argument("file")
     chk.add_argument("--project", help="stored in the item's project field, and part of its id")
     docs = kinds.add_parser(
-        "docs", parents=[common, shared], help="a folder of Markdown files, one item per file"
+        "docs",
+        parents=[common, shared],
+        help="a folder of Markdown files, one item per file (links to the files; the text stays in them)",
+        description="Imports a folder of Markdown files as items that point at the files. Each item keeps only "
+        "the file's path, its title and a one-line description: the text stays in the source folder, so deleting "
+        "or moving that folder leaves the items pointing at nothing.",
+    )
+    docs.add_argument("--project", help="the project field of every item")
+    docs.add_argument(
+        "--kind",
+        dest="doc_kind",
+        help="the kind field of every item (for example architecture)",
     )
     docs.add_argument("folder")
     docs.add_argument(
-        "--root", help="paths are stored relative to this folder (default: the folder itself)"
+        "--root",
+        help="paths are stored relative to this folder, which should be the folder that holds .keel "
+        "(default: the imported folder itself)",
     )
     docs.add_argument("--tag", help="added to every item")
     js = kinds.add_parser("json", parents=[common, shared], help="a JSON list of objects")
@@ -588,8 +614,23 @@ def _cmd_import(args: argparse.Namespace) -> int:
             path_key=args.path_key,
             field_keys=mapping,
         )
+    constants = _typed_fields(workspace.get_collection(args.collection), args.set, [])
+    project_name: str | None = getattr(args, "project", None)
+    if project_name:
+        constants.setdefault("project", project_name)
+    if getattr(args, "doc_kind", None):
+        constants.setdefault("kind", args.doc_kind)
+    candidates = apply_defaults(candidates, state=args.state, fields=constants)
+    warnings = import_warnings(
+        workspace, args.collection, candidates, kind=args.kind, project=project_name
+    )
     report: ImportReport = run_import(
-        workspace, args.collection, candidates, apply=args.apply, overwrite=args.overwrite
+        workspace,
+        args.collection,
+        candidates,
+        apply=args.apply,
+        overwrite=args.overwrite,
+        warnings=warnings,
     )
     for line in report.lines():
         print(line)

@@ -564,3 +564,15 @@ def test_one_place_for_the_secret_and_a_valid_entry_name(live: Client) -> None:
     assert live.post("/api/connectors/save", both)[0] == 400
     bad = {"name": "x", "kind": "cliq", "secret_keychain": "not a name"}  # secret-scan: allow
     assert live.post("/api/connectors/save", bad)[0] == 400
+
+
+def test_import_preview_carries_warnings(live: Client, project: Path) -> None:
+    (project / "app").mkdir()
+    (project / "app" / "package.json").write_text("{}", encoding="utf-8")
+    live.post("/api/setup/discover", {"paths": ["app"]})
+    (project / "b.md").write_text("- [ ] One\n", encoding="utf-8")
+    body = {"kind": "checklist", "path": "b.md", "collection": "todos"}
+    status, result = live.post("/api/import", body)
+    assert status == 200 and not result["problems"]
+    assert result["warnings"] and "--project" in result["warnings"][0]
+    assert live.post("/api/import", {**body, "project": "app"})[1]["warnings"] == []

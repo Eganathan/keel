@@ -310,7 +310,7 @@ async function pageImport() {
   main.innerHTML = UI.header({ title: "Import", lead: "Bring in what you already have. Nothing is written until you have seen the preview and press Import." })
     + `<form class="card form" id="import-form" autocomplete="off">`
     + UI.field({ id: "imp-kind", label: "What are you importing?", type: "select", optionsHtml: UI.options([["checklist", "A Markdown checklist (- [ ] and - [x] lines), one item per line"], ["docs", "A folder of Markdown files, one item per file"]]) })
-    + UI.field({ id: "imp-path", star: false, label: "Path inside your project folder", required: true, placeholder: "notes/backlog.md", hintHtml: `<span class="hint">Relative to <code>${esc(info.workspace.project_dir)}</code>. Files outside it are refused.</span>` })
+    + UI.field({ id: "imp-path", star: false, label: "Path inside your project folder", required: true, placeholder: "notes/backlog.md", hintHtml: `<span class="hint">Relative to <code>${esc(info.workspace.project_dir)}</code>. Files outside it are refused. A folder of Markdown files is linked, not copied: each item points at its file, so keep the files where they are.</span>` })
     + UI.field({ id: "imp-collection", label: "Into which collection", type: "select", optionsHtml: options })
     + UI.field({ id: "imp-project", label: "Project name (optional)", placeholder: "android", wrapId: "imp-project-row" })
     + UI.field({ id: "imp-overwrite", label: "Replace items that already exist and differ", type: "checkbox" })
@@ -327,6 +327,7 @@ async function pageImport() {
     out.innerHTML = UI.card({ html: `<strong>${r.applied ? "Imported" : "Preview"}</strong>
       <p>${lines.map(([label, list]) => `${list.length} ${r.applied && label === "to create" ? "created" : r.applied && label === "to update" ? "updated" : label}`).join(", ")}${r.problems.length ? `, ${UI.pill(`${r.problems.length} problem(s)`, "bad")}` : ""}</p>
       ${r.problems.length ? `<ul>${r.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      ${r.warnings && r.warnings.length ? `<ul>${r.warnings.map((w) => `<li>${UI.pill("warning", "warn")} ${esc(w)}</li>`).join("")}</ul>` : ""}
       ${!r.applied && (r.created.length || r.updated.length) ? UI.button("Import now", { kind: "primary", id: "imp-go" }) : ""}` });
     const go = document.getElementById("imp-go");
     if (go) go.onclick = guard(async () => { await run(true); await refreshState(); renderNav("#/import"); });

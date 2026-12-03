@@ -7,9 +7,11 @@ import pytest
 
 from keel.errors import ValidationError
 from keel.importers import (
+    apply_defaults,
     checklist_items,
     describe_markdown,
     docs_items,
+    import_warnings,
     json_items,
     make_title,
     parse_checklist,
@@ -198,3 +200,57 @@ def test_json_items_map_keys_and_reject_other_shapes(ws: Workspace, tmp_path: Pa
     path.write_text('{"not": "a list"}', encoding="utf-8")
     with pytest.raises(ValidationError):
         json_items(path, "projects", id_key="id", title_key="name")
+
+
+# -- giving every imported item a state and fields, and warning about likely mistakes -------------------------
+
+
+def test_defaults_give_every_item_a_state_and_fields(ws: Workspace, backlog: Path) -> None:
+    items = checklist_items(ws, backlog, "todos", project="blog")
+    given = apply_defaults(items, state="in-progress", fields={"priority": "low"})
+    assert {i.state for i in given} == {"in-progress"}
+    assert all(i.fields["priority"] == "low" and i.fields["project"] == "blog" for i in given)
+    assert apply_defaults(items) == items  # nothing asked, nothing changed
+    report = run_import(ws, "todos", given, apply=True)
+    assert len(report.created) == 4 and not report.problems
+    assert {i.state for i in ws.list_items("todos")} == {
+        "in-progress"
+    }  # no walk through the workflow
+
+
+def test_an_unknown_default_state_is_a_problem_not_a_crash(ws: Workspace, backlog: Path) -> None:
+    given = apply_defaults(checklist_items(ws, backlog, "todos"), state="nope")
+    assert len(run_import(ws, "todos", given).problems) == 4
+
+
+def register(ws: Workspace, name: str) -> None:
+    from tests.helpers import make_item
+
+    ws.add_item(make_item(name, collection="projects", title=name, fields={}))
+
+
+def test_a_checklist_without_a_project_warns_in_a_workspace_with_projects(
+    ws: Workspace, backlog: Path
+) -> None:
+    items = checklist_items(ws, backlog, "todos")
+    assert import_warnings(ws, "todos", items, kind="checklist", project=None) == []
+    register(ws, "blog")
+    [warning] = import_warnings(ws, "todos", items, kind="checklist", project=None)
+    assert "--project" in warning and "1 registered project" in warning
+    assert import_warnings(ws, "todos", items, kind="checklist", project="blog") == []
+    report = run_import(ws, "todos", items, warnings=[warning])
+    assert report.warnings == [warning] and not report.problems
+    assert any(line.startswith("  warning: ") for line in report.lines())
+
+
+def test_docs_whose_files_cannot_be_found_warn_about_the_root(ws: Workspace) -> None:
+    notes = (
+        ws.root / "notes"
+    )  # this workspace is not a hidden .keel, so its own folder is the project folder
+    notes.mkdir()
+    (notes / "plan.md").write_text("# Plan\n\nThe plan.\n", encoding="utf-8")
+    right = docs_items(notes, "docs", root=ws.root)  # stored as notes/plan.md
+    wrong = docs_items(notes, "docs")  # stored as plan.md
+    assert import_warnings(ws, "docs", right, kind="docs", project=None) == []
+    [warning] = import_warnings(ws, "docs", wrong, kind="docs", project=None)
+    assert "1 of 1" in warning and "--root" in warning and ".keel" in warning

@@ -19,6 +19,7 @@ from typing import Any
 
 from keel.errors import KeelError, ValidationError
 from keel.model import FieldValue, Item
+from keel.projects import PROJECTS, project_dir
 from keel.store import Workspace
 
 _NON_ID = re.compile(r"[^a-z0-9]+")
@@ -43,6 +44,9 @@ class ImportReport:
     unchanged: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    warnings: list[str] = field(
+        default_factory=list
+    )  # likely mistakes; they do not stop the import
 
     def lines(self) -> list[str]:
         mode = "applied" if self.applied else "dry run, nothing written (add --apply)"
@@ -52,6 +56,7 @@ class ImportReport:
             f"{len(self.problems)} problem(s)"
         ]
         out += [f"  problem: {p}" for p in self.problems]
+        out += [f"  warning: {w}" for w in self.warnings]
         return out
 
 
@@ -62,8 +67,9 @@ def run_import(
     *,
     apply: bool = False,
     overwrite: bool = False,
+    warnings: Sequence[str] = (),
 ) -> ImportReport:
-    report = ImportReport(applied=apply)
+    report = ImportReport(applied=apply, warnings=list(warnings))
     existing = {i.id: i for i in workspace.list_items(collection_id)}
     seen: set[str] = set()
     for item in candidates:
@@ -93,6 +99,60 @@ def run_import(
         except KeelError as error:
             report.problems.append(f"{item.id}: {error}")
     return report
+
+
+def apply_defaults(
+    items: Sequence[Item],
+    *,
+    state: str | None = None,
+    fields: Mapping[str, FieldValue] | None = None,
+) -> list[Item]:
+    """The items with a state and constant fields given to every one (for example a bulk import of work that is
+    already live). A state is kept as given, with no walk through the workflow; `run_import` checks it."""
+    if state is None and not fields:
+        return list(items)
+    return [
+        replace(
+            item,
+            state=state if state is not None else item.state,
+            fields={**item.fields, **(fields or {})},
+        )
+        for item in items
+    ]
+
+
+def import_warnings(
+    workspace: Workspace,
+    collection_id: str,
+    items: Sequence[Item],
+    *,
+    kind: str,
+    project: str | None,
+) -> list[str]:
+    """Likely mistakes in an import that is otherwise valid, so a dry run can say so before anything is written."""
+    warnings: list[str] = []
+    defined = {f.name for f in workspace.get_collection(collection_id).fields}
+    try:
+        registered = len(workspace.list_items(PROJECTS))
+    except KeelError:  # no projects collection in this workspace
+        registered = 0
+    if kind == "checklist" and project is None and registered and "project" in defined:
+        warnings.append(
+            f"this workspace has {registered} registered project{'s' if registered != 1 else ''}, but no "
+            "--project was given: the items get no project and ids without a project prefix, so the briefing "
+            "cannot group them (add --project NAME)"
+        )
+    linked = [i.path for i in items if i.path]
+    base = project_dir(workspace)
+    missing = [p for p in linked if not (base / p).exists()]
+    if missing:
+        warnings.append(
+            f"{len(missing)} of {len(linked)} linked files do not exist relative to the folder that holds "
+            ".keel, so the doctor will flag them. Paths are stored relative to --root (default: the imported "
+            "folder): set --root to the folder that holds .keel. An id comes from the path, so importing again "
+            "with another --root makes new items instead of fixing these"
+        )
+    return warnings
 
 
 # -- Markdown checklist: "- [ ] text" and "- [x] text", nested lines belong to the bullet above ------------
