@@ -40,7 +40,7 @@ keel --version
    cd ~/work
    keel ui
    ```
-   Your browser opens. The folder is where Keel will keep its hidden `.keel` folder.
+   Your browser opens. The folder is where Keel will keep its hidden `.keel` folder. This needs `keel` installed (see Install above): `uvx` alone does not put it on your PATH. If the page says it needs its session link, open the exact link `keel ui` printed; a bare address is refused.
 2. **Create the workspace.** The first screen asks for a name and offers the starter set: todos, RCAs, releases, changelog, projects and docs.
 3. **Follow Setup**, top to bottom. Every step is safe to repeat, and nothing is written until you press its button:
    - **Projects:** tick the folders Keel found.

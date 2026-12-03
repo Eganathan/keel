@@ -576,3 +576,14 @@ def test_import_preview_carries_warnings(live: Client, project: Path) -> None:
     assert status == 200 and not result["problems"]
     assert result["warnings"] and "--project" in result["warnings"][0]
     assert live.post("/api/import", {**body, "project": "app"})[1]["warnings"] == []
+
+
+def test_a_page_without_the_session_link_explains_what_to_do(empty: Client) -> None:
+    for target in ("/", "/?t=wrong"):
+        status, body, headers = empty.request("GET", target, authed=False)
+        text = body.decode()
+        assert status == 401 and headers["Content-Type"].startswith("text/html")
+        assert "session link" in text and "keel ui" in text and "uv tool install" in text
+        assert empty.token not in text  # the explanation never carries the token
+    status, body, headers = empty.request("GET", "/api/state", authed=False)
+    assert status == 401 and headers["Content-Type"].startswith("text/plain")  # the API stays plain

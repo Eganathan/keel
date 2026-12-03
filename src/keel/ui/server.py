@@ -526,6 +526,20 @@ POST_ROUTES = {
 }
 
 
+NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>
+<style>body{font:15px/1.6 system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:0 20px;color:#e6edf5;background:#0b0f14}
+code{background:#172130;padding:1px 6px;border-radius:5px}h1{font-size:22px}a{color:#2dd4bf}</style>
+<h1>Keel needs its session link</h1>
+<p>This page only opens from the link that <code>keel ui</code> prints in your terminal. The link carries a one-time
+token, so a bare address, an old link or a link from another run is refused. That keeps other pages and programs
+on this machine out.</p>
+<p><strong>To get in:</strong> run <code>keel ui</code> again and open the link it prints (or let it open your
+browser).</p>
+<p><strong>If <code>keel</code> is not found:</strong> <code>uvx</code> alone does not put it on your PATH. Install it
+with <code>uv tool install --prerelease allow "keelhq[mcp]"</code>, or try it once with
+<code>uvx --prerelease allow --from "keelhq[mcp]" keel ui</code>.</p>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "keel"
     protocol_version = "HTTP/1.1"
@@ -563,6 +577,10 @@ class Handler(BaseHTTPRequestHandler):
     def _text(self, status: int, message: str) -> None:
         self._send(status, message.encode("utf-8"), "text/plain; charset=utf-8")
 
+    def _needs_link(self) -> None:
+        """Say, on a page a person opens, why it was refused and how to get in."""
+        self._send(401, NEEDS_LINK.encode("utf-8"), "text/html; charset=utf-8")
+
     def _host_ok(self) -> bool:
         port = self.server.server_address[1]  # type: ignore[index]
         return self.headers.get("Host", "") in {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -580,7 +598,10 @@ class Handler(BaseHTTPRequestHandler):
             self._text(403, "unexpected host name")
             return False
         if not self._cookie_ok():
-            self._text(401, "Open Keel with `keel ui`: this page needs its session link.")
+            if api:
+                self._text(401, "Open Keel with `keel ui`: this needs its session link.")
+            else:
+                self._needs_link()
             return False
         if api and self.headers.get("X-Keel") != "1":
             self._text(403, "missing header")
@@ -594,7 +615,7 @@ class Handler(BaseHTTPRequestHandler):
         token = (parse_qs(url.query).get("t") or [""])[0]
         if token:
             if not self._host_ok() or not hmac.compare_digest(token, self.state.token):
-                self._text(401, "That link is not valid. Open Keel with `keel ui`.")
+                self._needs_link()
                 return
             cookie = f"keel={self.state.token}; HttpOnly; SameSite=Strict; Path=/"
             self._send(302, b"", "text/plain", {"Location": url.path or "/", "Set-Cookie": cookie})
@@ -705,7 +726,10 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
     if server is None:
         raise KeelError(f"no free port from {port} to {port + 19}: use --port")
     url = f"http://127.0.0.1:{server.server_port}/?t={token}"
-    print(f"Keel is running at {url}\nPress Ctrl-C to stop.", flush=True)
+    print(
+        f"Keel is running at {url}\n(Open this exact link: it carries a one-time token.) Press Ctrl-C to stop.",
+        flush=True,
+    )
     if open_browser:
         webbrowser.open(url)
     try:
