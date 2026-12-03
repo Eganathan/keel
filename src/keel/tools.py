@@ -386,7 +386,7 @@ class Toolbox:
             or (text.strip().splitlines() or [""])[0][:80]
             or "Message from Keel"
         )
-        if mode == "confirm" and self.client != "cli":
+        if mode == "confirm" and self.client not in {"cli", "ui"}:
             fingerprint = f"{name}\0{target}\0{subject}\0{text}\0{args.get('attachment', '')}"
             token = hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
             now = time.monotonic()

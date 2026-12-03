@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keel</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/home">Keel</a>
+    <span id="workspace-name" class="muted"></span>
+    <span class="spacer"></span>
+    <a id="health" class="pill" href="#/setup" hidden></a>
+  </header>
+  <div class="shell">
+    <nav id="nav" aria-label="Main"></nav>
+    <main id="main" tabindex="-1"><p class="muted">Loading…</p></main>
+  </div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

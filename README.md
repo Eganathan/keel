@@ -1,249 +1,150 @@
 # Keel
 
-One standard place for what a project tracks (todos, root-cause analyses, releases, docs, links, test accounts, and any category you define), that **people and AI agents both work in**. Agents such as Claude Code, Codex or Gemini CLI reach it through an MCP server; you reach it from the command line. Everything is small JSON files in your repository, so it is diffable, reviewable and yours.
+**One shared place for what your projects track, that you and your AI agents both use.**
 
-Why bother: without it, an agent starts every session knowing nothing about your backlog, your release state or where your docs are. With it, the agent asks the workspace, and the rules you set (a todo cannot be tested until it has a changelog entry) apply to the agent as much as to you.
+Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidden `.keel` folder next to your projects. You work in a web page or the terminal. Your AI agent (Claude Code, Codex, Gemini CLI) works through the same data, so it starts every session knowing what is in flight, instead of knowing nothing.
 
-**Status: early (pre-release).** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor and agent instructions. Not yet: a UI, connectors (Telegram, Cliq), plugins, session hooks, sprints. It is not on PyPI yet and has no licence chosen, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
+> **Status: early.** It works and is tested, but it is not on PyPI yet, has no licence chosen, and the web UI is still growing (see [what is not there yet](#what-is-not-there-yet)). Good for trying, not yet for depending on.
 
-## Quick start (about ten minutes)
+## What you get
 
-You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+- **A web page** (`keel ui`) with a setup wizard, a home page showing what is in flight, and your lists. It runs on your own machine only.
+- **A shared memory for your agent:** it reads and updates the same todos and docs you see, under rules you set (for example, no testing without a changelog entry).
+- **Safety built in:** agents cannot delete, never see secrets, and send messages only after you see a preview.
+- **Reports and messages:** PDF reports, and sending to Telegram, Cliq or email, with nothing for you to script.
 
-**1. Install**
+## Requirements
+
+| You need | Why |
+|---|---|
+| Python 3.11 or newer, and [uv](https://docs.astral.sh/uv/getting-started/installation/) | to install and run Keel |
+| A web browser | for the UI |
+| `git` | project status and "docs gone stale" checks (optional) |
+| Claude Code, or another agent that supports MCP | to let an agent use Keel (optional) |
+| Chrome, Chromium, Edge or Brave | to make PDF reports (optional) |
+
+## Install
 
 ```sh
 uv tool install "keelhq[mcp] @ git+https://github.com/Eganathan/keel.git"
 keel --version
 ```
 
-To update later, run the same command with `--force`. To try it without installing, put `uvx --from "keelhq[mcp] @ git+https://github.com/Eganathan/keel.git"` in front of any `keel` command below.
+To update later, run the same command with `--force`.
 
-**2. Create a workspace in your project**
+## Quick start
 
-```sh
-cd your-project
-keel init --preset tracker
-```
+1. **Go to the folder that holds your projects** (or a single project) and run:
+   ```sh
+   cd ~/work
+   keel ui
+   ```
+   Your browser opens. The folder is where Keel will keep its hidden `.keel` folder.
+2. **Create the workspace.** The first screen asks for a name and offers the starter set: todos, RCAs, releases, changelog, projects and docs.
+3. **Follow Setup**, top to bottom. Every step is safe to repeat, and nothing is written until you press its button:
+   - **Projects:** tick the folders Keel found.
+   - **Teach your agent:** install the skills, the `AGENTS.md` block and the session-start hook (each has a preview).
+   - **Connect your agent:** copy the one command shown and run it in a terminal.
+   - **Health check:** the doctor should say "all clear".
+4. **Start your agent in the same folder** and ask: *"What is open in this project?"*
 
-This makes a hidden `.keel/` folder (so your project's own folders stay what people see) with todos, RCAs, releases, a changelog, projects and docs, and the workflows that go with them. Commit `.keel/` to git; its `local/` folder (the audit log) is git-ignored already.
+The first time, the agent offers to read your projects and write short docs about each (structure, architecture, conventions, commands). After that, every session starts with a briefing, and docs refresh themselves when the code they describe changes.
 
-**3. Try it by hand**
+Prefer a terminal? Everything in the UI works there too: `keel init --preset tracker`, `keel discover --apply`, `keel init-agent --write all`, `keel briefing`.
 
-```sh
-keel add todos first-todo --title "Try Keel" --description "Add one todo and move it along."
-keel move todos first-todo in-progress
-keel list todos
-keel search keel
-keel briefing               # what is in flight, per project
-keel doctor                 # checks every file; "0 errors, 0 warnings" is what you want
-```
+## A typical use case
 
-**4. Connect an AI agent**
-
-For Claude Code (use the absolute path of your project's `.keel` folder):
-
-```sh
-claude mcp add keel -- keel mcp --workspace /absolute/path/to/your-project/.keel
-```
-
-Add `--read-only` after `keel mcp` if the agent should only read and search. Codex, Gemini CLI and others read MCP servers from their own settings: the command to register is `keel mcp --workspace /absolute/path/to/your-project/.keel`; check each tool's current documentation for where it goes.
-
-**5. Tell the agent how to use it**
-
-```sh
-keel init-agent --write skill        # Claude Code skills: how to use Keel, and how to onboard a folder
-keel init-agent --write agents-md    # a marked block in AGENTS.md (Codex and others)
-keel init-agent --write all          # both of those
-keel init-agent --write hooks        # session start: Claude Code runs the briefing for you
-```
-
-The `hooks` option adds one `SessionStart` hook to `.claude/settings.json` (keeping everything else in the file, and refusing a file it cannot read) that runs `keel briefing --hook`, so every session starts with what is in flight, each project's git branch and uncommitted files, and the workspace's health, without the agent having to remember to ask. It needs `keel` on your PATH (`uv tool install` puts it there) and is the only option that touches settings, which is why `all` does not include it. Without `--write` the command only prints the text. The instructions are generated from the tool specs, so they always match the tools, and rerunning replaces only the marked block in `AGENTS.md`.
-
-**6. Ask the agent**
-
-Start your agent in the project and try: "what is open in this project?", "add a todo to fix the login retry, high priority", "move fix-login to testing". The agent calls `briefing` first, then searches, then changes things; a move that breaks a rule is refused with the reason, and every change is recorded in `.keel/local/audit.jsonl`.
-
-## One command center for many projects
-
-Keel is built for a single folder that holds several projects, the way a team or one person keeps one place above many repositories. Put the workspace at that folder and start your agent there:
+You keep three projects in one folder:
 
 ```
-my-command-center/         <- run Claude Code here; this folder holds .keel/
-  .keel/                   <- todos, RCAs, releases, docs, accounts for every project
-  android/                 <- a project (its own git repo, if you like)
+work/                  <- run your agent here
+  .keel/               <- todos, bugs, docs and settings for all three (hidden)
+  android/             <- its own git repository
   blog/
-  project2/
+  api/
 ```
 
-Register each project once, with its folder, then tag its work with `project`:
+A normal day:
 
-```sh
-keel add projects android --title "Android app" --description "The Android client." --path android
-keel add todos fix-login --title "Fix login" --description "Fails on retry." --field project=android
-keel briefing --project android   # that project's work, what is unassigned, and every project's counts
-keel briefing --all               # the whole command center
-keel search login --project android
+1. **Morning.** You start Claude Code in `work/`. The session-start hook has already loaded the briefing: two todos in progress on `android`, one stale doc on `api`, `blog` has uncommitted changes.
+2. **You say:** *"Pick up the login retry bug."* The agent finds it, moves it to *in progress*, and does the work.
+3. **A rule applies.** When it tries to move the todo to *testing*, Keel refuses: *"add a changelog entry for this todo first."* The agent adds the entry, then moves it.
+4. **Docs stay true.** The code changed, so the briefing next time says the `android` architecture doc is stale. The agent reads the git history, updates the doc and marks it verified.
+5. **Friday.** You say: *"Make a weekly status PDF and send it to the team channel."* It renders the PDF, shows you a preview of the message, and sends it only after you agree.
+
+## How it fits together
+
+```
+ You ── web page / terminal ──┐
+                              ▼
+                      ┌──────────────┐        ┌──────────────────────┐
+ Your agent ── MCP ──▶│  Keel core   │◀──────▶│  .keel/ (JSON files) │
+ (Claude, Codex…)     │  rules, checks│        │  collections, items, │
+        ▲             │  secrets,     │        │  workflows, docs     │
+        │             │  audit log    │        └──────────────────────┘
+ session-start hook   └──────┬───────┘
+ runs `keel briefing`        │ preview, then send
+                             ▼
+              Telegram · Cliq · email · PDF reports
 ```
 
-An item belongs to a project through its `project` field, or because its `path` lies inside the project's folder (so a doc under `android/` belongs to android without any field). In the agent, the same is `briefing`, `list_items` and `search` with `project`. Started inside a project folder (say `android/app`), `briefing` focuses on that project by itself; started at the hub it shows everything, and the agent narrows down when you say "work on android". Keep work for different companies in separate workspaces: Keel never reads across them.
+The web page, the terminal and the agent all go through the same core, so the same rules, secret masking and audit log apply to all three.
 
-## Onboarding: the first time, and every time after
+## Stack
 
-The first session in a folder is for teaching Keel what is there, so later sessions start informed.
-
-```sh
-keel discover            # a dry run: lists the project folders (git repositories or folders with a build file)
-keel discover --apply    # registers them in the projects collection
-```
-
-`discover` is a plain scan, with no AI: it reads the git branch and remote (credentials are stripped), guesses the stack from files such as `build.gradle`, `package.json` or `pyproject.toml`, and takes the description from the README. It looks two folders down and skips hidden and dependency folders.
-
-The reading is the agent's job. With the session hook installed, the briefing says when onboarding is pending: folders not yet registered, projects with no docs, or docs gone stale. The agent then offers to follow the `keel-onboard` skill (the same steps are in the `AGENTS.md` block for other agents), and after you agree it:
-
-1. registers the projects you confirm,
-2. reads each project and writes `structure.md`, `architecture.md`, `conventions.md` and `commands.md` under `.keel/docs/<project>/`, plus `.keel/docs/hub/structure.md` for the folder above the projects,
-3. registers each file as a docs item with the paths it `watches`, and calls `mark_verified`, which records the commit it is true as of.
-
-From then on the briefing flags a doc as stale when a commit touched one of its watched paths after that commit, and the agent refreshes it from the git history and verifies it again. Nothing in a project's own source is ever changed. Workspaces made before this feature get the new docs fields with `keel preset tracker`.
-
-## Send messages: Telegram, Cliq and email
-
-Keel can send a message out (a briefing, a report, a note) without you writing a script. Sending is off until you set up a connector, and the connector settings are personal: they live in `.keel/local/connectors.json`, which is git-ignored, and hold only the *names* of environment variables, never a token.
-
-```sh
-export KEEL_TELEGRAM_TOKEN=...        # your bot's token, from @BotFather; set it in your shell or .env
-keel connect telegram --name me --token-env KEEL_TELEGRAM_TOKEN --chat me=123456789
-export KEEL_CLIQ_QA_WEBHOOK=...       # a Cliq channel webhook URL (it contains a key)
-keel connect cliq --name qa --webhook-env KEEL_CLIQ_QA_WEBHOOK
-
-keel connectors                       # what is set up, and whether each variable is set
-keel send me --text "Build is green"  # you are the confirmation: it sends now
-keel send me --briefing               # send today's briefing
-keel send qa --stdin < summary.txt
-
-keel connect email --name mail --host smtp.example.com --from me@example.com \
-  --to me=me@example.com --username me@example.com --password-env KEEL_SMTP_PASSWORD
-keel send mail --to me --subject "Weekly report" --text "See attached." --attach weekly.pdf
-```
-
-Email takes a host, a From address, named recipients, `--security starttls|ssl|none` (`none` only to this machine) and, if the server wants a login, a username and the name of the variable holding the password.
-
-For an agent, `list_connectors` shows the names it may use (never a token, address or chat id) and `send_message` sends. The default is **confirm** mode: the agent's first call returns a preview of exactly what would go out, and only an identical second call sends, so you see the text twice, once before it leaves. Only the chats you named can be addressed, secret values are removed from the text, long text is split to fit, at most 20 messages an hour go out, and each send is audited by connector and target, never by content. `--read-only` removes the send tool.
-
-## PDF reports
-
-```sh
-keel report notes.md --title "Weekly status" --name weekly     # Markdown file to .keel/local/reports/weekly.pdf
-keel report --briefing --name briefing                          # the briefing as a PDF
-keel send me --attach weekly.pdf --text "Weekly status"         # send it
-```
-
-The PDF is made by a Chromium-based browser already on your machine (Chrome, Chromium, Edge or Brave, found automatically; set `KEEL_BROWSER` to a path to choose one), so there is nothing to install for Keel itself. It runs headless in a throw-away profile, never touching yours, and the page is allowed to load nothing from the network. Markdown supports headings, lists, tables, quotes, code, bold and italic, and links; raw HTML and images are not rendered. For an agent the tool is `render_report`, and a message can attach only the PDFs made that way (`attachment`), so an agent cannot send any other file off your machine. Reports are kept in the git-ignored `local/` folder.
-
-HTTPS and email use your operating system's certificate store (the small `truststore` package), so a company network that re-signs traffic with its own certificate works once your machine trusts it. Plain Python does not, which is why a naive script fails there with "self-signed certificate in certificate chain".
-
-## Bring in what you already have
-
-Importers never write unless you pass `--apply`, never overwrite unless you pass `--overwrite`, and give each item an id derived from its content, so running one twice changes nothing.
-
-```sh
-keel import checklist backlog.md --collection todos --project blog     # "- [ ]" / "- [x]" bullets
-keel import docs notes/ --collection docs --root . --tag notes          # one item per Markdown file
-keel import json projects.json --collection projects --id-key id --title-key name --field stack
-```
-
-Run without `--apply` first: it prints what would be created. Then run `keel doctor`. Anything specific to your folder layout belongs in a small script that calls these commands, not in Keel.
-
-## Make it yours: your own categories
-
-A collection is a folder with a `collection.json`. Create `.keel/collections/test-accounts/collection.json`:
-
-```json
-{
-  "schema_version": 0,
-  "id": "test-accounts",
-  "title": "Test accounts",
-  "description": "Accounts used by tests and demos. Passwords are references, never values.",
-  "view": "table",
-  "sensitive": true,
-  "fields": [
-    { "name": "email", "label": "Email", "type": "text", "required": true },
-    { "name": "password", "label": "Password", "type": "secret" }
-  ]
-}
-```
-
-Field types: `text`, `url`, `number`, `date`, `tags`, `path`, `secret`. Then add items (an agent can add collections too, with the `add_collection` tool):
-
-```sh
-keel add test-accounts staging-admin --title "Staging admin" --description "Admin of staging." \
-  --field email=qa@example.com --secret password=env:STAGING_PW
-```
-
-**Secrets are never stored.** A secret field holds only a reference (`env:STAGING_PW`); the value stays in your environment or `.env`. Agents see `••••`, and every tool result and error is scrubbed of any referenced value. `"sensitive": true` masks every field of the collection. Items can have sub-items (`--parent`), links (`--url`) and a file they describe (`--path`). To give a collection a lifecycle, add a workflow (see `.keel/workflows/` after `init --preset tracker` for examples, and [`spec/`](spec/README.md) for the format).
-
-## What an agent can and cannot do
-
-- It can read, search, add, update and move items, run the doctor, and send a message through a connector you set up, after a preview.
-- It cannot delete: there is no delete tool. It retires an item by moving it to a final state; `keel delete` is yours.
-- It cannot see a secret value, and cannot change state without passing the workflow's rules.
-- Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
-
-The seventeen tools are defined in [`spec/mcp/`](spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
-
-## Commands
-
-| Command | What it does |
+| Part | What it is |
 |---|---|
-| `keel init [--preset tracker]` | create a workspace (default folder `.keel`) |
-| `keel context` / `collections` | what the workspace holds |
-| `keel briefing [--project P \| --all]` | what is in flight, for a project or the whole workspace, and what onboarding is pending |
-| `keel discover [--apply]` | find the project folders and register them |
-| `keel preset tracker` | install or update the tracker preset in an existing workspace |
-| `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
-| `keel add` / `keel move <collection> <id> <state>` | write; the same checks as the agent's tools |
-| `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
-| `keel import checklist\|docs\|json` | bring existing files in |
-| `keel doctor [--strict]` | check every file; exit 1 on errors |
-| `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
-| `keel report [FILE \| --briefing]` | make a PDF report |
-| `keel init-agent [--write skill\|agents-md\|all]` | agent instructions |
-| `keel mcp [--read-only]` | the MCP server on stdio |
+| Core | Python 3.11+, standard library plus `jsonschema` and `truststore` |
+| Storage | One small JSON file per item, in `.keel/`, checked against JSON Schemas in `spec/` |
+| Web UI | Python's built-in HTTP server and plain JavaScript, no framework and no build step |
+| Agent access | An MCP server (the official `mcp` SDK, optional install) |
+| PDF reports | Your own Chromium-based browser, run headless |
+| Messages | Telegram Bot API, Cliq webhooks, SMTP, over HTTPS using your operating system's certificates |
+| Checks | `ruff`, `mypy` (strict), `pytest`, a secret scan, GitHub Actions |
 
-Every command finds the workspace from any folder inside the project; `-w PATH` or `KEEL_WORKSPACE` overrides. `--json` prints JSON.
+## Using it effectively
+
+- **Run the agent in the folder that holds `.keel`.** That is what lets it see all your projects at once.
+- **Install the session-start hook.** Without it, an agent has to remember to look; with it, every session begins informed.
+- **Give items a short title and a description someone could read cold.** Agents and teammates both rely on it.
+- **Let the rules do the nagging.** Turn on the "changelog before testing" rule during setup instead of reminding people.
+- **Keep secrets as references.** Store `env:STAGING_PASSWORD`, never the password. Keel never writes a value to disk.
+- **Run the doctor** (`keel doctor`, or the green pill at the top of the page) after bulk edits or imports.
+- **Use `--read-only`** when you register the MCP server for an agent that should only look.
+- **Bring in what you have:** `keel import checklist backlog.md --collection todos` turns an existing checklist into todos (a dry run until you add `--apply`).
+- **Commit `.keel/`.** It is meant to be reviewed like code. Its `local/` folder (audit log, your personal connector settings, PDFs) is already git-ignored.
+
+## Commands at a glance
+
+| | |
+|---|---|
+| `keel ui` | open the web UI |
+| `keel briefing` | what is in flight, per project |
+| `keel list todos` / `show` / `search words` | read |
+| `keel add` / `keel move todos fix-login testing` | write, with the same checks as the agent |
+| `keel doctor` | check every file |
+| `keel discover --apply` | register the project folders |
+| `keel init-agent --write all\|hooks` | teach an agent how to use Keel |
+| `keel connect telegram\|cliq\|email`, `keel send`, `keel report` | messages and PDF reports |
+| `keel mcp [--read-only]` | the MCP server |
+
+Everything, with options and examples, is in the [full guide](docs/guide.md).
 
 ## What is not there yet
 
-Be clear about the gap between this and a full project command centre:
+- **The web UI is read-only for lists so far.** Setup, Home and Help work. Adding, editing, moving and deleting items in the page, a connectors page and an RSS reader are next. Until then, use the commands above.
+- **No inbound messages** (replying in Telegram to drive a session), no plugins, no sprints with carry-over, no OS keychain for secrets.
+- **Only Claude Code gets the session hook.** Other agents are told to call `briefing` first, which is less reliable.
+- **No PyPI release and no licence yet.**
 
-- **Only Claude Code gets a hook.** `--write hooks` is for Claude Code's `SessionStart`; for other agents the `AGENTS.md` block tells the agent to call `briefing` first, which is less reliable than a hook.
-- **No hooks or slash commands.** Keel does not install session-start or after-edit hooks, or commands like `/daily`. The plan is to offer them as opt-in generated files, like `init-agent`.
-- **Outbound only.** Telegram, Cliq and email can be sent to, with a PDF attached; nothing comes back in (replying in a chat to drive a session is not built).
-- **No UI or plugins**, no sprints with carry-over, no OS keychain for secrets (`env:` only).
-- **The doctor only reads.** It reports problems; it does not repair them.
+## Learn more
 
-## Design and principles
-
-- **Spec first.** The JSON Schemas in [`spec/`](spec/README.md) are the product; the Python code implements them, and contract tests keep the two together. Another implementation could follow.
-- **Two layers.** An installed core and your workspace (data, config). Customising never means editing the core.
-- **Flexible at the edges.** A few building blocks (collections, workflows, rules, tools); everything else is data.
-- **Safe by default.** Secrets are references; agents cannot delete; writes are audited.
-
-The full design, including parts not built yet, is in [`docs/design.md`](docs/design.md).
-
-| | Milestone |
-|---|---|
-| M0 | Repository scaffold, CI, secret scan, schemas, contract tests (done) |
-| M1 | Data layer, collections, items, sub-items, secrets, search, workflows and rules (done; sprints later) |
-| M2 | MCP server: generic tools, safety tiers, audit log (done) |
-| M3 | Doctor (file checks done; probes, drift check and repairs later) |
-| M4 | CLI, importers, presets, agent instructions (first version done) |
-| M5 | Minimal UI on the same core |
+- [Full guide and reference](docs/guide.md)
+- [Design, including parts not built yet](docs/design.md)
+- [The specification (schemas and tool definitions)](spec/README.md)
+- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
 
 ## Develop
-
-Requires Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync
@@ -253,4 +154,4 @@ uv run pytest
 bash scripts/check_secrets.sh
 ```
 
-Read [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) first: the specification changes together with its example and its contract test. Licence: not chosen yet.
+Read [`AGENTS.md`](AGENTS.md) first: the specification changes together with its example and its contract test.

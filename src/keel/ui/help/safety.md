@@ -1,0 +1,23 @@
+# Safety
+
+Keel is built so that giving an agent access to your project does not mean trusting it with everything.
+
+## What an agent can do
+
+- Read, search, add, update and move items, and run the doctor.
+- Make PDF reports, and, after a preview you see, send a message through a connector you set up.
+
+## What an agent cannot do
+
+- **Delete.** There is no delete tool.
+- **See a secret.** Secret fields show `••••`, and every result and error is scrubbed of secret values.
+- **Skip a rule.** A workflow move that breaks a rule is refused, with the reason.
+- **Send anywhere you did not list**, or attach any file but a Keel PDF.
+
+## Every change is recorded
+
+Each write is logged in `.keel/local/audit.jsonl`: which tool, which item, whether it worked, who asked. Never a value.
+
+## This page
+
+Keel's UI runs only on your own machine. It is reachable only with the session link `keel ui` opens, and every request must carry it, so another website cannot make your browser act on Keel.

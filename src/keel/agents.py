@@ -7,9 +7,13 @@ of the file. Nothing here reads a workspace's items, so nothing private can end 
 
 from __future__ import annotations
 
+import difflib
 import json
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+from keel.errors import ConflictError
 from keel.tools import load_specs
 
 BEGIN = "<!-- keel:begin -->"
@@ -185,3 +189,72 @@ def apply_session_hook(existing: str) -> str:
             }
         )
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+@dataclass(frozen=True)
+class FilePlan:
+    """One file the agent setup would create or change: what it holds now and what it would hold."""
+
+    label: str
+    path: Path
+    current: str | None
+    proposed: str
+
+    @property
+    def changed(self) -> bool:
+        return self.current != self.proposed
+
+    def diff(self) -> str:
+        return "".join(
+            difflib.unified_diff(
+                (self.current or "").splitlines(keepends=True),
+                self.proposed.splitlines(keepends=True),
+                fromfile=f"{self.path.name} (now)",
+                tofile=f"{self.path.name} (after)",
+            )
+        )
+
+
+def _read(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def plan_agent_files(project: Path, what: str) -> list[FilePlan]:
+    """What `init-agent --write <what>` would do in `project`, without doing it. `what` is skill, agents-md,
+    hooks or all (skill and agents-md only: settings are never part of `all`)."""
+    plans: list[FilePlan] = []
+    if what in {"skill", "all"}:
+        for label, folder, text in (
+            ("Claude skill: how to use Keel", "keel", skill_text()),
+            ("Claude skill: onboarding", "keel-onboard", onboard_skill_text()),
+        ):
+            path = project / ".claude" / "skills" / folder / "SKILL.md"
+            plans.append(FilePlan(label, path, _read(path), text))
+    if what in {"agents-md", "all"}:
+        path = project / "AGENTS.md"
+        current = _read(path)
+        try:
+            proposed = apply_block(current or "", agents_md_block())
+        except ValueError as error:
+            raise ConflictError(str(error)) from error
+        plans.append(FilePlan("AGENTS.md block (Codex and others)", path, current, proposed))
+    if what == "hooks":
+        path = project / ".claude" / "settings.json"
+        current = _read(path)
+        try:
+            proposed = apply_session_hook(current or "")
+        except ValueError as error:
+            raise ConflictError(str(error)) from error
+        plans.append(FilePlan("Session-start hook (Claude Code)", path, current, proposed))
+    return plans
+
+
+def write_plans(plans: list[FilePlan]) -> list[Path]:
+    """Write every plan that changes something. Returns the paths written."""
+    written: list[Path] = []
+    for plan in plans:
+        if plan.changed:
+            plan.path.parent.mkdir(parents=True, exist_ok=True)
+            plan.path.write_text(plan.proposed, encoding="utf-8")
+            written.append(plan.path)
+    return written

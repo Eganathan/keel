@@ -106,7 +106,7 @@ Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plu
 
 ## Stack and decisions
 
-- Python core: pydantic for schemas and contract checks, FastAPI for the local UI server, the Python MCP SDK. Fast route to a solid, readable base; plugins can be any language.
+- Python core: pydantic for schemas and contract checks, the standard library's HTTP server for the local UI (no framework), the Python MCP SDK. Fast route to a solid, readable base; plugins can be any language.
 - Considered: Go (single binary, strong isolation; slower iteration, younger MCP SDK, awkward in-process plugins). Reversible, because the contracts are language neutral.
 - Local first: one person, files on disk, shared through git. A shared team mode can come later.
 - Name: Keel (the beam a ship is built on). Command `keel`, PyPI distribution `keelhq`.
@@ -180,3 +180,13 @@ Not built: inbound messages.
 `send_message` accepts `attachment`: only a name that matches `^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$` and exists in `local/reports/` (so no path can be named and no other file can be sent), up to 20 MB. Telegram sends it with `sendDocument` (the text as the caption if it fits in 1,024 characters, else as messages first), Cliq with the `/files` upload and the text as its `comments` array (the form the TIB script uses), email as a MIME attachment. The `email` connector has a host, a From address, named recipients (the only addresses that can be mailed), `security` (`starttls`, `ssl`, or `none` only to this machine), and an optional username with a `secret_ref` for the password; a subject is flattened to one line so it cannot add headers.
 
 TLS: Python's own certificate check failed on the machine this was built on ("self-signed certificate in certificate chain", a network that re-signs traffic), as did any plain `urllib` call, which is why the TIB script used `curl`. All HTTPS and SMTP here use `truststore`, which asks the operating system, and verified a real HTTPS request on that machine.
+
+## The web UI (as built, first phase)
+
+`keel ui` runs `keel.ui.server`: Python's standard-library `ThreadingHTTPServer` on 127.0.0.1 serving one page (plain JavaScript, no build step, files inside the package) and a small JSON API. Everything the page does goes through the same `Toolbox` (as client `ui`, which like the command line needs no second call to send), importers, `discover`, `plan_agent_files` and doctor as everything else, so rules, masking and the audit log are identical. FastAPI was in the first plan and is not used: a local page and a small API do not need a framework.
+
+Access: the server prints a link with a one-time session token; the first request exchanges it for an HTTP-only, same-site cookie and redirects to a clean URL. Every request must carry that cookie and a local `Host` name (stops DNS rebinding); API requests also need a custom `X-Keel` header, which a page on another site cannot add without a CORS preflight the server never answers. POST bodies must be JSON and at most 1 MB; writes are serialised by a lock (a workspace has one writer). Responses carry a content-security policy that allows only this origin.
+
+API: `GET /api/state`, `/api/setup/status`, `/api/setup/discover`, `/api/setup/agent?what=`, `/api/help[/name]`; `POST /api/call` (any tool the toolbox offers), `/api/setup/init`, `/api/setup/discover` (registers only folders `discover` itself found), `/api/setup/agent` (writes the previewed files). Errors become 404 (not found), 409 (conflict, including a settings file the setup refuses to overwrite) or 400 with a message.
+
+Pages: first-run welcome (creates `.keel`), Home (briefing, project picker, onboarding card), collection and item pages (read-only), Setup (workspace, projects, agent files with diffs, MCP command, doctor) and Help (six pages shipped in the package). Next: add, edit, move and delete with confirmation, the connectors page (secrets as environment names by default, with an opt-in local `.env`), reports, an RSS reader, sprints, sidebar rename and reorder.

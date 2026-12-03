@@ -15,15 +15,13 @@ from typing import Any
 from keel import __version__
 from keel.agents import (
     agents_md_block,
-    apply_block,
-    apply_session_hook,
-    onboard_skill_text,
-    skill_text,
+    plan_agent_files,
+    write_plans,
 )
 from keel.connectors import load_connectors, save_connectors
 from keel.discover import discover
 from keel.doctor import diagnose
-from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
+from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.importers import (
     ImportReport,
     checklist_items,
@@ -292,6 +290,10 @@ def build_parser() -> argparse.ArgumentParser:
         "all: skill and agents-md only, never settings (without --write the text is only printed)",
     )
     agent.add_argument("--dir", help="the project folder to write into (default: the workspace's)")
+
+    ui = commands.add_parser("ui", parents=[common], help="open the Keel web UI on this machine")
+    ui.add_argument("--port", type=int, default=8765)
+    ui.add_argument("--no-open", action="store_true", help="do not open the browser")
 
     mcp = commands.add_parser(
         "mcp", parents=[common], help="run the MCP server on stdio (needs keelhq[mcp])"
@@ -704,33 +706,24 @@ def _cmd_init_agent(args: argparse.Namespace) -> int:
     else:
         folder = _workspace_folder(args.workspace)
         project = folder.parent if folder.name == ".keel" else folder
-    if args.write in {"skill", "all"}:
-        skill = project / ".claude" / "skills" / "keel" / "SKILL.md"
-        skill.parent.mkdir(parents=True, exist_ok=True)
-        skill.write_text(skill_text(), encoding="utf-8")
-        print(f"wrote {skill}")
-        onboard = project / ".claude" / "skills" / "keel-onboard" / "SKILL.md"
-        onboard.parent.mkdir(parents=True, exist_ok=True)
-        onboard.write_text(onboard_skill_text(), encoding="utf-8")
-        print(f"wrote {onboard}")
-    if args.write == "hooks":
-        settings = project / ".claude" / "settings.json"
-        current = settings.read_text(encoding="utf-8") if settings.is_file() else ""
-        try:
-            updated = apply_session_hook(current)
-        except ValueError as error:
-            raise ConflictError(str(error)) from error
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text(updated, encoding="utf-8")
-        print(f"added the session-start hook to {settings} (needs `keel` on PATH)")
-    if args.write in {"agents-md", "all"}:
-        target = project / "AGENTS.md"
-        current = target.read_text(encoding="utf-8") if target.is_file() else ""
-        try:
-            target.write_text(apply_block(current, agents_md_block()), encoding="utf-8")
-        except ValueError as error:
-            raise ConflictError(str(error)) from error
-        print(f"updated {target}")
+    plans = plan_agent_files(project, args.write)
+    written = set(write_plans(plans))
+    for plan in plans:
+        state = "wrote" if plan.path in written else "already up to date:"
+        note = " (needs `keel` on PATH)" if args.write == "hooks" else ""
+        print(f"{state} {plan.path}{note}")
+    return 0
+
+
+def _cmd_ui(args: argparse.Namespace) -> int:
+    from keel.ui.server import serve
+
+    try:
+        folder = _workspace_folder(args.workspace)
+    except NotFoundError:
+        folder = Path.cwd() / ".keel"  # nothing yet: the UI starts with the setup wizard
+    create_in = folder.parent if folder.name == ".keel" else folder
+    serve(folder, create_in, port=args.port, open_browser=not args.no_open)
     return 0
 
 
@@ -813,6 +806,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "delete": _cmd_delete,
     "mcp": _cmd_mcp,
     "doctor": _cmd_doctor,
+    "ui": _cmd_ui,
     "briefing": _cmd_briefing,
     "discover": _cmd_discover,
     "connect": _cmd_connect,
