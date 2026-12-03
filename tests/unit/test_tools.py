@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.helpers import ACCOUNTS, LINKS
+
+from keel.presets import install_tracker
+from keel.store import Workspace
+from keel.tools import Toolbox, ToolError
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Workspace:
+    workspace = Workspace.init(tmp_path / "ws", "Tools test")
+    workspace.create_collection(ACCOUNTS)
+    workspace.create_collection(LINKS)
+    install_tracker(workspace)
+    return workspace
+
+
+@pytest.fixture
+def box(ws: Workspace) -> Toolbox:
+    return Toolbox(ws, client="test")
+
+
+def add(box: Toolbox, item_id: str = "staging-admin", **extra: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "collection": "test-accounts",
+        "id": item_id,
+        "title": "Staging admin",
+        "description": "Admin of the staging workspace.",
+        "fields": {"email": "qa@example.com"},
+    }
+    args.update(extra)
+    result: dict[str, Any] = box.call("add_item", args)
+    return result
+
+
+def test_get_context_describes_the_workspace(box: Toolbox) -> None:
+    add(box)
+    context = box.call("get_context")
+    assert context["workspace"] == "Tools test"
+    counts = {c["id"]: c["items"] for c in context["collections"]}
+    assert counts["test-accounts"] == 1
+    assert counts["todos"] == 0
+    assert {w["id"] for w in context["workflows"]} == {"todo", "rca", "release"}
+    assert all("schema_version" not in c for c in context["collections"])
+
+
+def test_add_get_list_and_search(box: Toolbox) -> None:
+    created = add(box, tags=["staging"])
+    assert created["id"] == "staging-admin"
+    assert box.call("get_item", {"collection": "test-accounts", "id": "staging-admin"})["tags"] == [
+        "staging"
+    ]
+    listed = box.call("list_items", {"collection": "test-accounts"})
+    assert (listed["total"], listed["truncated"]) == (1, False)
+    assert box.call("search", {"query": "staging"})["hits"][0]["id"] == "staging-admin"
+
+
+def test_list_items_filters_and_limits(box: Toolbox) -> None:
+    for n in range(5):
+        add(box, f"item-{n}", **({"parent": "item-0"} if n else {}))
+    assert box.call("list_items", {"collection": "test-accounts", "roots_only": True})["total"] == 1
+    assert box.call("list_items", {"collection": "test-accounts", "parent": "item-0"})["total"] == 4
+    limited = box.call("list_items", {"collection": "test-accounts", "limit": 2})
+    assert (len(limited["items"]), limited["truncated"]) == (2, True)
+
+
+def test_secret_fields_are_masked_and_never_resolved(
+    box: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STAGING_ADMIN_PASSWORD", "swordfish-value-9")
+    box = Toolbox(box.workspace, client="test")  # sees the variable
+    add(
+        box,
+        fields={
+            "email": "qa@example.com",
+            "password": {"secret_ref": "env:STAGING_ADMIN_PASSWORD"},
+        },
+    )
+    shown = box.call("get_item", {"collection": "test-accounts", "id": "staging-admin"})
+    assert shown["fields"]["password"] == "••••"
+    everything = json.dumps(
+        [shown, box.call("search", {"query": "staging"}), box.call("get_context")]
+    )
+    assert "swordfish-value-9" not in everything
+    assert "STAGING_ADMIN_PASSWORD" not in everything
+
+
+def test_a_secret_value_that_leaks_into_text_is_scrubbed(
+    ws: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STAGING_ADMIN_PASSWORD", "swordfish-value-9")
+    box = Toolbox(ws, client="test")
+    add(
+        box,
+        fields={"email": "a@example.com", "password": {"secret_ref": "env:STAGING_ADMIN_PASSWORD"}},
+    )
+    # someone pastes the value into a description, and an agent asks for an item named like the value
+    box.call(
+        "update_item",
+        {
+            "collection": "test-accounts",
+            "id": "staging-admin",
+            "description": "the password is swordfish-value-9",
+        },
+    )
+    shown = box.call("get_item", {"collection": "test-accounts", "id": "staging-admin"})
+    assert "swordfish-value-9" not in json.dumps(shown)
+    with pytest.raises(ToolError) as caught:
+        box.call("get_item", {"collection": "test-accounts", "id": "swordfish-value-9"})
+    assert "swordfish-value-9" not in str(caught.value)
+
+
+def test_token_shaped_text_is_scrubbed(box: Toolbox) -> None:
+    token = (
+        "zapikey=" + "abcdef0123456789"
+    )  # built in two parts so the secret scan has nothing to flag
+    add(box, description=f"webhook {token} here")
+    shown = box.call("get_item", {"collection": "test-accounts", "id": "staging-admin"})
+    assert "abcdef0123456789" not in json.dumps(shown)
+
+
+def test_update_merges_fields_and_clears_a_parent(box: Toolbox) -> None:
+    add(box, "parent-item")
+    add(box, "child", parent="parent-item", fields={"email": "a@example.com", "data_center": "in"})
+    updated = box.call(
+        "update_item",
+        {
+            "collection": "test-accounts",
+            "id": "child",
+            "fields": {"data_center": "jp"},
+            "parent": None,
+        },
+    )
+    assert updated["fields"] == {"email": "a@example.com", "data_center": "jp"}
+    assert "parent" not in updated
+
+
+def test_state_changes_only_with_move_item(box: Toolbox) -> None:
+    box.call(
+        "add_item",
+        {"collection": "todos", "id": "fix-it", "title": "Fix it", "description": "Fix."},
+    )
+    assert box.call("get_item", {"collection": "todos", "id": "fix-it"})["state"] == "open"
+    with pytest.raises(ToolError):  # state is not an argument of update_item
+        box.call("update_item", {"collection": "todos", "id": "fix-it", "state": "done"})
+    moved = box.call(
+        "move_item", {"collection": "todos", "id": "fix-it", "to_state": "in-progress"}
+    )
+    assert moved["state"] == "in-progress"
+    with pytest.raises(ToolError) as caught:
+        box.call("move_item", {"collection": "todos", "id": "fix-it", "to_state": "done"})
+    assert "does not allow" in str(caught.value)
+    assert box.call("list_items", {"collection": "todos", "state": "in-progress"})["total"] == 1
+
+
+def test_add_collection_creates_a_category(box: Toolbox) -> None:
+    created = box.call(
+        "add_collection",
+        {
+            "id": "api-refs",
+            "title": "API references",
+            "description": "Links to API docs.",
+            "fields": [{"name": "version", "type": "text"}],
+        },
+    )
+    assert created["items"] == 0
+    assert "api-refs" in {c["id"] for c in box.call("list_collections")["collections"]}
+
+
+def test_read_only_toolbox_offers_and_runs_only_read_tools(ws: Workspace) -> None:
+    box = Toolbox(ws, read_only=True)
+    assert {t.tier for t in box.tools()} == {"read"}
+    with pytest.raises(ToolError) as caught:
+        box.call("add_item", {"collection": "todos", "id": "x", "title": "x", "description": "x"})
+    assert "read-only" in str(caught.value)
+    assert box.call("get_context")["workspace"] == "Tools test"
+
+
+def test_unknown_tool_and_bad_arguments_give_value_free_errors(box: Toolbox) -> None:
+    with pytest.raises(ToolError):
+        box.call("delete_item", {"collection": "todos", "id": "x"})
+    with pytest.raises(ToolError) as caught:
+        box.call("get_item", {"collection": "Not Valid", "id": "x"})
+    assert "Not Valid" not in str(caught.value)
+    with pytest.raises(ToolError):
+        box.call("search", {"query": "x", "limit": 500})
+
+
+def test_write_calls_are_audited_without_values(box: Toolbox, ws: Workspace) -> None:
+    add(box, description="a long private description")
+    with pytest.raises(ToolError):
+        add(box)  # duplicate id
+    box.call("search", {"query": "staging"})  # reads are not recorded
+    lines = (ws.root / ".keel" / "audit.jsonl").read_text().splitlines()
+    entries = [json.loads(line) for line in lines]
+    assert [(e["tool"], e["ok"], e["collection"], e["item"], e["client"]) for e in entries] == [
+        ("add_item", True, "test-accounts", "staging-admin", "test"),
+        ("add_item", False, "test-accounts", "staging-admin", "test"),
+    ]
+    assert "private description" not in "".join(lines)
+
+
+def test_an_unexpected_failure_does_not_leak_its_details(box: Toolbox) -> None:
+    def broken(_: dict[str, Any]) -> Any:
+        raise RuntimeError("internal detail that must not be shown")
+
+    box._handlers["get_context"] = broken
+    with pytest.raises(ToolError) as caught:
+        box.call("get_context")
+    assert "internal detail" not in str(caught.value)
+    assert "RuntimeError" in str(caught.value)

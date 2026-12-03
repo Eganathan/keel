@@ -2,11 +2,11 @@
 
 A solid base for agent-ready project workspaces. Keel gives a team one standard place for what it tracks (todos, root-cause analyses, releases, docs, links, scripts, projects, notes, and any category you define), an MCP server so AI agents such as Claude, Codex or Gemini CLI can read and update it, and a `doctor` that keeps it healthy.
 
-**Status: M1b, data layer and workflows.** A Python library only; no command line, MCP server or UI yet. The specification and the contract tests come first; the code that satisfies them follows milestone by milestone. Licence: not chosen yet. Do not publish.
+**Status: M2, an MCP server over the data layer and workflows.** No UI and no other CLI commands yet. The specification and the contract tests come first; the code that satisfies them follows milestone by milestone. Licence: not chosen yet. Do not publish.
 
 ## What works today
 
-A Python API for a workspace of collections and items (`keel.store.Workspace`, `keel.search.search`) with schema validation, secret references, masked search results, and workflows whose moves are checked against rules (`Workspace.move`, `keel.presets.install_tracker`), plus the command `keel --version`. No CLI commands, MCP server or UI yet. The README stays short on purpose: it describes what exists, not what is planned, so it never promises something the code does not do. The full design, written ahead of the code, is in [`docs/design.md`](docs/design.md). The contract is in [`spec/`](spec/README.md).
+A Python API for a workspace of collections and items (`keel.store.Workspace`, `keel.search.search`) with schema validation, secret references, masked search results, and workflows whose moves are checked against rules (`Workspace.move`, `keel.presets.install_tracker`), and an MCP server (`keel mcp`) that lets an AI agent read, search, add, update and move items. No CLI commands, MCP server or UI yet. The README stays short on purpose: it describes what exists, not what is planned, so it never promises something the code does not do. The full design, written ahead of the code, is in [`docs/design.md`](docs/design.md). The contract is in [`spec/`](spec/README.md).
 
 ## Principles
 
@@ -23,12 +23,26 @@ A Python API for a workspace of collections and items (`keel.store.Workspace`, `
 | M0 | Repository scaffold, CI, secret scan, first schemas, contract tests (done) |
 | M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
 | M1b | Workflows and rules; todos, RCAs, releases and a changelog built on them (done; sprints later) |
-| M2 | MCP server: generic read and write tools, safety tiers and guards |
+| M2 | MCP server: generic read and write tools, safety tiers and guards (done; no delete tool yet) |
 | M3 | `keel doctor`: schema checks, route and tool probes, drift check, repairs with rollback |
 | M4 | CLI: `keel init`, presets |
 | M5 | Minimal UI on the same core |
 
 Nothing after M0 starts before the contract tests of the milestone before it pass.
+
+## Use with an AI agent
+
+Install with the MCP extra and point the server at a workspace folder:
+
+```sh
+pip install 'keelhq[mcp]'
+keel mcp --workspace /path/to/workspace            # all tools
+keel mcp --workspace /path/to/workspace --read-only  # read and search only
+```
+
+In Claude Code: `claude mcp add keel -- keel mcp --workspace /path/to/workspace`. Codex and Gemini CLI also read MCP servers from their own settings; check each tool's current documentation for the exact syntax.
+
+The ten tools (`spec/mcp/`): `get_context` (call it first), `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, and the write tools `add_collection`, `add_item`, `update_item`, `move_item`. Secret fields are always shown masked and are stored only as references. Every result and error is scrubbed of secret values, and each write call is recorded in `<workspace>/.keel/audit.jsonl` (tool, target, outcome, never a value). There is no delete tool yet: an agent can move an item to a final state, and deleting stays a person's action.
 
 ## Develop
 

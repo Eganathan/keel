@@ -1,0 +1,81 @@
+"""Removes secrets from anything that leaves the server.
+
+Two layers back up the rule that a result never holds a secret: the data model returns masked fields, and this
+scrubber also removes (a) the current value of every environment variable the workspace refers to with a
+`secret_ref`, and (b) text that looks like a token or a private key.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from keel.secrets import SecretRef
+from keel.store import Workspace
+
+REDACTED = "[removed]"
+MIN_SECRET_LENGTH = 4  # a shorter "secret" would blank out ordinary words
+_PATTERNS = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
+    re.compile(r"zapikey=[A-Za-z0-9]{8,}"),
+    re.compile(r"bot[0-9]{6,}:[A-Za-z0-9_-]{20,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+)
+
+
+class Scrubber:
+    def __init__(self, workspace: Workspace, environ: Mapping[str, str] | None = None) -> None:
+        self._workspace = workspace
+        self._environ = os.environ if environ is None else environ
+        self._values: list[str] = []
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Re-read which secrets the workspace refers to. Call after a change that may add a reference."""
+        names: set[str] = set()
+        for collection in self._workspace.list_collections():
+            for item in self._workspace.list_items(collection.id):
+                names.update(
+                    v.name
+                    for v in item.fields.values()
+                    if isinstance(v, SecretRef) and v.scheme == "env"
+                )
+        names.update(_config_env_names(self._workspace.config))
+        values = {
+            self._environ[n] for n in names if len(self._environ.get(n, "")) >= MIN_SECRET_LENGTH
+        }
+        self._values = sorted(
+            values, key=len, reverse=True
+        )  # longest first, so a value inside another is safe
+
+    def text(self, value: str) -> str:
+        for secret in self._values:
+            value = value.replace(secret, REDACTED)
+        for pattern in _PATTERNS:
+            value = pattern.sub(REDACTED, value)
+        return value
+
+    def scrub(self, data: Any) -> Any:
+        if isinstance(data, str):
+            return self.text(data)
+        if isinstance(data, list):
+            return [self.scrub(v) for v in data]
+        if isinstance(data, dict):
+            return {self.text(str(k)): self.scrub(v) for k, v in data.items()}
+        return data
+
+
+def _config_env_names(node: Any) -> set[str]:
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "secret_ref" and isinstance(value, str) and value.startswith("env:"):
+                found.add(value[4:])
+            else:
+                found |= _config_env_names(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= _config_env_names(value)
+    return found

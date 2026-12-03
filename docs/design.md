@@ -61,6 +61,10 @@ Generic tools over the collections and the tracked areas, each with a title and 
 
 Safety tiers: read, write, outbound, action. Guards live inside the tool (for example a daily sign-in budget for a test tool). Rules such as "moving a todo to testing needs a changelog row" are enforced by the tools, so they hold for every agent.
 
+## MCP in M2 (as built)
+
+`keel mcp --workspace <folder> [--read-only]` serves ten tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `.keel/audit.jsonl` without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
+
 ## Secrets and the model
 
 1. Config and items hold references; values live in an untracked `.env` or, better, the OS keychain.
@@ -110,7 +114,7 @@ Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plu
 | M0 | Scaffold, CI, secret scan, first schemas, contract tests (done) |
 | M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
 | M1b | Workflows and rules: states, moves, Definition-of-Done style rules; todos, RCAs, releases and a changelog as collections with workflows (done; sprints and their carry-over come later) |
-| M2 | MCP server: generic read and write tools, safety tiers and guards |
+| M2 | MCP server: generic read and write tools, safety tiers and guards (done: ten tools, no delete, audit log) |
 | M3 | `doctor`: schema checks, route and tool probes, drift check, safe repairs with rollback |
 | M4 | CLI: `keel init`, presets |
 | M5 | Minimal UI on the same core |

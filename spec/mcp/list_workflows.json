@@ -1,0 +1,17 @@
+{
+  "name": "list_workflows",
+  "description": "List the workflows: their states, the allowed moves between states, and the rules a move must satisfy.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

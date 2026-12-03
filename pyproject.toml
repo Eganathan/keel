@@ -15,12 +15,18 @@ dependencies = ["jsonschema>=4.23"]
 [project.scripts]
 keel = "keel.cli:main"
 
+[project.optional-dependencies]
+mcp = [
+    "mcp>=1.2",
+]
+
 [dependency-groups]
 dev = [
   "pytest>=8",
   "ruff>=0.6",
   "mypy>=1.11",
   "types-jsonschema>=4.23",
+  "mcp>=1.2",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -29,6 +35,7 @@ packages = ["src/keel"]
 # The installed package carries its own copy of the schemas; in development keel.spec reads spec/schemas.
 [tool.hatch.build.targets.wheel.force-include]
 "spec/schemas" = "keel/_spec/schemas"
+"spec/mcp" = "keel/_spec/mcp"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

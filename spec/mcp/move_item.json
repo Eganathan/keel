@@ -1,0 +1,34 @@
+{
+  "name": "move_item",
+  "description": "Move an item to another state of its collection's workflow, for example from in-progress to testing. Refused if the workflow does not allow the move or a rule of the move is not satisfied; the error says which rule.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "to_state": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      }
+    },
+    "required": [
+      "collection",
+      "id",
+      "to_state"
+    ]
+  }
+}

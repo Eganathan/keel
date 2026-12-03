@@ -1,0 +1,40 @@
+{
+  "name": "list_items",
+  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in a given workflow state. Secret fields are shown masked. Returns at most `limit` items (default 50, maximum 100) and says if more exist.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "parent": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "roots_only": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "collection"
+    ]
+  }
+}

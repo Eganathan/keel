@@ -1,0 +1,83 @@
+{
+  "name": "add_collection",
+  "description": "Create a collection: a category such as test accounts, product links or API references. Give it a title and a description, optionally a field list (types: text, url, path, number, date, tags, secret), a view (table, tree, cards, links), a sensitive flag and a workflow id.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": {
+        "type": "string",
+        "minLength": 1
+      },
+      "view": {
+        "enum": [
+          "table",
+          "tree",
+          "cards",
+          "links"
+        ]
+      },
+      "sensitive": {
+        "type": "boolean"
+      },
+      "workflow": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "fields": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text",
+                "url",
+                "path",
+                "number",
+                "date",
+                "tags",
+                "secret"
+              ]
+            },
+            "required": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "type"
+          ]
+        }
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "description"
+    ]
+  }
+}

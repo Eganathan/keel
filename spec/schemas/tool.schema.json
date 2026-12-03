@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:keel:spec:tool:v0",
+  "title": "MCP tool specification",
+  "description": "One MCP tool: its name, the description an agent reads, its safety tier, MCP hints and the JSON Schema of its input. The server registers its tools from these files.",
+  "type": "object",
+  "required": [
+    "name",
+    "description",
+    "tier",
+    "annotations",
+    "input_schema"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 20
+    },
+    "tier": {
+      "enum": [
+        "read",
+        "write",
+        "outbound",
+        "action"
+      ]
+    },
+    "annotations": {
+      "type": "object",
+      "required": [
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "readOnlyHint": {
+          "type": "boolean"
+        },
+        "destructiveHint": {
+          "type": "boolean"
+        },
+        "idempotentHint": {
+          "type": "boolean"
+        },
+        "openWorldHint": {
+          "type": "boolean"
+        }
+      }
+    },
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        }
+      }
+    }
+  }
+}

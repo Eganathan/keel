@@ -17,7 +17,7 @@ from jsonschema.exceptions import ValidationError as SchemaError
 
 from keel.errors import KeelError, ValidationError
 
-KINDS = ("collection", "item", "config", "workflow")
+KINDS = ("collection", "item", "config", "workflow", "tool")
 
 
 @cache
@@ -31,6 +31,15 @@ def schema_dir() -> Path:
         if candidate.is_dir():
             return candidate
     raise KeelError("the specification schemas were not found")
+
+
+@cache
+def mcp_dir() -> Path:
+    """The tool specifications: the packaged copy when installed, otherwise the repository's `spec/mcp`."""
+    packaged = Path(__file__).parent / "_spec" / "mcp"
+    if packaged.is_dir():
+        return packaged
+    return schema_dir().parent / "mcp"
 
 
 @cache
@@ -60,10 +69,13 @@ def _describe(error: SchemaError) -> str:
     return f"{where}: fails the {keyword} rule"
 
 
+def validate_with(checker: Draft202012Validator, document: object, what: str) -> None:
+    """Raise ValidationError (value-free text) when `document` fails `checker`."""
+    errors = sorted(checker.iter_errors(document), key=lambda e: list(map(str, e.absolute_path)))
+    if errors:
+        raise ValidationError(f"invalid {what}", [_describe(e) for e in errors])
+
+
 def validate(kind: str, document: object) -> None:
     """Raise ValidationError when `document` does not satisfy the `kind` schema."""
-    errors = sorted(
-        validator(kind).iter_errors(document), key=lambda e: list(map(str, e.absolute_path))
-    )
-    if errors:
-        raise ValidationError(f"invalid {kind}", [_describe(e) for e in errors])
+    validate_with(validator(kind), document, kind)
