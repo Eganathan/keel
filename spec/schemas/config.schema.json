@@ -44,6 +44,11 @@
         }
       }
     },
+    "retention_days": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many days finished work (Completed or Archived entries of the now collection) stays before it overflows into the changelog. Default 90."
+    },
     "modules": {
       "type": "array",
       "items": {

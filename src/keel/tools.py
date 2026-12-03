@@ -38,6 +38,7 @@ from keel.connectors import (
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
+from keel.flow import overflow
 from keel.freshness import project_of_item
 from keel.gitinfo import head
 from keel.importers import slug
@@ -100,7 +101,7 @@ def item_view(item: Item, collection: Collection) -> dict[str, Any]:
         "title": item.title,
         "description": item.description,
     }
-    for key in ("parent", "url", "path", "last_verified", "state"):
+    for key in ("parent", "url", "path", "last_verified", "state", "state_since"):
         value = getattr(item, key)
         if value is not None:
             view[key] = value
@@ -238,6 +239,7 @@ class Toolbox:
         ws = self.workspace
         return {
             "workspace": ws.config["name"],
+            "retention_days": ws.retention_days,
             "collections": [
                 _collection_view(c, len(ws.list_items(c.id))) for c in ws.list_collections()
             ],
@@ -302,6 +304,9 @@ class Toolbox:
             ],
         }
 
+    def _tool_overflow_due(self, args: dict[str, Any]) -> dict[str, Any]:
+        return overflow(self.workspace, days=args.get("days")).to_document()
+
     def _tool_doctor(self, _: dict[str, Any]) -> dict[str, Any]:
         return diagnose(self.workspace.root).to_document()
 
@@ -329,6 +334,13 @@ class Toolbox:
         }
 
     # -- write tools ----------------------------------------------------------------------------------
+
+    def _tool_overflow(self, args: dict[str, Any]) -> dict[str, Any]:
+        return overflow(self.workspace, days=args.get("days"), apply=True).to_document()
+
+    def _tool_set_retention(self, args: dict[str, Any]) -> dict[str, Any]:
+        self.workspace.set_retention_days(args["days"])
+        return {"retention_days": self.workspace.retention_days}
 
     def _tool_add_collection(self, args: dict[str, Any]) -> dict[str, Any]:
         document = {"schema_version": 0, **args}

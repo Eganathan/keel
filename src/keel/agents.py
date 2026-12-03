@@ -56,6 +56,9 @@ How to work:
    it, do not work around it.
 4. Give every item a short title and a description a teammate can read cold.
 5. Run `doctor` after a bulk change.
+6. If the briefing has a `housekeeping` note, finished work in `now` is older than the retention period: show the
+   user `overflow_due`, and call `overflow` only after they agree. Change the period with `set_retention` only
+   when asked.
 
 Rules:
 

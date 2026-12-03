@@ -4,13 +4,32 @@ build-backend = "hatchling.build"
 
 [project]
 name = "keelhq"
-version = "0.0.0"
+version = "0.1.0a1"
 description = "Keel: a solid base for agent-ready project workspaces (skeleton, MCP server, doctor)."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }  # MIT
+authors = [{ name = "Eganathan R" }]
+keywords = ["mcp", "claude-code", "agents", "project-management", "workspace", "todo", "changelog"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+]
 dependencies = ["jsonschema>=4.23",
     "truststore>=0.9"]
+
+[project.urls]
+Homepage = "https://github.com/Eganathan/keel"
+Source = "https://github.com/Eganathan/keel"
+Issues = "https://github.com/Eganathan/keel/issues"
+Changelog = "https://github.com/Eganathan/keel/blob/main/CHANGELOG.md"
 
 [project.scripts]
 keel = "keel.cli:main"

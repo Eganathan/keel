@@ -62,6 +62,10 @@ def _read_json(path: Path) -> Any:
         raise ValidationError(f"{path.name} is not valid JSON", [f"line {error.lineno}"]) from error
 
 
+def _today() -> str:
+    return datetime.date.today().isoformat()
+
+
 def _is_date(text: str) -> bool:
     try:
         datetime.date.fromisoformat(text)
@@ -133,8 +137,21 @@ def find_workspace(start: str | Path) -> Path | None:
 class Workspace:
     CONFIG = "keel.config.json"
 
+    DEFAULT_RETENTION_DAYS = 90
+
     def __init__(self, root: Path, config: dict[str, Any]) -> None:
         self.root = root
+        self.config = config
+
+    @property
+    def retention_days(self) -> int:
+        """Days finished work stays in `now` before it overflows into the changelog (default 90)."""
+        return int(self.config.get("retention_days", self.DEFAULT_RETENTION_DAYS))
+
+    def set_retention_days(self, days: int) -> None:
+        config = {**self.config, "retention_days": days}
+        validate("config", config)
+        _write_json(self.root / self.CONFIG, config)
         self.config = config
 
     # -- the workspace itself -------------------------------------------------------------------------
@@ -310,6 +327,8 @@ class Workspace:
             problems.append("url: must be an http or https URL")
         if item.last_verified is not None and not _is_date(item.last_verified):
             problems.append("last_verified: must be a date (YYYY-MM-DD)")
+        if item.state_since is not None and not _is_date(item.state_since):
+            problems.append("state_since: must be a date (YYYY-MM-DD)")
         workflow = self._workflow_of(item.collection)
         if workflow is None and item.state is not None:
             problems.append("state: this collection has no workflow")
@@ -339,11 +358,13 @@ class Workspace:
         it must still be a state of the workflow, which `_validate_item` checks.
         """
         workflow = self._workflow_of(item.collection)
-        if workflow is None or (keep_state and item.state is not None):
+        if workflow is None:
             return item
+        if keep_state and item.state is not None:
+            return item if item.state_since else replace(item, state_since=_today())
         if item.state not in (None, workflow.initial.id):
             raise ConflictError("a new item starts in the initial state; change it with move()")
-        return replace(item, state=workflow.initial.id)
+        return replace(item, state=workflow.initial.id, state_since=_today())
 
     def check_item(self, item: Item, *, keep_state: bool = False) -> Item:
         """Run every check `add_item` or `update_item` would run, without writing. Returns the prepared item."""
@@ -406,7 +427,7 @@ class Workspace:
         problems = self._rule_problems(item, move)
         if problems:
             raise ConflictError(f"cannot move {item_id} to {to_state}: " + "; ".join(problems))
-        moved = replace(item, state=to_state)
+        moved = replace(item, state=to_state, state_since=_today())
         _write_json(self._item_path(collection_id, item_id), moved.to_document())
         return moved
 

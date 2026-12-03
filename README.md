@@ -2,7 +2,7 @@
 
 **One shared place for what your projects track, that you and your AI agents both use.**
 
-Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidden `.keel` folder next to your projects. You work in a web page or the terminal. Your AI agent (Claude Code, Codex, Gemini CLI) works through the same data, so it starts every session knowing what is in flight, instead of knowing nothing.
+Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidden `.keel` folder next to your projects. You work mainly through your AI agent (Claude Code first; Codex and Gemini CLI too), and in a web page when you want to look around. The agent works through the same data, so it starts every session knowing what is in flight, instead of knowing nothing.
 
 > **Status: early.** It works and is tested, but it is not on PyPI yet, and some features are still missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying, not yet for depending on.
 
@@ -10,6 +10,7 @@ Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidd
 
 - **A web page** (`keel ui`) with a setup wizard, a home page showing what is in flight, your lists (add, edit, move, delete, search, import) and your Markdown docs. It runs on your own machine only.
 - **A shared memory for your agent:** it reads and updates the same todos and docs you see, under rules you set (for example, no testing without a changelog entry).
+- **Work by stage, with a changelog that never bloats** (the `command-center` preset): a backlog, a **Now** list whose entries move through planning, ready for implementation, implementation, testing, on hold, ready and completed, and a changelog with a status from dev to live. Finished work older than a retention period you choose (90 days by default) overflows into the changelog, which your agent offers at the start of a session.
 - **Safety built in:** agents cannot delete, never see secrets, and send messages only after you see a preview.
 - **Reports and messages:** PDF reports, and sending to Telegram, Cliq or email, with nothing for you to script.
 
@@ -122,6 +123,8 @@ The web page, the terminal and the agent all go through the same core, so the sa
 | `keel briefing` | what is in flight, per project |
 | `keel list todos` / `show` / `search words` | read |
 | `keel add` / `keel move todos fix-login testing` | write, with the same checks as the agent |
+| `keel init --preset command-center` | Backlog, Now (work by stage) and a changelog with statuses (`--dod` adds the changelog-before-testing rule) |
+| `keel overflow [--days N] [--apply]`, `keel retention [DAYS]` | for scripts: move finished work into the changelog (a dry run without `--apply`), show or set the retention. Your agent does this through its tools. |
 | `keel doctor [--deep] [--fix] [--undo]` | check every file; `--deep` also runs probes and the core-edit check; `--fix` makes the safe repairs, `--undo` reverses them |
 | `keel discover --apply` | register the project folders |
 | `keel init-agent --write all\|hooks` | teach an agent how to use Keel |

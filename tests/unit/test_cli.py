@@ -245,3 +245,44 @@ def test_doctor_undo_without_a_backup_is_a_clear_error(
 ) -> None:
     code, _, err = run(capsys, "doctor", "--undo")
     assert code != 0 and "no repair" in err
+
+
+def test_command_center_preset_from_init_and_overflow_through_the_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--preset", "command-center"]) == 0
+    ws = Workspace.open(tmp_path / ".keel")
+    assert {"now", "changelog", "todos"} <= {c.id for c in ws.list_collections()}
+    capsys.readouterr()
+
+    code, out, _ = run(capsys, "retention")
+    assert code == 0 and "90" in out
+    assert run(capsys, "retention", "30")[0] == 0
+    assert Workspace.open(tmp_path / ".keel").retention_days == 30
+    assert run(capsys, "retention", "0")[0] == 1
+
+    from dataclasses import replace
+
+    from keel.model import Item
+
+    old = Item(
+        "old", "now", "Old work", "Done long ago.", state="completed", state_since="2025-01-01"
+    )
+    ws.add_item(replace(old), keep_state=True)
+    code, out, _ = run(capsys, "overflow")
+    assert code == 0 and "old" in out and "dry run" in out.lower()
+    assert ws.get_item("now", "old")
+    code, out, _ = run(capsys, "overflow", "--apply")
+    assert code == 0 and "moved 1" in out
+    assert ws.get_item("changelog", "old").state == "live"
+    assert '"tool": "overflow"' in (tmp_path / ".keel/local/audit.jsonl").read_text()
+    code, out, _ = run(capsys, "overflow", "--apply", "--json")
+    assert code == 0 and '"moved": []' in out
+
+
+def test_preset_command_on_an_existing_workspace(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(capsys, "preset", "command-center")[0] == 0
+    assert "now" in {c.id for c in Workspace.open(project / ".keel").list_collections()}

@@ -96,6 +96,7 @@ class Item:
     last_verified: str | None = None
     fields: Mapping[str, FieldValue] = field(default_factory=dict)
     state: str | None = None
+    state_since: str | None = None
 
     @classmethod
     def from_document(cls, doc: Mapping[str, Any]) -> Item:
@@ -111,6 +112,7 @@ class Item:
             last_verified=doc.get("last_verified"),
             fields={k: _field_from_document(v) for k, v in doc.get("fields", {}).items()},
             state=doc.get("state"),
+            state_since=doc.get("state_since"),
         )
 
     def to_document(self) -> dict[str, Any]:
@@ -129,6 +131,8 @@ class Item:
                 doc[key] = value
         if self.state is not None:
             doc["state"] = self.state
+        if self.state_since is not None:
+            doc["state_since"] = self.state_since
         if self.tags:
             doc["tags"] = list(self.tags)
         if self.fields:

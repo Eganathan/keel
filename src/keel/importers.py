@@ -13,7 +13,7 @@ import json
 import re
 import textwrap
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +73,10 @@ def run_import(
         seen.add(item.id)
         try:
             if item.id in existing:
-                if existing[item.id] == item:
+                stored = existing[item.id]
+                if item.state_since is None:  # the importer gave no date: the stored one stands
+                    item = replace(item, state_since=stored.state_since)
+                if stored == item:
                     report.unchanged.append(item.id)
                 elif not overwrite:
                     report.skipped.append(item.id)

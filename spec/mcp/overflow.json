@@ -1,0 +1,23 @@
+{
+  "name": "overflow",
+  "description": "Move the finished entries listed by overflow_due out of the now collection into the changelog, so now does not bloat. Only Completed or Archived entries older than the retention period move; entries in any other stage never do. Nothing is lost: each becomes a changelog row with its title, full description, date, type, project, release, plan, priority and hierarchy (an entry already named by a changelog row keeps that row). Do it only after the user agreed to the list from overflow_due. Each call is audited.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "days": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Override the workspace's retention (days). Leave out to use it."
+      }
+    },
+    "required": []
+  }
+}

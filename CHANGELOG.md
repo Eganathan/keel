@@ -1,0 +1,26 @@
+# Changelog
+
+Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0440/); `a` marks an alpha.
+
+## [0.1.0a1] - 2026-12-03
+
+First alpha. It works and is tested, but expect rough edges and changes between alphas.
+
+### What is in
+
+- **Workspace and data:** a hidden `.keel/` folder of small JSON files (collections, items, sub-items, workflows with rules), validated against JSON Schemas, with atomic writes.
+- **For your agent:** an MCP server (20 tools) for Claude Code and other MCP clients, a session-start briefing hook for Claude Code, generated skills and an `AGENTS.md` block for other agents, and onboarding that registers project folders and writes short docs per project.
+- **Work by stage (`command-center` preset):** a backlog, a Now list (planning, ready for implementation, implementation, testing, on hold, ready, completed, archived), a changelog with a dev-to-live status, and overflow of finished work into the changelog after a retention period (90 days by default, your setting).
+- **Web UI** (`keel ui`, local only): setup wizard, home, add/edit/move/delete items, Markdown docs, import, connectors, PDF reports and help.
+- **Messages and reports:** Telegram, Cliq and email, with a PDF report option; secrets are environment variables or system-keychain entries and are never stored or shown.
+- **Doctor:** file checks, probes of every read tool, a check for edited core files, and safe repairs with undo.
+- **Safety:** agents cannot delete, never see secret values, and send messages only after you see a preview; every write is audited.
+
+### Known limits
+
+- **A new user starts from a terminal:** the MCP server does not start in a folder with no workspace, so `keel init` (or the setup page) comes first. An agent-led first run is planned.
+- **Not tested in a long real Claude Code session yet.** The tools are tested through the MCP client library and the UI in a real browser.
+- **Only Claude Code gets the session-start hook.** Other agents are told to call `briefing` first, which is less reliable.
+- **Not built yet:** plugins, replying in a chat to drive a session, a daily focus with carry-over, `confirm` for changelog rows, generated slash commands, an RSS reader.
+- **Windows:** there is no supported keychain; use environment variables.
+- Data formats are `schema_version` 0 and may still change between alphas.

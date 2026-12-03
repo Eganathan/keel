@@ -79,6 +79,11 @@
         ]
       }
     },
+    "state_since": {
+      "type": "string",
+      "format": "date",
+      "description": "The day the item entered its current state. Set by Keel (on creation and on every move)."
+    },
     "state": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$",

@@ -1,0 +1,23 @@
+{
+  "name": "overflow_due",
+  "description": "List the entries of the now collection that are finished (Completed or Archived) and older than the retention period (the workspace's retention_days, default 90, or `days`). These are the entries `overflow` would move into the changelog. Changes nothing. The briefing says when some are due: show them to the user and ask before calling overflow.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "days": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Override the workspace's retention (days). Leave out to use it."
+      }
+    },
+    "required": []
+  }
+}

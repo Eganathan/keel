@@ -11,6 +11,7 @@ from typing import Any
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import NotFoundError
+from keel.flow import overflow
 from keel.freshness import DOCS, stale_docs
 from keel.gitinfo import git_state
 from keel.model import Collection, Item
@@ -132,6 +133,14 @@ def briefing(
     }
     if pending:
         result["onboarding"] = pending
+    due = len(overflow(workspace).would_move)
+    if due:
+        result["housekeeping"] = {
+            "overflow_due": due,
+            "retention_days": workspace.retention_days,
+            "next": "finished work in Now is older than the retention period: show overflow_due to the "
+            "user and, if they agree, call overflow",
+        }
     if summary:
         base = project_dir(workspace)
         rows: list[dict[str, Any]] = []

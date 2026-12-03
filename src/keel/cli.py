@@ -22,6 +22,7 @@ from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import KeelError, NotFoundError, ValidationError
+from keel.flow import overflow
 from keel.health import (
     apply_repairs,
     installed_drift,
@@ -38,7 +39,7 @@ from keel.importers import (
     run_import,
 )
 from keel.model import Collection
-from keel.presets import install_tracker
+from keel.presets import install_command_center, install_tracker
 from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
@@ -93,8 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--name", help="workspace name (default: the project folder's name)")
     init.add_argument(
         "--preset",
-        choices=["tracker"],
-        help="install todos, RCAs, releases, changelog, projects and docs",
+        choices=["tracker", "command-center"],
+        help="tracker: todos, RCAs, releases, changelog, projects, docs. "
+        "command-center: also Now (work by stage) and a changelog with statuses",
     )
     init.add_argument(
         "--dod",
@@ -147,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     preset = commands.add_parser(
         "preset", parents=[common], help="install or update a preset in an existing workspace"
     )
-    preset.add_argument("name", choices=["tracker"])
+    preset.add_argument("name", choices=["tracker", "command-center"])
     preset.add_argument(
         "--dod", action="store_true", help="tracker: require a changelog entry before testing"
     )
@@ -204,6 +206,19 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--name", help="the PDF's name, without .pdf")
 
     commands.add_parser("connectors", parents=[common, readable], help="list the connectors")
+
+    flow = commands.add_parser(
+        "overflow",
+        parents=[common, readable],
+        help="move finished work (Completed, Archived) older than the retention period from Now into the changelog",
+    )
+    flow.add_argument("--days", type=int, help="override the workspace's retention (default 90)")
+    flow.add_argument("--apply", action="store_true", help="do it (a dry run without this)")
+
+    keep = commands.add_parser(
+        "retention", parents=[common], help="show or set how many days finished work stays in Now"
+    )
+    keep.add_argument("days", nargs="?", type=int, help="set it to this many days")
 
     snd = commands.add_parser(
         "send", parents=[common], help="send a message now (you are the confirmation)"
@@ -395,6 +410,13 @@ def _briefing_lines(data: dict[str, Any]) -> list[str]:
                 lines.append(f"    ... {state['count'] - len(shown)} more")
         if section.get("unassigned"):
             lines.append(f"  without a project: {section['unassigned']}")
+    note = data.get("housekeeping")
+    if note:
+        lines += [
+            "",
+            f"Housekeeping: {note['overflow_due']} finished entries in Now are older than "
+            f"{note['retention_days']} days. Ask the user, then call overflow (see overflow_due).",
+        ]
     projects = data.get("projects", [])
     if projects:
         lines += ["", "Projects"]
@@ -477,7 +499,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
     workspace = Workspace.init(path, name)
     if args.preset == "tracker":
         install_tracker(workspace, definition_of_done=args.dod)
-    suffix = " with the tracker preset" if args.preset else ""
+    elif args.preset == "command-center":
+        install_command_center(workspace, definition_of_done=args.dod)
+    suffix = f" with the {args.preset} preset" if args.preset else ""
     print(f"created workspace {name!r} in {path}{suffix}")
     return 0
 
@@ -582,9 +606,51 @@ def _cmd_discover(args: argparse.Namespace) -> int:
     return 0 if not report.problems else 1
 
 
+def _cmd_retention(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    if args.days is not None:
+        workspace.set_retention_days(args.days)
+    print(
+        f"finished work stays in Now for {workspace.retention_days} days, then overflows into the changelog"
+    )
+    return 0
+
+
+def _cmd_overflow(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    report = overflow(workspace, days=args.days, apply=args.apply)
+    if args.apply and report.moved:
+        Audit(workspace.root / "local" / "audit.jsonl").record(
+            "overflow", True, "now", None, "cli", f"moved {len(report.moved)}"
+        )
+
+    def render(data: dict[str, Any]) -> list[str]:
+        if args.apply:
+            lines = [
+                f"moved {len(data['moved'])} to the changelog ({len(data['rows_created'])} new rows)"
+            ]
+            lines += [f"  {i}" for i in data["moved"]]
+        else:
+            lines = [
+                f"dry run: {len(data['would_move'])} entries finished more than {data['days']} days ago would move"
+            ]
+            lines += [f"  {i}" for i in data["would_move"]]
+            if data["would_move"]:
+                lines.append("run with --apply to move them")
+        if data["kept_for_children"]:
+            lines.append(
+                "kept until their sub-items finish: " + ", ".join(data["kept_for_children"])
+            )
+        return lines
+
+    _emit(report.to_document(), args.json, render)
+    return 0
+
+
 def _cmd_preset(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
-    install_tracker(workspace, definition_of_done=args.dod)
+    install = install_command_center if args.name == "command-center" else install_tracker
+    install(workspace, definition_of_done=args.dod)
     print(f"preset {args.name} installed or updated in {workspace.root}")
     return 0
 
@@ -895,6 +961,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "send": _cmd_send,
     "report": _cmd_report,
     "preset": _cmd_preset,
+    "overflow": _cmd_overflow,
+    "retention": _cmd_retention,
     "init-agent": _cmd_init_agent,
 }
 

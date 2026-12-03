@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from keel.model import Collection, FieldDef
 from keel.store import Workspace
 from keel.workflow import ANY, Move, Rule, State, Workflow
@@ -82,11 +84,29 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
     Running it again is safe: existing workflows and collections are kept, and a collection only gains the
     preset's fields it does not have yet (nothing is changed or removed).
     """
+    _install(
+        workspace,
+        (_todo_workflow(definition_of_done), RCA_WORKFLOW, RELEASE_WORKFLOW),
+        _tracker_collections(),
+    )
+
+
+def _install(
+    workspace: Workspace, workflows: tuple[Workflow, ...], collections: tuple[Collection, ...]
+) -> None:
     existing_workflows = {w.id for w in workspace.list_workflows()}
-    for workflow in (_todo_workflow(definition_of_done), RCA_WORKFLOW, RELEASE_WORKFLOW):
+    for workflow in workflows:
         if workflow.id not in existing_workflows:
             workspace.create_workflow(workflow)
     existing_collections = {c.id for c in workspace.list_collections()}
+    for collection in collections:
+        if collection.id not in existing_collections:
+            workspace.create_collection(collection)
+        else:
+            workspace.add_missing_fields(collection.id, collection.fields)
+
+
+def _tracker_collections() -> tuple[Collection, ...]:
     collections: tuple[Collection, ...] = (
         Collection(
             "todos",
@@ -154,8 +174,145 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
             ),
         ),
     )
-    for collection in collections:
-        if collection.id not in existing_collections:
-            workspace.create_collection(collection)
-        else:
-            workspace.add_missing_fields(collection.id, collection.fields)
+    return collections
+
+
+WORK_STATES = (
+    State("planning", "Planning", initial=True),
+    State("ready-for-implementation", "Ready for implementation"),
+    State("implementation", "Implementation"),
+    State("testing", "Testing"),
+    State("on-hold", "On hold"),
+    State("ready", "Ready"),
+    State("completed", "Completed", final=True),
+    State("archived", "Archived", final=True),
+)
+_OPEN = ("planning", "ready-for-implementation", "implementation", "testing", "ready")
+
+
+def _work_workflow(definition_of_done: bool) -> Workflow:
+    to_testing_rules = (
+        (
+            Rule(
+                "require_related",
+                "entry",
+                "changelog",
+                "add a changelog row for this entry first",
+            ),
+        )
+        if definition_of_done
+        else ()
+    )
+    moves = [
+        Move("planning", "ready-for-implementation"),
+        Move("ready-for-implementation", "implementation"),
+        Move("ready-for-implementation", "planning"),
+        Move("implementation", "testing", to_testing_rules),
+        Move("testing", "implementation"),
+        Move("testing", "ready"),
+        Move("ready", "testing"),
+        Move("ready", "completed"),
+        Move("completed", "implementation"),  # reopened
+        Move("archived", "planning"),
+        Move("on-hold", "planning"),
+        Move("on-hold", "ready-for-implementation"),
+        Move("on-hold", "implementation"),
+    ]
+    moves += [Move(stage, "on-hold") for stage in _OPEN]
+    moves += [Move(stage, "archived") for stage in (*_OPEN, "on-hold")]
+    return Workflow(
+        id="work",
+        title="Work",
+        description="planning, ready for implementation, implementation, testing, on hold, ready, "
+        "completed (or archived). Finished work overflows into the changelog.",
+        states=WORK_STATES,
+        moves=tuple(moves),
+    )
+
+
+def _changelog_workflow() -> Workflow:
+    flow = ("dev", "testing", "mr", "qa", "ready")
+    moves = [Move(a, b) for a in flow for b in flow if a != b]
+    moves += [Move(stage, "live") for stage in flow]
+    moves += [Move(stage, "archived") for stage in flow]
+    moves += [Move("live", "testing"), Move("archived", "dev")]
+    return Workflow(
+        id="changelog",
+        title="Changelog status",
+        description="dev, testing, mr, qa, ready, live. Archived marks work that was dropped.",
+        states=(
+            State("dev", "Dev", initial=True),
+            State("testing", "Testing"),
+            State("mr", "MR"),
+            State("qa", "QA"),
+            State("ready", "Ready"),
+            State("live", "Live", final=True),
+            State("archived", "Archived", final=True),
+        ),
+        moves=tuple(moves),
+    )
+
+
+def _command_center_collections() -> tuple[Collection, ...]:
+    base = {c.id: c for c in _tracker_collections()}
+    todos = replace(
+        base["todos"],
+        title="Backlog",
+        description="The backlog: work to do, with a priority, the project it belongs to and its release. "
+        "An item is pulled into Now when work starts.",
+        fields=base["todos"].fields + (FieldDef("release", "text", "Release"),),
+    )
+    now = Collection(
+        "now",
+        "Now",
+        "Work in flight, by stage. Finished work (Completed or Archived) overflows into the changelog "
+        "after the retention period.",
+        workflow="work",
+        fields=(
+            FieldDef("project", "text", "Project"),
+            FieldDef("kind", "text", "Kind"),
+            FieldDef("priority", "text", "Priority"),
+            FieldDef("todo", "text", "Backlog item"),
+            FieldDef("release", "text", "Release"),
+            FieldDef("carried", "number", "Days carried"),
+            FieldDef("plan", "path", "Plan or analysis"),
+        ),
+    )
+    changelog = Collection(
+        "changelog",
+        "Changelog",
+        "What changed: one row per change, with its date, type, release and status.",
+        workflow="changelog",
+        fields=(
+            FieldDef("date", "date", "Date"),
+            FieldDef("type", "text", "Type"),
+            FieldDef("project", "text", "Project"),
+            FieldDef("version", "text", "Version"),
+            FieldDef("entry", "text", "Now entry"),
+            FieldDef("todo", "text", "Backlog item"),
+            FieldDef("plan", "path", "Plan or analysis"),
+            FieldDef("priority", "text", "Priority"),
+        ),
+    )
+    ordered = ("todos", "rcas", "releases", "projects", "docs")
+    return (now, todos, changelog, *(base[i] for i in ordered if i not in {"todos"}))
+
+
+def install_command_center(workspace: Workspace, *, definition_of_done: bool = False) -> None:
+    """Backlog, Now (work by stage), a changelog with statuses, RCAs, releases, projects and docs.
+
+    With `definition_of_done`, work cannot move to testing before a changelog row names it in `entry`.
+    Safe to run again, like the tracker preset. Use it on a new workspace: an existing changelog without a
+    workflow is kept as it is.
+    """
+    _install(
+        workspace,
+        (
+            _work_workflow(definition_of_done),
+            _changelog_workflow(),
+            _todo_workflow(False),
+            RCA_WORKFLOW,
+            RELEASE_WORKFLOW,
+        ),
+        _command_center_collections(),
+    )

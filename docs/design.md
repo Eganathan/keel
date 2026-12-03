@@ -67,7 +67,7 @@ A workspace lives in a hidden `.keel/` folder at the project root by default; `f
 
 ## MCP in M2 (as built)
 
-`keel mcp --workspace <folder> [--read-only]` serves seventeen tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `local/audit.jsonl` inside the workspace, without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
+`keel mcp --workspace <folder> [--read-only]` serves twenty tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `local/audit.jsonl` inside the workspace, without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
 
 ## Secrets and the model
 
@@ -122,6 +122,7 @@ Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plu
 | M3 | `doctor`: file checks (read-only: `keel doctor` and the `doctor` tool), probes, drift check, safe repairs with undo (all done) |
 | M4 | CLI: `keel init`, presets |
 | M5 | Minimal UI on the same core |
+| After M5 | The command-center preset and overflow (done); `confirm`, daily focus, slash commands, rules import (planned) |
 
 After those: connectors, sprints, the plugin loader, agent adapters, richer UI.
 
@@ -132,6 +133,17 @@ Done: the licence is MIT (`LICENSE`) and the employer's approval has been receiv
 ## Open questions
 
 Which modules are core and which optional; the plugin discovery and trust model; the exact workflow and rule schemas (M1); whether a shared team mode is ever needed.
+
+## Work by stage, the changelog and overflow (as built)
+
+- **`state_since`** on every workflow item: the day it entered its current state, set by Keel on creation and on each move (importers may bring a date). About 31 bytes an item.
+- **`retention_days`** in the workspace config (default 90, integer of at least 1).
+- **Preset `command-center`** (`keel init --preset command-center`, `--dod` for the changelog-before-testing rule): collections `now` (workflow `work`), `todos` titled Backlog (with a release field), `changelog` (workflow `changelog`; fields date, type, project, version, entry, todo, plan, priority), `rcas`, `releases`, `projects`, `docs`. Work stages: planning (initial), ready-for-implementation, implementation, testing, on-hold, ready, completed (final), archived (final, for dropped work). Forward one stage at a time; testing back to implementation; on hold from any open stage and back to planning, ready-for-implementation or implementation; archived from any open stage or on hold; a completed entry can be reopened. Changelog status: dev, testing, mr, qa, ready, live, plus archived.
+- **Overflow** (`keel.flow`): an entry in a final stage of `work` whose `state_since` is more than the retention period ago becomes a changelog row (live for completed, archived for archived) and leaves `now`. Lossless: the row keeps title, full description, date, type, project, release, plan, priority and the sub-item hierarchy; an entry already named by a changelog row's `entry` keeps that row; an id clash gets `-log`; a parent waits until all its sub-items are also finished and old; entries in other stages never move. It is idempotent.
+- **Agent surface:** `overflow_due` (read: what is due), `overflow` (write: do it, audited, only after the user agreed to the list) and `set_retention`. The briefing carries a `housekeeping` note when entries are due, so the agent raises it at the start of a session. The CLI (`keel overflow`, a dry run without `--apply`; `keel retention`) exists for scripts and hooks.
+- **Why a pair of tools and no delete:** the existing rule that no tool is destructive holds because everything is recorded in the changelog before it leaves `now`.
+
+Not yet: `confirm` (changelog rows to live), daily focus with carry-over, generated slash commands and hooks, importers for an existing `now.md`.
 
 ## Doctor, first version (as built)
 

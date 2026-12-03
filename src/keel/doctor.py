@@ -199,6 +199,8 @@ def _check_item(
         run.error("inconsistent", path, "url: must be an http or https URL")
     if item.last_verified is not None and not _is_date(item.last_verified):
         run.error("inconsistent", path, "last_verified: must be a date (YYYY-MM-DD)")
+    if item.state_since is not None and not _is_date(item.state_since):
+        run.error("inconsistent", path, "state_since: must be a date (YYYY-MM-DD)")
     if collection.workflow is None:
         if item.state is not None:
             run.error("inconsistent", path, "state: this collection has no workflow")

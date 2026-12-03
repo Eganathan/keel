@@ -198,7 +198,17 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The seventeen tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
+The twenty tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
+
+## Work by stage, and the changelog (the command-center preset)
+
+You work through your agent, not the command line. Install the preset once (`keel init --preset command-center`, or "set up Keel with the command-center preset" to your agent), and from then on you talk to the agent: it moves work with `move_item`, and the session briefing tells it what is in flight and what needs your attention.
+
+The preset adds **Now**, where work moves through the stages *planning, ready for implementation, implementation, testing, on hold, ready, completed* (and *archived* for dropped work), and a **changelog** whose rows have a date, type, project, version and a status that runs *dev, testing, mr, qa, ready, live*. The **Backlog** is the Todos collection: an item is pulled into Now when work starts. With `--dod`, work cannot move to testing before a changelog row names it in its `entry` field.
+
+Now never bloats. An entry in Completed or Archived whose stage began more than the retention period ago (90 days unless you change it) is due to overflow. When some are due, the briefing says so at the start of the session; the agent shows you the list (`overflow_due`) and, if you agree, calls `overflow`. Each becomes a changelog row with its title, full description, date, type, project, release, plan, priority and sub-item hierarchy, and leaves Now. Entries in any other stage never overflow, however old, so an entry on hold or in planning stays. If a changelog row already names the entry, that row is the record. A parent entry waits until all its sub-items are also finished and old. Each call is written to the audit log. To change the period, tell the agent ("keep finished work for 60 days"; it calls `set_retention`). Read-only agents can look but not move anything.
+
+For scripts and hooks the same exist as commands: `keel overflow [--days N] [--apply]` (a dry run without `--apply`) and `keel retention [DAYS]`.
 
 ## Checking and repairing a workspace
 
@@ -226,6 +236,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel add` / `keel move <collection> <id> <state>` | write; the same checks as the agent's tools |
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
 | `keel import checklist\|docs\|json` | bring existing files in |
+| `keel overflow [--days N] [--apply]` / `keel retention [DAYS]` | move finished work from Now into the changelog; show or set the retention (default 90 days) |
 | `keel doctor [--strict] [--deep] [--fix] [--undo]` | check every file; exit 1 on errors. `--deep` adds probes and the core-edit check; `--fix` and `--undo` are described under [Checking and repairing](#checking-and-repairing-a-workspace) |
 | `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
 | `keel report [FILE \| --briefing]` | make a PDF report |

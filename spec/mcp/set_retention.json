@@ -1,0 +1,25 @@
+{
+  "name": "set_retention",
+  "description": "Set how many days finished work (Completed or Archived entries of now) stays before it overflows into the changelog. The default is 90. Change it only when the user asks.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "days": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Number of days."
+      }
+    },
+    "required": [
+      "days"
+    ]
+  }
+}
