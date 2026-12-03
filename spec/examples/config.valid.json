@@ -1,0 +1,13 @@
+{
+  "schema_version": 0,
+  "name": "Example workspace",
+  "projects": [
+    { "id": "web", "title": "Web app", "path": "../web", "kind": "web" },
+    { "id": "api", "title": "API server", "path": "../api", "kind": "server" }
+  ],
+  "modules": ["todos", "rca", "collections"],
+  "connectors": {
+    "team-chat": { "kind": "telegram", "secret_ref": "env:TEAM_CHAT_BOT_TOKEN" }
+  },
+  "safety": { "outbound": "off", "action": "confirm" }
+}

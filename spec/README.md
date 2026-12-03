@@ -1,0 +1,23 @@
+# Keel specification (v0, draft)
+
+The schemas here are the contract. Code implements them; contract tests in `tests/contracts/` check them.
+
+| File | What it defines |
+|---|---|
+| `schemas/collection.schema.json` | A user-defined category: title, description, optional fields, view, sensitivity |
+| `schemas/item.schema.json` | An entry of a collection, sub-items by `parent`, secret fields as references |
+| `schemas/config.schema.json` | Workspace configuration: projects, modules, connectors, safety policy |
+| `examples/` | Valid and invalid documents the tests use. Fake data only. |
+
+## Conventions
+
+- Every document has `schema_version` (0 for now; it changes only with a migration).
+- Every collection and item has a `title` and a `description`: agents read them to find and reuse things.
+- A secret is `{"secret_ref": "env:NAME"}` or `{"secret_ref": "keychain:NAME"}`. Never a value.
+- Schema ids use the `urn:keel:spec:` prefix and are versioned.
+
+## To come (by milestone)
+
+- M1: workflow and rule schemas, search contract.
+- M2: MCP tool definitions (name, description, input schema, safety tier) as files in `spec/mcp/`.
+- M3: doctor check catalogue and the module contract (`check()`, `repair()`).

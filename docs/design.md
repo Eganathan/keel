@@ -1,0 +1,125 @@
+# Keel design
+
+Status: draft, v0. This is the design the code follows. When code and this document disagree, fix one of them in the same change. The specification itself (`spec/`) is the contract; this document explains why it looks the way it does.
+
+## Purpose
+
+A solid, reusable base for project workspaces that people and AI agents (Claude, Codex, Gemini CLI and others) work in together. It gives a team one standard place for what it tracks, an MCP server so an agent can read and update that state, connectors to chat tools, and a `doctor` that keeps the workspace healthy. It is meant for any team, project or company, personal or corporate.
+
+What a team tracks: todos and sprints, root-cause analyses, releases, docs, links and references, scripts and internal tools, projects and notes, settings, and any category the team defines.
+
+## Principles
+
+1. **Spec first.** JSON Schemas, MCP tool definitions and config formats are the product. Code implements them. They are language neutral, so another implementation can follow.
+2. **Two layers.** An installed core, read-only for users, and a user workspace (data, config, workflows, rules, plugins, overrides). Customising never means editing the core. This is what makes updates and self-repair safe: a change is only a fault relative to a spec, and the core can be replaced without touching the team's content.
+3. **Few building blocks, flexible at the edges.** Opinionated defaults and presets, then data, then plugins, then a fork as a last resort.
+4. **Secrets are references.** Never values, never shown to the model.
+5. **Safe by default.** Outbound and action tools are off or ask first; plugins run out of process with declared permissions; nothing changes the core silently.
+6. **Solid base before features.** Each milestone passes its contract tests before the next starts.
+
+## Building blocks
+
+1. **Collection and item**: user-defined categories with items and sub-items, each with a title, a description and links. Test accounts, product links, API references, internal docs and environments are all collections.
+2. **Workflow**: states and the allowed moves between them (for todos, RCAs, releases).
+3. **Rules**: what must happen at a move (for example moving to "testing" needs a changelog row). A team states its own process as data.
+4. **Views**: how a collection is shown (table, tree, cards, link list, sprint board).
+5. **Tools**: registered scripts and actions, each with a description, a safety tier and guards.
+6. **Connectors**: chat and report targets (Telegram, Zoho Cliq, later Slack and email).
+7. **Modules and plugins**: new behaviour that the first six cannot express.
+
+Flexibility ladder, so most teams never reach the top: use a preset as is; edit data and configuration; write a plugin; fork the core.
+
+Test of the design: three very different uses must work with only these blocks and no new code: a mobile app team, a client engagement (environments, credentials, runbooks, tickets), and a non-software project.
+
+## Collections
+
+A collection has an id, title, description, an optional light field list (text, url, path, number, date, tags, secret), a view and a sensitivity flag. An item has an id, title, description, url or path, tags, extra fields, a parent (for sub-items) and a last-verified date. Storage: one file per collection in the workspace, readable and reviewable in git. A field of type secret holds `{"secret_ref": "env:NAME"}` or `{"secret_ref": "keychain:NAME"}`.
+
+## Todos, sprints, releases
+
+Todos carry an optional `sprint`. A sprint is one small file (name, dates, goal, status). Closing a sprint carries unfinished items over. Estimates, velocity and a Scrum or Kanban workflow are optional and grow from this later. Sprints link to releases; an RCA item can be a work item. Syncing with an external tracker is a plugin, not core.
+
+## Core, workspace and healing
+
+- The core: server, module loader, registry, `doctor`. Installed as a package, treated as read-only.
+- The workspace: collections and their data, configuration, workflows, rules, plugins, overrides. Rebuildable from `keel init` plus this layer.
+- **Contracts the doctor checks:** schemas for items, collections, workflows and config; a module contract (each module declares routes, tools, settings and a `check()`, optionally a `repair()`); a versioned core API that plugins declare compatibility with.
+- **Probes:** `doctor` calls every registered route and tool, expects success under a latency limit, and runs each module's `check()`.
+- **Isolation:** a failing or slow module or plugin is contained (timeouts, background work, a degraded marker) and never freezes the shell.
+- **Repairs are reviewable:** snapshot or commit first, repair as a diff, one-step rollback. Safe fixes may be automatic; the rest are proposals.
+- **Drift:** the core ships checksums. If core files were edited, `doctor` reports "modified core", stops at reporting, and points to an `overrides/` folder.
+- **Updates** are chosen by the team (pinned versions, changelog shown). Nothing rewrites code that agents execute by itself.
+
+## MCP server
+
+Generic tools over the collections and the tracked areas, each with a title and description an agent can read:
+
+- Read: `get_context`, `list_collections`, `list_items`, `list_todos`, `list_rcas`, `list_releases`, `list_sprints`, `list_scripts`, `search`, `get_status`.
+- Write (local files only): `add_collection`, `add_item`, `add_subitem`, `update_item`, `add_todo`, `update_todo`, `add_rca`, `add_memo`, `log_change`, `plan_sprint`, `close_sprint`.
+- Outbound (leaves the machine, confirmation by default): `send_report`.
+- Action on accounts or devices: `run_script`, `run_test_set` (with guards).
+
+Safety tiers: read, write, outbound, action. Guards live inside the tool (for example a daily sign-in budget for a test tool). Rules such as "moving a todo to testing needs a changelog row" are enforced by the tools, so they hold for every agent.
+
+## Secrets and the model
+
+1. Config and items hold references; values live in an untracked `.env` or, better, the OS keychain.
+2. MCP tools use secrets inside the server. A tool result or resource never contains a secret; secret fields come back masked unless a tool is explicitly allowed to read them (off by default).
+3. Tool results, logs, reports and errors are scrubbed of secret values and common token patterns.
+4. `keel init` generates deny rules for each supported agent's permission or ignore mechanism (covering `.env`, the secrets folder and key files). They depend on the agent honouring them.
+5. Child processes get secrets by environment only, never on a command line or in output.
+6. `doctor` checks that `.env` is git-ignored, that no secret patterns sit in tracked or agent-readable files, and that test or debug output holds none.
+7. Limit, stated plainly: an agent allowed to run shell commands as the user can still read a `.env` file. The hard protections are the keychain, permission denies and a sandbox.
+
+## Agents, hooks and scripts
+
+- Rules are enforced in the core first. Hooks are agent-specific and optional.
+- The platform defines neutral events: session start, before a tool, after a tool, task finished, needs input, failure. A hook is a script attached to an event.
+- **Agent adapters are plugins** (kind `agent-adapter`): each declares its target agent, the events it can map and the files it writes. The core keeps the event model and the rule enforcement. One reference adapter (Claude Code hooks plus the generic `AGENTS.md`) ships as an example and a contract test. An adapter writes files that run commands, so it is the highest-trust plugin kind: it declares the `action` tier and its output is shown for review before it is written.
+- What each agent supports changes often: verify against its current documentation when an adapter is written.
+- Scripts are a registry, not loose files: title, description, command, arguments, what it changes, safety tier. Rules for a script: plain bash or Python, no agent assumptions, `--help`, a dry run for anything that changes files, idempotent, never prints a secret, a meaningful exit code.
+- Notifications ("task finished", "needs input") are a connector, not a hook.
+
+## Plugins
+
+Plugins are separate processes speaking MCP over stdio, so they can be written in any language, can be timed out or killed without touching the core, and run with declared permissions. Kinds: test runner, connector, tracker sync, view, search provider, agent adapter. A plugin registers its tools, settings and pages through the same module registry as built-in modules and declares each tool's safety tier. Installing one is an explicit, reviewed step.
+
+## The harness as its own project
+
+The workspace tracks Keel itself the same way it tracks any project (a `platform` project): its own todos, RCAs and releases, decisions, runbooks, a health log of `doctor` results over time, a feedback inbox, and upgrade notes. The loop: `doctor`, the health log and agent proposals create platform todos; a person reviews; the fix goes through the same Definition of Done as any code. Nothing changes the harness without a person approving it.
+
+## Connectors
+
+`keel connect <name>` guides setup: store the token or webhook in an untracked env file or the keychain, send one test message, report success or the masked error. Sending stays off until switched on. Telegram bot or channel and Zoho Cliq webhook or bot first; Slack and email later as plugins.
+
+## Contributing with an AI model
+
+Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plugin`, `keel new module`) that start from something already passing. Most contributions are plugins; core changes begin with an issue and a short decision record. CI gates every pull request (contract tests, lint, type check, secret scan, licence headers, docs build, a declared safety tier). `keel contribute` packages a plugin from a user's workspace into a pull-request-ready folder and sanitises it first (strips config and data, scans for secrets, flags company names, internal URLs and emails). A person reviews and merges.
+
+## Stack and decisions
+
+- Python core: pydantic for schemas and contract checks, FastAPI for the local UI server, the Python MCP SDK. Fast route to a solid, readable base; plugins can be any language.
+- Considered: Go (single binary, strong isolation; slower iteration, younger MCP SDK, awkward in-process plugins). Reversible, because the contracts are language neutral.
+- Local first: one person, files on disk, shared through git. A shared team mode can come later.
+- Name: Keel (the beam a ship is built on). Command `keel`, PyPI distribution `keelhq`.
+
+## Milestones
+
+| | Goal |
+|---|---|
+| M0 | Scaffold, CI, secret scan, first schemas, contract tests (done) |
+| M1 | Data layer: collections, items, sub-items, secret references, validation, search |
+| M2 | MCP server: generic read and write tools, safety tiers and guards |
+| M3 | `doctor`: schema checks, route and tool probes, drift check, safe repairs with rollback |
+| M4 | CLI: `keel init`, presets |
+| M5 | Minimal UI on the same core |
+
+After those: connectors, sprints, the plugin loader, agent adapters, richer UI.
+
+## Before this goes public
+
+Choose a licence (MIT or Apache-2.0). Get written approval from any employer whose work the project builds on. Run a name search (GitHub, npm, domains, trademarks). Start the public repository without any private history. Pin third-party CI actions to commit SHAs. Add a contact to `SECURITY.md`. Use fake data only in examples.
+
+## Open questions
+
+Which modules are core and which optional; the plugin discovery and trust model; the exact workflow and rule schemas (M1); whether a shared team mode is ever needed.

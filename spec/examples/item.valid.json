@@ -1,0 +1,15 @@
+{
+  "schema_version": 0,
+  "id": "staging-admin",
+  "collection": "test-accounts",
+  "parent": null,
+  "title": "Staging admin account",
+  "description": "Admin user of the staging workspace, used by the nightly UI tests.",
+  "url": "https://staging.example.com/login",
+  "tags": ["staging", "admin"],
+  "last_verified": "2026-12-03",
+  "fields": {
+    "email": "qa-admin@example.com",
+    "password": { "secret_ref": "env:STAGING_ADMIN_PASSWORD" }
+  }
+}

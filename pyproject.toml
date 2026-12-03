@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "keelhq"
+version = "0.0.0"
+description = "Keel: a solid base for agent-ready project workspaces (skeleton, MCP server, doctor)."
+readme = "README.md"
+requires-python = ">=3.11"
+# Licence not chosen yet (MIT or Apache-2.0 are the candidates). Nothing is published until it is.
+license = { text = "UNLICENSED" }
+dependencies = []
+
+[project.scripts]
+keel = "keel.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "ruff>=0.6",
+  "mypy>=1.11",
+  "jsonschema>=4.23",
+  "types-jsonschema>=4.23",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/keel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src", "tests"]

@@ -1,0 +1,13 @@
+{
+  "schema_version": 0,
+  "id": "test-accounts",
+  "title": "Test accounts",
+  "description": "Accounts used by tests and demos. Passwords are references, never values.",
+  "view": "table",
+  "sensitive": true,
+  "fields": [
+    { "name": "email", "label": "Email", "type": "text", "required": true },
+    { "name": "password", "label": "Password", "type": "secret" },
+    { "name": "data_center", "label": "Data center", "type": "text" }
+  ]
+}

@@ -1,0 +1,51 @@
+"""Contract tests: the spec is the product.
+
+Schemas must be valid, accept the valid examples and reject the invalid ones.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator
+
+SPEC = Path(__file__).resolve().parents[2] / "spec"
+SCHEMAS = sorted((SPEC / "schemas").glob("*.schema.json"))
+
+
+def load(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("schema_path", SCHEMAS, ids=lambda p: p.name)
+def test_schema_is_valid_json_schema(schema_path: Path) -> None:
+    schema = load(schema_path)
+    Draft202012Validator.check_schema(schema)
+    assert schema["$id"].startswith("urn:keel:spec:"), "schema ids use the urn:keel:spec: prefix"
+
+
+def validator(name: str) -> Draft202012Validator:
+    return Draft202012Validator(load(SPEC / "schemas" / f"{name}.schema.json"))
+
+
+@pytest.mark.parametrize("kind", ["collection", "item", "config"])
+def test_valid_examples_are_accepted(kind: str) -> None:
+    for example in sorted((SPEC / "examples").glob(f"{kind}*.valid.json")):
+        errors = list(validator(kind).iter_errors(load(example)))
+        assert not errors, f"{example.name}: {errors[0].message}"
+
+
+def test_secret_field_without_a_reference_is_rejected() -> None:
+    example = load(SPEC / "examples" / "item.plaintext-secret.invalid.json")
+    assert list(validator("item").iter_errors(example)), (
+        "a secret must be a reference, never a value"
+    )
+
+
+def test_secret_reference_must_name_env_or_keychain() -> None:
+    item = load(SPEC / "examples" / "item.valid.json")
+    item["fields"]["password"] = {"secret_ref": "file:/etc/passwd"}
+    assert list(validator("item").iter_errors(item))

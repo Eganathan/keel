@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Secrets and local state: never tracked
+.env
+.env.*
+!.env.example
+.keel/secrets/
+*.pem
+*.key
+*.jks
+*.keystore
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
