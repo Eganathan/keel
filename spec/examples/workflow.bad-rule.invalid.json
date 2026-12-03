@@ -1,0 +1,8 @@
+{
+  "schema_version": 0,
+  "id": "todo",
+  "title": "Todo",
+  "description": "A rule of an unknown type must be rejected.",
+  "states": [{ "id": "open", "title": "Open", "initial": true }],
+  "moves": [{ "from": "*", "to": "open", "rules": [{ "type": "run_script", "field": "x" }] }]
+}

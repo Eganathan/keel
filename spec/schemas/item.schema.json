@@ -4,38 +4,99 @@
   "title": "Item",
   "description": "One entry of a collection. Sub-items point at their parent. A field of type secret never holds a value: it holds a reference to an environment variable or a keychain entry.",
   "type": "object",
-  "required": ["schema_version", "id", "collection", "title", "description"],
+  "required": [
+    "schema_version",
+    "id",
+    "collection",
+    "title",
+    "description"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "const": 0 },
-    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "collection": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "parent": { "type": ["string", "null"], "default": null },
-    "title": { "type": "string", "minLength": 1 },
-    "description": { "type": "string", "minLength": 1 },
-    "url": { "type": "string", "format": "uri" },
-    "path": { "type": "string" },
-    "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-    "last_verified": { "type": "string", "format": "date" },
+    "schema_version": {
+      "const": 0
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "collection": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "parent": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "path": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "last_verified": {
+      "type": "string",
+      "format": "date"
+    },
     "fields": {
       "type": "object",
       "additionalProperties": {
         "oneOf": [
-          { "type": "string" },
-          { "type": "number" },
-          { "type": "array", "items": { "type": "string" } },
-          { "$ref": "#/$defs/secretRef" }
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/$defs/secretRef"
+          }
         ]
       }
+    },
+    "state": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "The item's state in its collection's workflow. Set by Keel (initial state on creation, then only by a move)."
     }
   },
   "$defs": {
     "secretRef": {
       "type": "object",
-      "required": ["secret_ref"],
+      "required": [
+        "secret_ref"
+      ],
       "additionalProperties": false,
       "properties": {
-        "secret_ref": { "type": "string", "pattern": "^(env|keychain):[A-Za-z0-9_.-]+$" }
+        "secret_ref": {
+          "type": "string",
+          "pattern": "^(env|keychain):[A-Za-z0-9_.-]+$"
+        }
       }
     }
   }

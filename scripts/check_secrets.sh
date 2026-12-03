@@ -10,8 +10,9 @@ files=$(git ls-files --cached --others --exclude-standard | grep -v -E '^(script
 [ -z "$files" ] && exit 0
 
 # A `secret_ref` line is a reference (env:NAME or keychain:NAME), not a secret, so it is not a finding.
+# A line ending in `# secret-scan: allow` is a deliberate fake value in a test.
 # shellcheck disable=SC2086
-hits=$(grep -I -n -E -i "$pattern" $files 2>/dev/null | grep -v 'secret_ref' || true)
+hits=$(grep -I -n -E -i "$pattern" $files 2>/dev/null | grep -v -e 'secret_ref' -e 'secret-scan: allow' || true)
 if [ -n "$hits" ]; then
   echo "Possible secret(s) found (move them to a .env file or the keychain, and use a secret_ref):" >&2
   echo "$hits" | sed -E 's/(:[0-9]+:).{0,60}.*/\1 <line hidden>/' >&2

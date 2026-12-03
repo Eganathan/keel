@@ -31,7 +31,7 @@ def validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(load(SPEC / "schemas" / f"{name}.schema.json"))
 
 
-@pytest.mark.parametrize("kind", ["collection", "item", "config"])
+@pytest.mark.parametrize("kind", ["collection", "item", "config", "workflow"])
 def test_valid_examples_are_accepted(kind: str) -> None:
     for example in sorted((SPEC / "examples").glob(f"{kind}*.valid.json")):
         errors = list(validator(kind).iter_errors(load(example)))
@@ -49,3 +49,8 @@ def test_secret_reference_must_name_env_or_keychain() -> None:
     item = load(SPEC / "examples" / "item.valid.json")
     item["fields"]["password"] = {"secret_ref": "file:/etc/passwd"}
     assert list(validator("item").iter_errors(item))
+
+
+def test_workflow_rule_of_an_unknown_type_is_rejected() -> None:
+    example = load(SPEC / "examples" / "workflow.bad-rule.invalid.json")
+    assert list(validator("workflow").iter_errors(example))

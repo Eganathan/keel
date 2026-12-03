@@ -1,0 +1,373 @@
+"""The workspace on disk: collections and items as small JSON files, validated on every read and write.
+
+    workspace/
+      keel.config.json
+      collections/<id>/collection.json
+      collections/<id>/items/<item-id>.json
+
+One file per item keeps git diffs small and merges rare. Writes are atomic (temporary file, then rename).
+There is no locking: a workspace has one writer at a time (a person or one agent).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import json
+import os
+import re
+import tempfile
+from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from keel.errors import ConflictError, NotFoundError, ValidationError
+from keel.model import SCHEMA_VERSION, Collection, FieldValue, Item
+from keel.secrets import SecretRef
+from keel.spec import validate
+from keel.workflow import Move, Workflow
+
+_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_TMP_PREFIX = ".tmp-"
+
+
+def _check_id(kind: str, value: str) -> str:
+    if not _ID.match(value):
+        raise ValidationError(f"invalid {kind} id", ["use lowercase letters, digits and hyphens"])
+    return value
+
+
+def _write_json(path: Path, document: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=_TMP_PREFIX, suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(document, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValidationError(f"{path.name} is not valid JSON", [f"line {error.lineno}"]) from error
+
+
+def _is_date(text: str) -> bool:
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_url(text: str) -> bool:
+    parsed = urlparse(text)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _type_problem(kind: str, value: FieldValue) -> str | None:
+    """Why `value` does not fit a field of type `kind`, or None. Never repeats the value."""
+    if kind == "secret":
+        return (
+            None
+            if isinstance(value, SecretRef)
+            else "a secret field must be a secret_ref, not a value"
+        )
+    if isinstance(value, SecretRef):
+        return "only a secret field may hold a secret_ref"
+    if kind in {"text", "path"}:
+        return None if isinstance(value, str) else "must be text"
+    if kind == "url":
+        return None if isinstance(value, str) and _is_url(value) else "must be an http or https URL"
+    if kind == "number":
+        ok = isinstance(value, int | float) and not isinstance(value, bool)
+        return None if ok else "must be a number"
+    if kind == "date":
+        return None if isinstance(value, str) and _is_date(value) else "must be a date (YYYY-MM-DD)"
+    if kind == "tags":
+        ok = isinstance(value, list) and all(isinstance(tag, str) for tag in value)
+        return None if ok else "must be a list of text"
+    return f"unknown field type {kind}"
+
+
+def check_fields(collection: Collection, fields: Mapping[str, FieldValue]) -> None:
+    """Raise ValidationError unless `fields` fit the collection's field list."""
+    problems: list[str] = []
+    definitions = {f.name: f for f in collection.fields}
+    for name, value in fields.items():
+        definition = definitions.get(name)
+        if definition is None:
+            problems.append(f"fields/{name}: not defined by collection {collection.id}")
+            continue
+        problem = _type_problem(definition.type, value)
+        if problem:
+            problems.append(f"fields/{name}: {problem}")
+    for definition in collection.fields:
+        if definition.required and definition.name not in fields:
+            problems.append(f"fields/{definition.name}: required by collection {collection.id}")
+    if problems:
+        raise ValidationError(f"item does not fit collection {collection.id}", problems)
+
+
+class Workspace:
+    CONFIG = "keel.config.json"
+
+    def __init__(self, root: Path, config: dict[str, Any]) -> None:
+        self.root = root
+        self.config = config
+
+    # -- the workspace itself -------------------------------------------------------------------------
+
+    @classmethod
+    def init(cls, root: str | Path, name: str) -> Workspace:
+        path = Path(root)
+        if (path / cls.CONFIG).exists():
+            raise ConflictError(f"{path} is already a Keel workspace")
+        config: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "name": name}
+        validate("config", config)
+        _write_json(path / cls.CONFIG, config)
+        (path / "collections").mkdir(exist_ok=True)
+        return cls(path, config)
+
+    @classmethod
+    def open(cls, root: str | Path) -> Workspace:
+        path = Path(root)
+        config_path = path / cls.CONFIG
+        if not config_path.is_file():
+            raise NotFoundError(f"{path} is not a Keel workspace (no {cls.CONFIG})")
+        config = _read_json(config_path)
+        validate("config", config)
+        return cls(path, config)
+
+    # -- collections ----------------------------------------------------------------------------------
+
+    def _collection_dir(self, collection_id: str) -> Path:
+        return self.root / "collections" / _check_id("collection", collection_id)
+
+    def create_collection(self, collection: Collection) -> Collection:
+        document = collection.to_document()
+        validate("collection", document)
+        directory = self._collection_dir(collection.id)
+        if (directory / "collection.json").exists():
+            raise ConflictError(f"collection {collection.id} already exists")
+        names = [f.name for f in collection.fields]
+        if len(names) != len(set(names)):
+            raise ValidationError("invalid collection", ["field names must be unique"])
+        if collection.workflow is not None:
+            self.get_workflow(collection.workflow)  # NotFoundError when it does not exist
+        _write_json(directory / "collection.json", document)
+        return collection
+
+    def get_collection(self, collection_id: str) -> Collection:
+        path = self._collection_dir(collection_id) / "collection.json"
+        if not path.is_file():
+            raise NotFoundError(f"collection {collection_id} does not exist")
+        document = _read_json(path)
+        validate("collection", document)
+        return Collection.from_document(document)
+
+    def list_collections(self) -> list[Collection]:
+        base = self.root / "collections"
+        if not base.is_dir():
+            return []
+        return [
+            self.get_collection(entry.name)
+            for entry in sorted(base.iterdir())
+            if (entry / "collection.json").is_file()
+        ]
+
+    # -- workflows ------------------------------------------------------------------------------------
+
+    def _workflow_path(self, workflow_id: str) -> Path:
+        return self.root / "workflows" / f"{_check_id('workflow', workflow_id)}.json"
+
+    def create_workflow(self, workflow: Workflow) -> Workflow:
+        document = workflow.to_document()
+        validate("workflow", document)
+        workflow.check()
+        path = self._workflow_path(workflow.id)
+        if path.exists():
+            raise ConflictError(f"workflow {workflow.id} already exists")
+        _write_json(path, document)
+        return workflow
+
+    def get_workflow(self, workflow_id: str) -> Workflow:
+        path = self._workflow_path(workflow_id)
+        if not path.is_file():
+            raise NotFoundError(f"workflow {workflow_id} does not exist")
+        document = _read_json(path)
+        validate("workflow", document)
+        workflow = Workflow.from_document(document)
+        workflow.check()
+        return workflow
+
+    def list_workflows(self) -> list[Workflow]:
+        base = self.root / "workflows"
+        if not base.is_dir():
+            return []
+        return [
+            self.get_workflow(p.stem)
+            for p in sorted(base.glob("*.json"))
+            if not p.name.startswith(_TMP_PREFIX)
+        ]
+
+    def _workflow_of(self, collection_id: str) -> Workflow | None:
+        workflow_id = self.get_collection(collection_id).workflow
+        return None if workflow_id is None else self.get_workflow(workflow_id)
+
+    # -- items ----------------------------------------------------------------------------------------
+
+    def _item_path(self, collection_id: str, item_id: str) -> Path:
+        return self._collection_dir(collection_id) / "items" / f"{_check_id('item', item_id)}.json"
+
+    def _read_item(self, path: Path) -> Item:
+        document = _read_json(path)
+        try:
+            validate("item", document)
+        except ValidationError as error:
+            raise ValidationError(f"{path.name} is invalid", error.problems) from error
+        return Item.from_document(document)
+
+    def list_items(self, collection_id: str) -> list[Item]:
+        self.get_collection(collection_id)
+        directory = self._collection_dir(collection_id) / "items"
+        if not directory.is_dir():
+            return []
+        paths = sorted(p for p in directory.glob("*.json") if not p.name.startswith(_TMP_PREFIX))
+        return [self._read_item(p) for p in paths]
+
+    def get_item(self, collection_id: str, item_id: str) -> Item:
+        path = self._item_path(collection_id, item_id)
+        if not path.is_file():
+            raise NotFoundError(f"item {item_id} does not exist in collection {collection_id}")
+        return self._read_item(path)
+
+    def roots(self, collection_id: str) -> list[Item]:
+        return [i for i in self.list_items(collection_id) if i.parent is None]
+
+    def children(self, collection_id: str, parent_id: str) -> list[Item]:
+        return [i for i in self.list_items(collection_id) if i.parent == parent_id]
+
+    def _validate_item(self, item: Item, others: Mapping[str, Item]) -> None:
+        validate("item", item.to_document())
+        collection = self.get_collection(item.collection)
+        check_fields(collection, item.fields)
+        problems: list[str] = []
+        if item.url is not None and not _is_url(item.url):
+            problems.append("url: must be an http or https URL")
+        if item.last_verified is not None and not _is_date(item.last_verified):
+            problems.append("last_verified: must be a date (YYYY-MM-DD)")
+        workflow = self._workflow_of(item.collection)
+        if workflow is None and item.state is not None:
+            problems.append("state: this collection has no workflow")
+        if workflow is not None and item.state not in {s.id for s in workflow.states}:
+            problems.append("state: not a state of the collection's workflow")
+        if problems:
+            raise ValidationError("invalid item", problems)
+        if item.parent is not None:
+            if item.parent == item.id:
+                raise ConflictError("an item cannot be its own parent")
+            if item.parent not in others:
+                raise ConflictError(
+                    f"parent {item.parent} does not exist in collection {item.collection}"
+                )
+            seen = {item.id}
+            cursor: str | None = item.parent
+            while cursor is not None:
+                if cursor in seen:
+                    raise ConflictError("the parent chain would form a cycle")
+                seen.add(cursor)
+                cursor = others[cursor].parent if cursor in others else None
+
+    def add_item(self, item: Item) -> Item:
+        others = {i.id: i for i in self.list_items(item.collection)}
+        if item.id in others:
+            raise ConflictError(f"item {item.id} already exists in collection {item.collection}")
+        workflow = self._workflow_of(item.collection)
+        if workflow is not None:
+            if item.state not in (None, workflow.initial.id):
+                raise ConflictError("a new item starts in the initial state; change it with move()")
+            item = replace(item, state=workflow.initial.id)
+        self._validate_item(item, others)
+        _write_json(self._item_path(item.collection, item.id), item.to_document())
+        return item
+
+    def update_item(self, item: Item) -> Item:
+        others = {i.id: i for i in self.list_items(item.collection)}
+        if item.id not in others:
+            raise NotFoundError(f"item {item.id} does not exist in collection {item.collection}")
+        if item.state != others[item.id].state:
+            raise ConflictError("the state changes only through move(), so its rules are checked")
+        # The updated item replaces the stored one, so a parent chain through its children is seen as a cycle.
+        self._validate_item(item, {**others, item.id: item})
+        _write_json(self._item_path(item.collection, item.id), item.to_document())
+        return item
+
+    def _rule_problems(self, item: Item, move: Move) -> list[str]:
+        problems: list[str] = []
+        for rule in move.rules:
+            if rule.type == "require_field":
+                if item.fields.get(rule.field) in (None, "", []):
+                    problems.append(rule.describe())
+            elif rule.type == "require_related" and rule.collection is not None:
+                try:
+                    related = self.list_items(rule.collection)
+                except NotFoundError:
+                    related = []
+                if not any(other.fields.get(rule.field) == item.id for other in related):
+                    problems.append(rule.describe())
+        return problems
+
+    def move(self, collection_id: str, item_id: str, to_state: str) -> Item:
+        """Move an item to another state, if its workflow allows it and every rule of the move holds."""
+        item = self.get_item(collection_id, item_id)
+        workflow = self._workflow_of(collection_id)
+        if workflow is None:
+            raise ConflictError(f"collection {collection_id} has no workflow")
+        if to_state not in {s.id for s in workflow.states}:
+            raise ValidationError("unknown state", [f"{to_state} is not a state of {workflow.id}"])
+        current = item.state or workflow.initial.id
+        move = workflow.find_move(current, to_state)
+        if move is None:
+            raise ConflictError(
+                f"workflow {workflow.id} does not allow moving from {current} to {to_state}"
+            )
+        problems = self._rule_problems(item, move)
+        if problems:
+            raise ConflictError(f"cannot move {item_id} to {to_state}: " + "; ".join(problems))
+        moved = replace(item, state=to_state)
+        _write_json(self._item_path(collection_id, item_id), moved.to_document())
+        return moved
+
+    def delete_item(self, collection_id: str, item_id: str, *, cascade: bool = False) -> list[str]:
+        """Delete an item. With sub-items it refuses unless `cascade` is True. Returns the deleted ids."""
+        items = {i.id: i for i in self.list_items(collection_id)}
+        if item_id not in items:
+            raise NotFoundError(f"item {item_id} does not exist in collection {collection_id}")
+        order: list[str] = []
+
+        def walk(current: str) -> None:
+            for child in sorted(i.id for i in items.values() if i.parent == current):
+                walk(child)
+            order.append(current)
+
+        walk(item_id)
+        descendants = [i for i in order if i != item_id]
+        if descendants and not cascade:
+            raise ConflictError(
+                f"item {item_id} has {len(descendants)} sub-item(s): {', '.join(descendants)}; "
+                "pass cascade=True to delete them too"
+            )
+        for deleted in order:  # children first, the item last
+            self._item_path(collection_id, deleted).unlink()
+        return order

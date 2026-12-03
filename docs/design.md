@@ -33,7 +33,7 @@ Test of the design: three very different uses must work with only these blocks a
 
 ## Collections
 
-A collection has an id, title, description, an optional light field list (text, url, path, number, date, tags, secret), a view and a sensitivity flag. An item has an id, title, description, url or path, tags, extra fields, a parent (for sub-items) and a last-verified date. Storage: one file per collection in the workspace, readable and reviewable in git. A field of type secret holds `{"secret_ref": "env:NAME"}` or `{"secret_ref": "keychain:NAME"}`.
+A collection has an id, title, description, an optional light field list (text, url, path, number, date, tags, secret), a view and a sensitivity flag. An item has an id, title, description, url or path, tags, extra fields, a parent (for sub-items) and a last-verified date. Storage (decided in M1): `collections/<id>/collection.json` plus one file per item in `collections/<id>/items/`, so git diffs stay small and merges rare; writes are atomic. Search covers title, tags, description, url, path and field values; secret fields are never searched and always shown masked; in a collection marked `sensitive` no field value is searched and all are masked. Deleting an item with sub-items is refused unless asked to cascade. A field of type secret holds `{"secret_ref": "env:NAME"}` or `{"secret_ref": "keychain:NAME"}`.
 
 ## Todos, sprints, releases
 
@@ -108,7 +108,8 @@ Docs written for people and agents, an `AGENTS.md`, and scaffolds (`keel new plu
 | | Goal |
 |---|---|
 | M0 | Scaffold, CI, secret scan, first schemas, contract tests (done) |
-| M1 | Data layer: collections, items, sub-items, secret references, validation, search |
+| M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
+| M1b | Workflows and rules: states, moves, Definition-of-Done style rules; todos, RCAs, releases and a changelog as collections with workflows (done; sprints and their carry-over come later) |
 | M2 | MCP server: generic read and write tools, safety tiers and guards |
 | M3 | `doctor`: schema checks, route and tool probes, drift check, safe repairs with rollback |
 | M4 | CLI: `keel init`, presets |

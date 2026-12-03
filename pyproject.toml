@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 # Licence not chosen yet (MIT or Apache-2.0 are the candidates). Nothing is published until it is.
 license = { text = "UNLICENSED" }
-dependencies = []
+dependencies = ["jsonschema>=4.23"]
 
 [project.scripts]
 keel = "keel.cli:main"
@@ -20,15 +20,19 @@ dev = [
   "pytest>=8",
   "ruff>=0.6",
   "mypy>=1.11",
-  "jsonschema>=4.23",
   "types-jsonschema>=4.23",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/keel"]
 
+# The installed package carries its own copy of the schemas; in development keel.spec reads spec/schemas.
+[tool.hatch.build.targets.wheel.force-include]
+"spec/schemas" = "keel/_spec/schemas"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers"
 
 [tool.ruff]
@@ -38,6 +42,8 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+# The formatter wraps code at 100; long comment and docstring lines are fine.
+ignore = ["E501"]
 
 [tool.mypy]
 strict = true

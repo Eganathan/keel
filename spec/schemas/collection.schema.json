@@ -4,14 +4,38 @@
   "title": "Collection",
   "description": "A user-defined category of items (test accounts, product links, API references, ...). Every collection and item carries a title and a description so an agent can discover and reuse it.",
   "type": "object",
-  "required": ["schema_version", "id", "title", "description"],
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "description"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "const": 0 },
-    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "title": { "type": "string", "minLength": 1 },
-    "description": { "type": "string", "minLength": 1 },
-    "view": { "enum": ["table", "tree", "cards", "links"], "default": "table" },
+    "schema_version": {
+      "const": 0
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "view": {
+      "enum": [
+        "table",
+        "tree",
+        "cards",
+        "links"
+      ],
+      "default": "table"
+    },
     "sensitive": {
       "type": "boolean",
       "default": false,
@@ -21,15 +45,41 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "type"],
+        "required": [
+          "name",
+          "type"
+        ],
         "additionalProperties": false,
         "properties": {
-          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-          "label": { "type": "string" },
-          "type": { "enum": ["text", "url", "path", "number", "date", "tags", "secret"] },
-          "required": { "type": "boolean", "default": false }
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "url",
+              "path",
+              "number",
+              "date",
+              "tags",
+              "secret"
+            ]
+          },
+          "required": {
+            "type": "boolean",
+            "default": false
+          }
         }
       }
+    },
+    "workflow": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Id of the workflow whose states the items of this collection move through."
     }
   }
 }

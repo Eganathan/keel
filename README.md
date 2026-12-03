@@ -2,11 +2,11 @@
 
 A solid base for agent-ready project workspaces. Keel gives a team one standard place for what it tracks (todos, root-cause analyses, releases, docs, links, scripts, projects, notes, and any category you define), an MCP server so AI agents such as Claude, Codex or Gemini CLI can read and update it, and a `doctor` that keeps it healthy.
 
-**Status: M0, the foundation.** Nothing here is usable yet. The specification and the contract tests come first; the code that satisfies them follows milestone by milestone. Licence: not chosen yet. Do not publish.
+**Status: M1b, data layer and workflows.** A Python library only; no command line, MCP server or UI yet. The specification and the contract tests come first; the code that satisfies them follows milestone by milestone. Licence: not chosen yet. Do not publish.
 
 ## What works today
 
-Only `keel --version`. The README stays short on purpose: it describes what exists, not what is planned, so it never promises something the code does not do. The full design, written ahead of the code, is in [`docs/design.md`](docs/design.md). The contract is in [`spec/`](spec/README.md).
+A Python API for a workspace of collections and items (`keel.store.Workspace`, `keel.search.search`) with schema validation, secret references, masked search results, and workflows whose moves are checked against rules (`Workspace.move`, `keel.presets.install_tracker`), plus the command `keel --version`. No CLI commands, MCP server or UI yet. The README stays short on purpose: it describes what exists, not what is planned, so it never promises something the code does not do. The full design, written ahead of the code, is in [`docs/design.md`](docs/design.md). The contract is in [`spec/`](spec/README.md).
 
 ## Principles
 
@@ -20,8 +20,9 @@ Only `keel --version`. The README stays short on purpose: it describes what exis
 
 | | Goal |
 |---|---|
-| M0 | Repository scaffold, CI, secret scan, first schemas, contract tests (this) |
-| M1 | Data layer: collections, items, sub-items, secret references, validation, search |
+| M0 | Repository scaffold, CI, secret scan, first schemas, contract tests (done) |
+| M1a | Data layer: collections, items, sub-items, secret references, validation, search (done) |
+| M1b | Workflows and rules; todos, RCAs, releases and a changelog built on them (done; sprints later) |
 | M2 | MCP server: generic read and write tools, safety tiers and guards |
 | M3 | `keel doctor`: schema checks, route and tool probes, drift check, repairs with rollback |
 | M4 | CLI: `keel init`, presets |
