@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from keel import __version__
-from keel.agents import agents_md_block, apply_block, skill_text
+from keel.agents import (
+    agents_md_block,
+    apply_block,
+    apply_session_hook,
+    onboard_skill_text,
+    skill_text,
+)
+from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.importers import (
@@ -95,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     lst.add_argument("collection")
     lst.add_argument("--state")
     lst.add_argument("--parent")
+    lst.add_argument("--project", help="only items of this project")
     lst.add_argument("--limit", type=int, default=50)
 
     show = commands.add_parser("show", parents=[common, readable], help="show one item")
@@ -104,7 +112,36 @@ def build_parser() -> argparse.ArgumentParser:
     find = commands.add_parser("search", parents=[common, readable], help="search all collections")
     find.add_argument("query", nargs="+")
     find.add_argument("--collection")
+    find.add_argument("--project", help="only items of this project")
     find.add_argument("--limit", type=int, default=20)
+
+    brief = commands.add_parser(
+        "briefing",
+        parents=[common, readable],
+        help="what is in flight: for a project, or the whole workspace",
+    )
+    brief.add_argument("--project", help="focus on this project (default: the one you are in)")
+    brief.add_argument("--all", action="store_true", help="the whole workspace, whatever folder")
+    brief.add_argument(
+        "--hook",
+        action="store_true",
+        help="print Claude Code session-start JSON; silent when there is no workspace",
+    )
+
+    disc = commands.add_parser(
+        "discover",
+        parents=[common, readable],
+        help="find the project folders and register them (a dry run unless --apply)",
+    )
+    disc.add_argument("--apply", action="store_true", help="register the projects found")
+
+    preset = commands.add_parser(
+        "preset", parents=[common], help="install or update a preset in an existing workspace"
+    )
+    preset.add_argument("name", choices=["tracker"])
+    preset.add_argument(
+        "--dod", action="store_true", help="tracker: require a changelog entry before testing"
+    )
 
     add = commands.add_parser("add", parents=[common, readable], help="add an item")
     add.add_argument("collection")
@@ -190,9 +227,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument(
         "--write",
-        choices=["skill", "agents-md", "all"],
-        help="skill: .claude/skills/keel/SKILL.md; agents-md: a marked block in AGENTS.md "
-        "(without --write the text is only printed)",
+        choices=["skill", "agents-md", "hooks", "all"],
+        help="skill: .claude/skills/keel/SKILL.md; agents-md: a marked block in AGENTS.md; "
+        "hooks: a session-start hook in .claude/settings.json that runs the briefing; "
+        "all: skill and agents-md only, never settings (without --write the text is only printed)",
     )
     agent.add_argument("--dir", help="the project folder to write into (default: the workspace's)")
 
@@ -239,6 +277,64 @@ def _context_lines(ctx: dict[str, Any]) -> list[str]:
     lines += ["", "Workflows:"]
     for w in ctx["workflows"]:
         lines.append(f"  {w['id']}: {' -> '.join(s['id'] for s in w['states'])}")
+    return lines
+
+
+def _briefing_lines(data: dict[str, Any]) -> list[str]:
+    scope = data["scope"]
+    if scope["project"]:
+        origin = " (from the current folder)" if scope["inferred"] else ""
+        where = f"project {scope['project']}{origin}"
+    else:
+        where = "all projects"
+    lines = [f"Keel: {data['workspace']}, {where}"]
+    for section in data["collections"]:
+        if not any(state["count"] for state in section["states"]) and not section.get("unassigned"):
+            continue
+        lines += ["", section["title"]]
+        for state in section["states"]:
+            shown = state.get("items", [])
+            if state["kind"] == "done" or not shown:
+                if state["count"]:
+                    lines.append(f"  {state['title']}: {state['count']}")
+                continue
+            lines.append(f"  {state['title']} ({state['count']})")
+            for item in shown:
+                title = item["title"] if len(item["title"]) <= 80 else item["title"][:79] + "…"
+                lines.append(f"    {item['id']}: {title}")
+            if state["count"] > len(shown):
+                lines.append(f"    ... {state['count'] - len(shown)} more")
+        if section.get("unassigned"):
+            lines.append(f"  without a project: {section['unassigned']}")
+    projects = data.get("projects", [])
+    if projects:
+        lines += ["", "Projects"]
+        for p in projects:
+            mark = "*" if p["project"] == scope["project"] else " "
+            git = p.get("git")
+            repo = f" | {git['branch']}, {git['uncommitted']} uncommitted" if git else ""
+            lines.append(
+                f" {mark}{p['project']}: {p['in_flight']} in flight, {p['open']} open{repo}"
+            )
+    pending = data.get("onboarding")
+    if pending:
+        lines += ["", "Onboarding pending"]
+        if pending["unregistered"]:
+            names = ", ".join(
+                f"{u['path']} ({u['stack']})" if u["stack"] else u["path"]
+                for u in pending["unregistered"]
+            )
+            lines.append(f"  folders not registered as projects: {names}")
+        if pending["projects_without_docs"]:
+            lines.append(f"  projects without docs: {', '.join(pending['projects_without_docs'])}")
+        for doc in pending["stale_docs"]:
+            lines.append(f"  stale doc: {doc['id']} ({doc['project']}): {doc['reason']}")
+    health = data["health"]
+    if health["errors"] or health["warnings"]:
+        lines += [
+            "",
+            f"Health: {health['errors']} errors, {health['warnings']} warnings (keel doctor)",
+        ]
     return lines
 
 
@@ -353,6 +449,57 @@ def _cmd_delete(args: argparse.Namespace) -> int:
     return 0
 
 
+HOOK_FOOTER = (
+    "This project keeps its work in Keel. Use the keel MCP tools (briefing, search, list_items, "
+    "add_item, move_item, doctor) for todos, RCAs, releases and docs; do not edit .keel/ by hand."
+)
+
+
+def _cmd_briefing(args: argparse.Namespace) -> int:
+    if not args.hook:
+        return _cmd_with_toolbox(args)
+    try:
+        box = Toolbox(_resolve_workspace(args.workspace), client="hook")
+        data = box.call("briefing", {"project": args.project} if args.project else {})
+    except KeelError:
+        return 0  # a session must never be blocked, or cluttered, by the briefing
+    footer = HOOK_FOOTER
+    if data.get("onboarding"):
+        footer += (
+            " Onboarding is pending (see above): offer to run it, using the keel-onboard skill or the "
+            "Onboarding steps in AGENTS.md, and wait for the user's go-ahead before writing anything."
+        )
+    text = "\n".join(_briefing_lines(data)) + "\n\n" + footer
+    print(
+        json.dumps(
+            {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+        )
+    )
+    return 0
+
+
+def _cmd_discover(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    found = discover(workspace)
+    report = run_import(workspace, "projects", [c.to_item() for c in found], apply=args.apply)
+    if args.json:
+        print(json.dumps({"candidates": [c.to_document() for c in found]}, indent=2))
+    else:
+        for c in found:
+            mark = "registered" if c.registered else "new"
+            stack = f" ({c.stack})" if c.stack else ""
+            print(f"  {mark:<10} {c.path}{stack}")
+        print("\n".join(report.lines()))
+    return 0 if not report.problems else 1
+
+
+def _cmd_preset(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    install_tracker(workspace, definition_of_done=args.dod)
+    print(f"preset {args.name} installed or updated in {workspace.root}")
+    return 0
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     report = diagnose(_workspace_folder(args.workspace))
 
@@ -386,6 +533,20 @@ def _cmd_init_agent(args: argparse.Namespace) -> int:
         skill.parent.mkdir(parents=True, exist_ok=True)
         skill.write_text(skill_text(), encoding="utf-8")
         print(f"wrote {skill}")
+        onboard = project / ".claude" / "skills" / "keel-onboard" / "SKILL.md"
+        onboard.parent.mkdir(parents=True, exist_ok=True)
+        onboard.write_text(onboard_skill_text(), encoding="utf-8")
+        print(f"wrote {onboard}")
+    if args.write == "hooks":
+        settings = project / ".claude" / "settings.json"
+        current = settings.read_text(encoding="utf-8") if settings.is_file() else ""
+        try:
+            updated = apply_session_hook(current)
+        except ValueError as error:
+            raise ConflictError(str(error)) from error
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(updated, encoding="utf-8")
+        print(f"added the session-start hook to {settings} (needs `keel` on PATH)")
     if args.write in {"agents-md", "all"}:
         target = project / "AGENTS.md"
         current = target.read_text(encoding="utf-8") if target.is_file() else ""
@@ -425,6 +586,8 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             params["state"] = args.state
         if args.parent:
             params["parent"] = args.parent
+        if args.project:
+            params["project"] = args.project
         _emit(box.call("list_items", params), args.json, _list_lines)
     elif args.command == "show":
         data = box.call("get_item", {"collection": args.collection, "id": args.id})
@@ -433,7 +596,14 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         params = {"query": " ".join(args.query), "limit": args.limit}
         if args.collection:
             params["collection"] = args.collection
+        if args.project:
+            params["project"] = args.project
         _emit(box.call("search", params), args.json, _search_lines)
+    elif args.command == "briefing":
+        params = {"all_projects": True} if args.all else {}
+        if args.project:
+            params["project"] = args.project
+        _emit(box.call("briefing", params), args.json, _briefing_lines)
     elif args.command == "add":
         collection = workspace.get_collection(args.collection)
         params = {
@@ -465,6 +635,9 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "delete": _cmd_delete,
     "mcp": _cmd_mcp,
     "doctor": _cmd_doctor,
+    "briefing": _cmd_briefing,
+    "discover": _cmd_discover,
+    "preset": _cmd_preset,
     "init-agent": _cmd_init_agent,
 }
 

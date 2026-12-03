@@ -1,0 +1,17 @@
+{
+  "name": "discover",
+  "description": "Scan the workspace's project folder for projects (git repositories or folders with a build file) and say which are already registered in the projects collection. Read-only: it proposes an id, title, description, stack, repository and branch for each, and you register the ones the user confirms with add_item. Remote URLs never include credentials.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

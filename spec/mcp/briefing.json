@@ -1,0 +1,25 @@
+{
+  "name": "briefing",
+  "description": "What is in flight, open and done, state by state, for each workflow collection. Call it at the start of a session. Pass `project` to focus on one project of the workspace (its items, plus how many are unassigned to any project); pass all_projects for the whole workspace; with neither, the project is inferred from the server's current folder, else the whole workspace is shown. The result also lists each project's in-flight and open counts and the workspace's health (doctor error and warning counts).",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "project": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "all_projects": {
+        "type": "boolean"
+      }
+    },
+    "required": []
+  }
+}

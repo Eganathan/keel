@@ -22,6 +22,8 @@ READ_TOOLS = {
     "get_item",
     "search",
     "doctor",
+    "briefing",
+    "discover",
 }
 
 

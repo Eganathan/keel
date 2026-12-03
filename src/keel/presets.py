@@ -79,7 +79,8 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
     """Todos, RCAs, releases and a changelog, each with a workflow, plus projects and docs.
 
     With `definition_of_done`, moving a todo to testing needs a changelog entry whose `todo` field names it.
-    Existing collections and workflows are left alone (ConflictError is not raised twice).
+    Running it again is safe: existing workflows and collections are kept, and a collection only gains the
+    preset's fields it does not have yet (nothing is changed or removed).
     """
     existing_workflows = {w.id for w in workspace.list_workflows()}
     for workflow in (_todo_workflow(definition_of_done), RCA_WORKFLOW, RELEASE_WORKFLOW):
@@ -119,6 +120,7 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
             "What changed. The todo field names the todo the change belongs to.",
             fields=(
                 FieldDef("todo", "text", "Todo"),
+                FieldDef("project", "text", "Project"),
                 FieldDef("version", "text", "Version"),
                 FieldDef("status", "text", "Status"),
             ),
@@ -141,10 +143,19 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
         Collection(
             "docs",
             "Docs",
-            "Notes, memos and documents. Each item points at a file; the text stays in the file.",
+            "Notes, memos and documents. Each item points at a file; the text stays in the file. "
+            "A doc that lists watched paths and a verified commit is flagged when git moves past it.",
             view="links",
+            fields=(
+                FieldDef("project", "text", "Project"),
+                FieldDef("kind", "text", "Kind"),
+                FieldDef("watches", "tags", "Watched paths"),
+                FieldDef("verified_commit", "text", "Verified at commit"),
+            ),
         ),
     )
     for collection in collections:
         if collection.id not in existing_collections:
             workspace.create_collection(collection)
+        else:
+            workspace.add_missing_fields(collection.id, collection.fields)

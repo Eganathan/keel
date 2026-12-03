@@ -12,16 +12,28 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from keel.briefing import briefing
+from keel.discover import discover
 from keel.doctor import diagnose
-from keel.errors import KeelError
+from keel.errors import ConflictError, KeelError
+from keel.freshness import project_of_item
+from keel.gitinfo import head
 from keel.model import Collection, Item
+from keel.projects import (
+    belongs_to,
+    check_project,
+    project_dir,
+    project_of_folder,
+    project_paths,
+)
 from keel.scrub import Scrubber
 from keel.search import search
 from keel.secrets import MASK
@@ -195,6 +207,10 @@ class Toolbox:
             items = [i for i in items if i.parent is None]
         if "state" in args:
             items = [i for i in items if i.state == args["state"]]
+        if "project" in args:
+            check_project(self.workspace, args["project"])
+            paths = project_paths(self.workspace)
+            items = [i for i in items if belongs_to(i, args["project"], paths)]
         limit = min(args.get("limit", LIST_LIMIT), LIST_MAX)
         return {
             "items": [item_view(i, collection) for i in items[:limit]],
@@ -206,6 +222,19 @@ class Toolbox:
         collection = self.workspace.get_collection(args["collection"])
         return item_view(self.workspace.get_item(collection.id, args["id"]), collection)
 
+    def _tool_briefing(self, args: dict[str, Any]) -> dict[str, Any]:
+        project: str | None = args.get("project")
+        inferred = False
+        if project is not None:
+            check_project(self.workspace, project)
+        elif not args.get("all_projects"):
+            project = project_of_folder(self.workspace, Path(os.getcwd()))
+            inferred = project is not None
+        return briefing(self.workspace, project, inferred=inferred)
+
+    def _tool_discover(self, _: dict[str, Any]) -> dict[str, Any]:
+        return {"candidates": [c.to_document() for c in discover(self.workspace)]}
+
     def _tool_doctor(self, _: dict[str, Any]) -> dict[str, Any]:
         return diagnose(self.workspace.root).to_document()
 
@@ -214,6 +243,7 @@ class Toolbox:
             self.workspace,
             args["query"],
             collection=args.get("collection"),
+            project=args.get("project"),
             limit=min(args.get("limit", SEARCH_LIMIT), SEARCH_LIMIT),
         )
         return {
@@ -259,6 +289,32 @@ class Toolbox:
             document["fields"] = {**document.get("fields", {}), **args["fields"]}
         validate("item", document)
         return item_view(self.workspace.update_item(Item.from_document(document)), collection)
+
+    def _tool_mark_verified(self, args: dict[str, Any]) -> dict[str, Any]:
+        ws = self.workspace
+        collection = ws.get_collection(args["collection"])
+        if "verified_commit" not in {f.name for f in collection.fields}:
+            raise ConflictError(
+                f"collection {collection.id} has no verified_commit field: run `keel preset tracker` to add it"
+            )
+        item = ws.get_item(collection.id, args["id"])
+        paths = project_paths(ws)
+        project = project_of_item(item, paths)
+        if project is None:
+            raise ConflictError(
+                "this item is not tied to a project: set its project field, or give it a path inside a project folder"
+            )
+        commit = head(project_dir(ws) / paths[project])
+        if commit is None:
+            raise ConflictError(
+                f"project {project} is not a git repository, so there is no commit to record"
+            )
+        updated = replace(
+            item,
+            fields={**item.fields, "verified_commit": commit},
+            last_verified=datetime.date.today().isoformat(),
+        )
+        return item_view(ws.update_item(updated), collection)
 
     def _tool_move_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])

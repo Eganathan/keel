@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -93,3 +94,83 @@ def test_dir_chooses_the_project_folder(
     assert main(["init-agent", "--write", "agents-md", "--dir", str(elsewhere)]) == 0
     assert (elsewhere / "AGENTS.md").is_file()
     assert not (project / "AGENTS.md").exists()
+
+
+# -- the session-start hook ---------------------------------------------------------------------------------
+
+
+def test_the_hook_is_added_and_everything_else_is_kept() -> None:
+    from keel.agents import HOOK_COMMAND, apply_session_hook
+
+    created = json.loads(apply_session_hook(""))
+    hook = created["hooks"]["SessionStart"][0]["hooks"][0]
+    assert hook["command"] == HOOK_COMMAND and hook["type"] == "command"
+
+    existing = json.dumps(
+        {
+            "permissions": {"allow": ["Bash(ls)"]},
+            "hooks": {
+                "SessionStart": [{"hooks": [{"type": "command", "command": "other.sh"}]}],
+                "PostToolUse": [{"matcher": "Edit", "hooks": []}],
+            },
+        }
+    )
+    merged = json.loads(apply_session_hook(existing))
+    assert merged["permissions"] == {"allow": ["Bash(ls)"]}
+    assert merged["hooks"]["PostToolUse"] == [{"matcher": "Edit", "hooks": []}]
+    commands = [h["command"] for g in merged["hooks"]["SessionStart"] for h in g["hooks"]]
+    assert commands == ["other.sh", HOOK_COMMAND]
+    assert apply_session_hook(json.dumps(merged)) == apply_session_hook(
+        apply_session_hook(existing)
+    )
+
+
+def test_a_settings_file_that_is_not_json_is_refused() -> None:
+    from keel.agents import apply_session_hook
+
+    for bad in ("{ nope", "[]", '{"hooks": []}', '{"hooks": {"SessionStart": {}}}'):
+        with pytest.raises(ValueError):
+            apply_session_hook(bad)
+
+
+def test_init_agent_writes_the_hook_into_settings(project: Path) -> None:
+    settings = project / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"model": "x"}', encoding="utf-8")
+    assert main(["init-agent", "--write", "hooks"]) == 0
+    first = settings.read_text()
+    data = json.loads(first)
+    assert data["model"] == "x" and "SessionStart" in data["hooks"]
+    assert main(["init-agent", "--write", "hooks"]) == 0
+    assert settings.read_text() == first
+
+
+def test_all_does_not_touch_settings(project: Path) -> None:
+    assert main(["init-agent", "--write", "all"]) == 0
+    assert not (project / ".claude" / "settings.json").exists()
+
+
+def test_a_broken_settings_file_is_not_overwritten(project: Path) -> None:
+    settings = project / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{ nope", encoding="utf-8")
+    assert main(["init-agent", "--write", "hooks"]) == 1
+    assert settings.read_text() == "{ nope"
+
+
+def test_briefing_hook_mode_emits_session_context(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["briefing", "--hook"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    context = out["hookSpecificOutput"]
+    assert context["hookEventName"] == "SessionStart"
+    assert "Keel" in context["additionalContext"] and "keel" in context["additionalContext"].lower()
+
+
+def test_briefing_hook_mode_is_silent_without_a_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["briefing", "--hook"]) == 0
+    assert capsys.readouterr().out == ""

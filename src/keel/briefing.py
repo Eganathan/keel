@@ -1,0 +1,146 @@
+"""The briefing: what is in flight, for the whole workspace or one project. The first thing an agent should read.
+
+Built only from workflow states: an item in a state that is neither initial nor final is in flight; one in the
+initial state is open; one in a final state is done. Titles of items in a `sensitive` collection are never listed.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from keel.discover import discover
+from keel.doctor import diagnose
+from keel.errors import NotFoundError
+from keel.freshness import DOCS, stale_docs
+from keel.gitinfo import git_state
+from keel.model import Collection, Item
+from keel.projects import belongs_to, is_assigned, project_dir, project_ids, project_paths
+from keel.store import Workspace
+from keel.workflow import Workflow
+
+IN_FLIGHT_CAP = 10
+OPEN_CAP = 5
+
+
+def _kind(workflow: Workflow, state: str) -> str:
+    for candidate in workflow.states:
+        if candidate.id == state:
+            if candidate.initial:
+                return "open"
+            return "done" if candidate.final else "in-flight"
+    return "in-flight"
+
+
+def _collection_section(
+    collection: Collection,
+    workflow: Workflow,
+    items: list[Item],
+    unassigned: int | None,
+) -> dict[str, Any]:
+    states: list[dict[str, Any]] = []
+    for state in workflow.states:
+        here = [i for i in items if i.state == state.id]
+        kind = _kind(workflow, state.id)
+        if not here and kind != "open":
+            continue
+        entry: dict[str, Any] = {
+            "state": state.id,
+            "title": state.title,
+            "kind": kind,
+            "count": len(here),
+        }
+        cap = {"in-flight": IN_FLIGHT_CAP, "open": OPEN_CAP, "done": 0}[kind]
+        if cap and not collection.sensitive:
+            entry["items"] = [{"id": i.id, "title": i.title} for i in here[:cap]]
+        states.append(entry)
+    section: dict[str, Any] = {
+        "collection": collection.id,
+        "title": collection.title,
+        "states": states,
+    }
+    if unassigned:
+        section["unassigned"] = unassigned
+    return section
+
+
+def _onboarding(workspace: Workspace, project: str | None, paths: dict[str, str]) -> dict[str, Any]:
+    """What is waiting to be done: folders not yet registered, projects with no docs, docs gone stale."""
+    base = project_dir(workspace)
+    unregistered = (
+        []
+        if project is not None
+        else [{"path": c.path, "stack": c.stack} for c in discover(workspace) if not c.registered]
+    )
+    try:
+        docs = workspace.list_items(DOCS, skip_invalid=True)
+    except NotFoundError:  # no docs collection in this workspace
+        docs = []
+    without_docs = [
+        pid
+        for pid, folder in paths.items()
+        if (project is None or pid == project)
+        and (base / folder).is_dir()
+        and not any(belongs_to(d, pid, paths) for d in docs)
+    ]
+    stale = [s.to_document() for s in stale_docs(workspace, project)]
+    if not (unregistered or without_docs or stale):
+        return {}
+    return {
+        "unregistered": unregistered[:IN_FLIGHT_CAP],
+        "projects_without_docs": without_docs,
+        "stale_docs": stale[:IN_FLIGHT_CAP],
+    }
+
+
+def briefing(
+    workspace: Workspace, project: str | None = None, *, inferred: bool = False
+) -> dict[str, Any]:
+    """The briefing for `project`, or for the whole workspace when it is None. `project` must exist."""
+    paths = project_paths(workspace)
+    workflows = {w.id: w for w in workspace.list_workflows()}
+    sections: list[dict[str, Any]] = []
+    summary: dict[str, dict[str, int]] = {
+        pid: {"in_flight": 0, "open": 0} for pid in project_ids(workspace)
+    }
+    for collection in workspace.list_collections(skip_invalid=True):
+        workflow = workflows.get(collection.workflow) if collection.workflow else None
+        if workflow is None:
+            continue
+        items = workspace.list_items(collection.id, skip_invalid=True)
+        for item in items:
+            for pid in summary:
+                if belongs_to(item, pid, paths):
+                    kind = _kind(workflow, item.state or workflow.initial.id)
+                    if kind == "in-flight":
+                        summary[pid]["in_flight"] += 1
+                    elif kind == "open":
+                        summary[pid]["open"] += 1
+        scoped = items
+        unassigned: int | None = None
+        if project is not None:
+            scoped = [i for i in items if belongs_to(i, project, paths)]
+            if any(f.name == "project" for f in collection.fields):
+                unassigned = sum(1 for i in items if not is_assigned(i, paths))
+        sections.append(_collection_section(collection, workflow, scoped, unassigned))
+    pending = _onboarding(workspace, project, paths)
+    report = diagnose(workspace.root)
+    result: dict[str, Any] = {
+        "workspace": workspace.config["name"],
+        "scope": {"project": project, "inferred": inferred},
+        "collections": sections,
+        "health": {"errors": report.errors, "warnings": report.warnings},
+    }
+    if pending:
+        result["onboarding"] = pending
+    if summary:
+        base = project_dir(workspace)
+        rows: list[dict[str, Any]] = []
+        for pid, counts in summary.items():
+            row: dict[str, Any] = {"project": pid, **counts}
+            if pid in paths:
+                state = git_state(base / paths[pid])
+                if state is not None:
+                    row["git"] = state
+            rows.append(row)
+        result["projects"] = rows
+    return result

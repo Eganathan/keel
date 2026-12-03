@@ -1,0 +1,29 @@
+{
+  "name": "mark_verified",
+  "description": "Record that a doc is up to date: sets its verified_commit to the HEAD of its project's git repository and last_verified to today. Call it after you have read what changed and updated the doc. The doc must belong to a project (its project field, or a path inside the project's folder) that is a git repository.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      }
+    },
+    "required": [
+      "collection",
+      "id"
+    ]
+  }
+}

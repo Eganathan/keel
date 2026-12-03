@@ -13,6 +13,7 @@ from typing import Any
 
 from keel.errors import ValidationError
 from keel.model import Collection, Item
+from keel.projects import belongs_to, check_project, project_paths
 from keel.secrets import MASK, SecretRef
 from keel.store import Workspace
 
@@ -40,7 +41,12 @@ def _other_text(item: Item, collection: Collection) -> str:
 
 
 def search(
-    workspace: Workspace, query: str, *, collection: str | None = None, limit: int = 20
+    workspace: Workspace,
+    query: str,
+    *,
+    collection: str | None = None,
+    project: str | None = None,
+    limit: int = 20,
 ) -> list[SearchHit]:
     terms = query.lower().split()
     if not terms:
@@ -50,9 +56,14 @@ def search(
     collections = (
         [workspace.get_collection(collection)] if collection else workspace.list_collections()
     )
+    if project is not None:
+        check_project(workspace, project)
+    paths = project_paths(workspace)
     hits: list[SearchHit] = []
     for col in collections:
         for item in workspace.list_items(col.id):
+            if project is not None and not belongs_to(item, project, paths):
+                continue
             texts = {
                 "title": item.title.lower(),
                 "tags": " ".join(item.tags).lower(),

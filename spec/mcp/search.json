@@ -1,6 +1,6 @@
 {
   "name": "search",
-  "description": "Search items across all collections (or one). Every word must match somewhere in the title, tags, description, url, path or a field value. Title matches rank first. Secret fields are never searched and always shown masked. At most 50 hits.",
+  "description": "Search items across all collections (or one). Every word must match somewhere in the title, tags, description, url, path or a field value. Title matches rank first. Secret fields are never searched and always shown masked. At most 50 hits. Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder).",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,
@@ -24,6 +24,10 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 50
+      },
+      "project": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
       }
     },
     "required": [

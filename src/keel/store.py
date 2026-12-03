@@ -17,14 +17,14 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
-from keel.model import SCHEMA_VERSION, Collection, FieldValue, Item
+from keel.model import SCHEMA_VERSION, Collection, FieldDef, FieldValue, Item
 from keel.secrets import SecretRef
 from keel.spec import validate
 from keel.workflow import Move, Workflow
@@ -183,6 +183,18 @@ class Workspace:
             self.get_workflow(collection.workflow)  # NotFoundError when it does not exist
         _write_json(directory / "collection.json", document)
         return collection
+
+    def add_missing_fields(self, collection_id: str, fields: Sequence[FieldDef]) -> list[str]:
+        """Add the fields a collection does not have yet (never changes or removes one). Returns their names."""
+        collection = self.get_collection(collection_id)
+        have = {f.name for f in collection.fields}
+        new = [f for f in fields if f.name not in have]
+        if not new:
+            return []
+        document = replace(collection, fields=(*collection.fields, *new)).to_document()
+        validate("collection", document)
+        _write_json(self._collection_dir(collection_id) / "collection.json", document)
+        return [f.name for f in new]
 
     def get_collection(self, collection_id: str) -> Collection:
         path = self._collection_dir(collection_id) / "collection.json"
