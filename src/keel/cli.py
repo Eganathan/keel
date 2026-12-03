@@ -42,6 +42,7 @@ from keel.importers import (
     run_import,
 )
 from keel.model import Collection
+from keel.output import FORMATS, group_rows, project, render
 from keel.presets import install_command_center, install_tracker
 from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
@@ -82,6 +83,34 @@ def _readable() -> argparse.ArgumentParser:
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--json", action="store_true", help="print JSON instead of text")
     return parent
+
+
+def _shaping(parser: argparse.ArgumentParser) -> None:
+    """The options that make a read smaller or scriptable; shared by every command that lists rows."""
+    parser.add_argument(
+        "--fields", help="only these properties or fields, comma-separated (id is always kept)"
+    )
+    parser.add_argument(
+        "--format",
+        choices=sorted(FORMATS),
+        help="one line per row: tsv (tab-separated, no header) or compact (a | b | c); "
+        "--fields without --format means compact",
+    )
+
+
+def _fields(args: argparse.Namespace) -> list[str]:
+    return [f.strip() for f in (args.fields or "").split(",") if f.strip()]
+
+
+def _shaped(
+    args: argparse.Namespace, rows: Callable[[Any], list[dict[str, Any]]]
+) -> Callable[[Any], list[str]] | None:
+    """A renderer for `--format` (or `--fields`), or None when the normal text output applies."""
+    name = args.format or ("compact" if args.fields else None)
+    if name is None:
+        return None
+    columns = _fields(args) or ["id", "state", "title"]
+    return lambda data: render(name, rows(data), columns)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -134,16 +163,25 @@ def build_parser() -> argparse.ArgumentParser:
     lst.add_argument("--parent")
     lst.add_argument("--project", help="only items of this project")
     lst.add_argument("--limit", type=int, default=50)
+    _shaping(lst)
+    lst.add_argument("--count", action="store_true", help="print only the number of items")
+    lst.add_argument(
+        "--group-by",
+        metavar="FIELD",
+        help="group by state or any field (with --count: one 'value n' line each)",
+    )
 
     show = commands.add_parser("show", parents=[common, readable], help="show one item")
     show.add_argument("collection")
     show.add_argument("id")
+    show.add_argument("--fields", help="only these properties or fields, comma-separated")
 
     find = commands.add_parser("search", parents=[common, readable], help="search all collections")
     find.add_argument("query", nargs="+")
     find.add_argument("--collection")
     find.add_argument("--project", help="only items of this project")
     find.add_argument("--limit", type=int, default=20)
+    _shaping(find)
 
     brief = commands.add_parser(
         "briefing",
@@ -543,6 +581,26 @@ def _schema_lines(data: dict[str, Any]) -> list[str]:
         rows.append(f"  add: {c['example']['cli']}")
     rows.append("item properties: " + ", ".join(data["item_properties"]))
     return rows
+
+
+def _grouped_lines(data: dict[str, Any], args: argparse.Namespace) -> list[str]:
+    """`--count` and `--group-by` output of a list: a number, counts per group, or the rows under each group."""
+    if not args.group_by:
+        return [str(data["total"])]
+    groups = group_rows(data["items"], args.group_by)
+    if args.count:
+        lines = [f"{label} {len(rows)}" for label, rows in groups]
+    else:
+        columns = _fields(args) or ["id", "state", "title"]
+        lines = []
+        for label, rows in groups:
+            lines.append(f"{label} ({len(rows)})")
+            lines += [f"  {line}" for line in render("compact", rows, columns)]
+    if data["truncated"]:
+        lines.append(
+            f"(first {len(data['items'])} of {data['total']}: narrow with --state or --project)"
+        )
+    return lines
 
 
 def _list_lines(data: dict[str, Any]) -> list[str]:
@@ -1052,17 +1110,32 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             params["parent"] = args.parent
         if args.project:
             params["project"] = args.project
-        _emit(box.call("list_items", params), args.json, _list_lines)
+        if args.fields:
+            params["fields"] = _fields(args)
+        if args.group_by:  # keep what is shown, and what groups
+            shown = _fields(args) or ["state", "title"]
+            params["fields"] = list(dict.fromkeys([*shown, args.group_by]))
+        data = box.call("list_items", params)
+        if args.count or args.group_by:
+            _emit(data, args.json, lambda d: _grouped_lines(d, args))
+        else:
+            _emit(data, args.json, _shaped(args, lambda d: d["items"]) or _list_lines)
     elif args.command == "show":
-        data = box.call("get_item", {"collection": args.collection, "id": args.id})
-        _emit(data, args.json, _item_lines)
+        item = box.call("get_item", {"collection": args.collection, "id": args.id})
+        _emit(project(item, _fields(args)), args.json, _item_lines)
     elif args.command == "search":
         params = {"query": " ".join(args.query), "limit": args.limit}
         if args.collection:
             params["collection"] = args.collection
         if args.project:
             params["project"] = args.project
-        _emit(box.call("search", params), args.json, _search_lines)
+        if args.fields:
+            params["fields"] = _fields(args)
+        _emit(
+            box.call("search", params),
+            args.json,
+            _shaped(args, lambda d: d["hits"]) or _search_lines,
+        )
     elif args.command == "connectors":
         _emit(box.call("list_connectors"), args.json, _connector_lines)
     elif args.command == "briefing":

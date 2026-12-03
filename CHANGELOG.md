@@ -14,6 +14,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - Opening the UI without its session link now shows a page that says why and what to do (run `keel ui` again; install with `uv tool install` if `keel` is not found), and the quick start says `keel` must be installed. (#14)
 - `get_schema` tool and `keel schema [collection]`: one call returns each collection's fields (type, required), states with the states each can move to, what each move requires, and a ready-to-adapt `add` example. An unknown field in `add`/`update` now lists the fields the collection defines. (#24)
 - `keel agent-guide`: a one-page guide for an agent that has never seen Keel (collections with their fields and states, read and write commands, JSON shapes, ids, common tasks such as a todo with a project and priority or a changelog row). It is generated from the workspace, so it matches the collections as they are, and is built from small sections so it can grow. `keel --help`, the session-start text and the generated skill point to it. (#5)
+- Smaller reads: `list`, `search` and `show` take `--fields a,b` (plus id; a collection field by its bare name), `--format tsv|compact`, and `list` takes `--count` and `--group-by FIELD`; the `list_items` and `search` tools take `fields` too, so agents pay for only what they need. Formats and field lookup live in `keel/output.py` and a new format is one function. (#18)
 
 ## [0.1.0a1] - 2026-12-03
 

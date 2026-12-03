@@ -54,7 +54,9 @@ def _reading(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "- `keel list <collection> [--state S | !S | a,b] [--project P] [--limit N]`: items, with totals.",
         "- `keel show <collection> <id>`: one item in full.",
         "- `keel search <words> [--collection C] [--project P]`: every word must match.",
-        "- Add `--json` to any of these to get structured output instead of text.",
+        "- Add `--json` to any of these to get structured output instead of text. To save tokens, ask for only "
+        "what you need: `--fields id,title,priority`, `--format tsv` (tab-separated, no header) or `compact`, "
+        "`list --count`, `list --group-by state`.",
         "- A collection can be named by its id or its title (`todos` or `Todos`).",
     ]
 

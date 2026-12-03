@@ -44,6 +44,7 @@ from keel.gitinfo import head
 from keel.importers import slug
 from keel.minimd import to_html
 from keel.model import Collection, Item
+from keel.output import project
 from keel.projects import (
     belongs_to,
     check_project,
@@ -277,8 +278,9 @@ class Toolbox:
             states = set(args["state"].removeprefix("!").split(","))
             items = [i for i in items if (i.state in states) != exclude]
         limit = min(args.get("limit", LIST_LIMIT), LIST_MAX)
+        wanted = args.get("fields", [])
         result: dict[str, Any] = {
-            "items": [item_view(i, collection) for i in items[:limit]],
+            "items": [project(item_view(i, collection), wanted) for i in items[:limit]],
             "total": len(items),
             "truncated": len(items) > limit,
         }
@@ -335,16 +337,20 @@ class Toolbox:
             project=args.get("project"),
             limit=min(args.get("limit", SEARCH_LIMIT), SEARCH_LIMIT),
         )
+        wanted = args.get("fields", [])
         return {
             "hits": [
-                {
-                    "collection": h.collection,
-                    "id": h.id,
-                    "title": h.title,
-                    "description": h.description,
-                    "score": h.score,
-                    "fields": h.fields,
-                }
+                project(
+                    {
+                        "collection": h.collection,
+                        "id": h.id,
+                        "title": h.title,
+                        "description": h.description,
+                        "score": h.score,
+                        "fields": h.fields,
+                    },
+                    wanted,
+                )
                 for h in hits
             ],
             "count": len(hits),

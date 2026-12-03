@@ -474,3 +474,57 @@ def test_agent_guide_prints_a_page_that_matches_the_workspace(
     code, out, _ = run(capsys, "agent-guide")
     assert code == 0 and out.startswith("# Using Keel") and "`todos`" in out
     assert "keel agent-guide" in run(capsys, "briefing", "--hook")[1]
+
+
+def seed_todos(capsys: pytest.CaptureFixture[str]) -> None:
+    for name, priority in (("a", "high"), ("b", "low"), ("c", "high")):
+        assert (
+            run(
+                capsys,
+                "add",
+                "todos",
+                name,
+                "--title",
+                f"Todo {name}",
+                "--description",
+                "x",
+                "--field",
+                f"priority={priority}",
+            )[0]
+            == 0
+        )
+    assert run(capsys, "move", "todos", "c", "in-progress")[0] == 0
+
+
+def test_list_fields_format_count_and_group_by(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_todos(capsys)
+    code, out, _ = run(capsys, "list", "todos", "--fields", "id,state,priority", "--format", "tsv")
+    assert code == 0 and out.splitlines() == [
+        "a\topen\thigh",
+        "b\topen\tlow",
+        "c\tin-progress\thigh",
+    ]
+    code, out, _ = run(capsys, "list", "todos", "--fields", "id,title", "--format", "compact")
+    assert out.splitlines()[0] == "a | Todo a" and "showing" not in out
+    assert run(capsys, "list", "todos", "--count")[1].strip() == "3"
+    assert run(capsys, "list", "todos", "--state", "open", "--count")[1].strip() == "2"
+    code, out, _ = run(capsys, "list", "todos", "--count", "--group-by", "state")
+    assert out.splitlines() == ["open 2", "in-progress 1"]
+    code, out, _ = run(capsys, "list", "todos", "--count", "--group-by", "priority")
+    assert out.splitlines() == ["high 2", "low 1"]
+    code, out, _ = run(capsys, "list", "todos", "--group-by", "priority")
+    assert "high (2)" in out and "low (1)" in out and "Todo c" in out
+    data = json.loads(run(capsys, "list", "todos", "--fields", "title", "--json")[1])
+    assert data["items"][0] == {"id": "a", "collection": "todos", "title": "Todo a"}
+    with pytest.raises(SystemExit):  # argparse refuses an unknown format
+        run(capsys, "list", "todos", "--format", "nope")
+
+
+def test_show_and_search_take_fields(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    seed_todos(capsys)
+    shown = json.loads(run(capsys, "show", "todos", "a", "--fields", "title,priority", "--json")[1])
+    assert shown == {"id": "a", "collection": "todos", "title": "Todo a", "priority": "high"}
+    code, out, _ = run(capsys, "search", "todo", "--fields", "id,title", "--format", "tsv")
+    assert code == 0 and "a\tTodo a" in out.splitlines()

@@ -1,6 +1,6 @@
 {
   "name": "list_items",
-  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder).",
+  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder). Pass `fields` (for example [\"title\", \"priority\"]) to get only those, which costs far fewer tokens.",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,
@@ -35,6 +35,15 @@
       "project": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "fields": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "uniqueItems": true,
+        "description": "Return only these properties or collection fields (plus id and collection), to save space. Omit for everything."
       }
     },
     "required": [

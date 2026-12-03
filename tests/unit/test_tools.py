@@ -262,3 +262,31 @@ def test_list_items_filters_by_several_or_negated_states_and_counts_each_state(
     listed = box.call("list_items", {"collection": "todos", "state": "open", "limit": 1})
     assert listed["by_state"] == {"open": 1, "in-progress": 2}  # ignores the state filter
     assert box.call("list_items", {"collection": "test-accounts"}).get("by_state") is None
+
+
+def test_list_items_and_search_can_return_only_the_fields_asked_for(box: Toolbox) -> None:
+    box.call(
+        "add_item",
+        {
+            "collection": "todos",
+            "id": "a",
+            "title": "Alpha",
+            "description": "A todo.",
+            "fields": {"priority": "high"},
+        },
+    )
+    full = box.call("list_items", {"collection": "todos"})["items"][0]
+    slim = box.call("list_items", {"collection": "todos", "fields": ["title", "priority"]})[
+        "items"
+    ][0]
+    assert "description" in full and "state" in full
+    assert slim == {
+        "id": "a",
+        "collection": "todos",
+        "title": "Alpha",
+        "priority": "high",
+    }
+    hit = box.call("search", {"query": "alpha", "fields": ["title"]})["hits"][0]
+    assert hit == {"id": "a", "collection": "todos", "title": "Alpha"}
+    with pytest.raises(ToolError):
+        box.call("list_items", {"collection": "todos", "fields": ["not valid!"]})
