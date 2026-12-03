@@ -249,7 +249,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel batch FILE\|- [--dry-run]` | write: many add/update/move operations from JSON Lines, all or nothing; a dry run proves it would work |
 | `keel agent-guide` | read: a one-page guide for an AI agent (collections, states, commands, JSON shapes, common tasks), generated from the workspace |
 | `keel schema [collection]` | read: fields, states, allowed moves and an `add` example for a collection |
-| `keel add` / `keel update <collection> <id> [--title T] [--description D] [--field N=V] [--tag T] [--parent P \| --clear-parent]` / `keel move <collection> <id> <state>` / `keel mark-verified <collection> <id>` | write; the same checks as the agent's tools. `update` changes only what you give (`--tag` replaces all tags); the state changes only through `move` |
+| `keel add` / `keel update <collection> <id> [--title T] [--description D] [--field N=V] [--tag T] [--parent P \| --clear-parent]` / `keel move <collection> <id> <state> [--through]` / `keel mark-verified <collection> <id>` | write; the same checks as the agent's tools. `update` changes only what you give (`--tag` replaces all tags); the state changes only through `move` |
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
 | `keel import checklist\|docs\|json` | bring existing files in |
 | `keel overflow [--days N] [--apply]` / `keel retention [DAYS]` | move finished work from Now into the changelog; show or set the retention (default 90 days) |

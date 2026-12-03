@@ -82,7 +82,8 @@ def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "- `keel update <collection> <id> [--title T] [--description D] [--field name=value]`: changes only what "
         "you give. It cannot change the state.",
         "- `keel move <collection> <id> <state>`: change the state. A refused move lists the states it can go to "
-        "and any rule that blocked it.",
+        "and any rule that blocked it. "
+        "`--through` walks several states at once to record work already done (all or nothing).",
         "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
         "- Many changes at once (a migration, a planning session): the `batch` tool or `keel batch FILE|-` takes "
         "JSON Lines, all or nothing, and `--dry-run` proves it would work first.",

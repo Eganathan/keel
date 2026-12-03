@@ -290,3 +290,14 @@ def test_list_items_and_search_can_return_only_the_fields_asked_for(box: Toolbox
     assert hit == {"id": "a", "collection": "todos", "title": "Alpha"}
     with pytest.raises(ToolError):
         box.call("list_items", {"collection": "todos", "fields": ["not valid!"]})
+
+
+def test_move_item_through_walks_to_a_later_state(box: Toolbox) -> None:
+    box.call("add_item", {"collection": "todos", "id": "x", "title": "X", "description": "A todo."})
+    with pytest.raises(ToolError) as caught:
+        box.call("move_item", {"collection": "todos", "id": "x", "to_state": "testing"})
+    assert "you can move to: in-progress" in str(caught.value)
+    moved = box.call(
+        "move_item", {"collection": "todos", "id": "x", "to_state": "testing", "through": True}
+    )
+    assert moved["state"] == "testing"

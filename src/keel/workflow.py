@@ -128,6 +128,29 @@ class Workflow:
                 found.append(move.to)
         return found
 
+    def path(self, from_state: str, to: str) -> list[str] | None:
+        """The shortest run of allowed moves from `from_state` to `to`, as the states entered, or None when there
+        is none (or when they are the same state)."""
+        if from_state == to:
+            return None
+        came_from: dict[str, str] = {}
+        queue = [from_state]
+        seen = {from_state}
+        while queue:
+            here = queue.pop(0)
+            for nxt in self.next_states(here):
+                if nxt in seen:
+                    continue
+                seen.add(nxt)
+                came_from[nxt] = here
+                if nxt == to:
+                    steps = [to]
+                    while came_from[steps[-1]] != from_state:
+                        steps.append(came_from[steps[-1]])
+                    return steps[::-1]
+                queue.append(nxt)
+        return None
+
     def find_move(self, from_state: str, to: str) -> Move | None:
         """The move from `from_state` to `to`; an exact match wins over a `*` (any state) move."""
         for wanted in (from_state, ANY):

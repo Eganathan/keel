@@ -354,6 +354,12 @@ def build_parser() -> argparse.ArgumentParser:
     move.add_argument("collection")
     move.add_argument("id")
     move.add_argument("state")
+    move.add_argument(
+        "--through",
+        action="store_true",
+        help="walk the allowed moves to that state one by one, checking each rule (for work already done); "
+        "all or nothing",
+    )
 
     delete = commands.add_parser(
         "delete", parents=[common], help="delete an item (people only: agents have no delete tool)"
@@ -1241,7 +1247,13 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         _emit(data, args.json, _item_lines)
     else:  # move
         data = box.call(
-            "move_item", {"collection": args.collection, "id": args.id, "to_state": args.state}
+            "move_item",
+            {
+                "collection": args.collection,
+                "id": args.id,
+                "to_state": args.state,
+                **({"through": True} if args.through else {}),
+            },
         )
         _emit(data, args.json, _item_lines)
     return 0

@@ -153,3 +153,56 @@ def test_install_tracker_is_repeatable(tracker: Workspace) -> None:
         "docs",
     }
     assert {w.id for w in tracker.list_workflows()} == {"todo", "rca", "release"}
+
+
+# -- moving through several states -------------------------------------------------------------------------
+
+
+def line(*names: str) -> Workflow:
+    states = tuple(
+        State(n, n.title(), initial=i == 0, final=i == len(names) - 1) for i, n in enumerate(names)
+    )
+    moves = tuple(Move(a, b) for a, b in zip(names, names[1:], strict=False))
+    return Workflow("line", "Line", "A line.", states, moves)
+
+
+def test_a_path_is_the_shortest_run_of_allowed_moves() -> None:
+    flow = line("a", "b", "c", "d")
+    assert flow.path("a", "d") == ["b", "c", "d"] and flow.path("b", "c") == ["c"]
+    assert flow.path("d", "a") is None and flow.path("a", "a") is None
+    shortcut = replace(flow, moves=(*flow.moves, Move("a", "d")))
+    assert shortcut.path("a", "d") == ["d"]
+    loop = replace(flow, moves=(*flow.moves, Move("d", "a")))
+    assert loop.path("b", "a") == ["c", "d", "a"]  # a cycle does not trap the search
+    anywhere = replace(flow, moves=(*flow.moves, Move("*", "a")))
+    assert anywhere.path("c", "a") == ["a"]
+
+
+def test_move_through_walks_every_step_and_checks_each_rule(tracker: Workspace) -> None:
+    item = make_item("x", collection="todos", fields={})
+    tracker.add_item(item)
+    flow = tracker.get_workflow("todo")
+    steps = flow.path("open", "testing")
+    assert steps == ["in-progress", "testing"]
+    moved = tracker.move_through("todos", "x", "testing")
+    assert moved.state == "testing" and tracker.get_item("todos", "x").state == "testing"
+
+
+def test_move_through_refuses_when_there_is_no_path_and_changes_nothing(tracker: Workspace) -> None:
+    tracker.add_item(make_item("x", collection="todos", fields={}))
+    with pytest.raises(ConflictError) as caught:
+        tracker.move_through("todos", "x", "open")
+    assert "no way to move" in str(caught.value) and "you can move to" in str(caught.value)
+    assert tracker.get_item("todos", "x").state == "open"
+
+
+def test_move_through_puts_the_item_back_when_a_later_step_is_refused(tmp_path: Path) -> None:
+    ws = Workspace.init(tmp_path / "dod", "DoD")
+    install_tracker(ws, definition_of_done=True)  # moving to testing needs a changelog row
+    ws.add_item(make_item("x", collection="todos", fields={}))
+    before = ws.get_item("todos", "x")
+    with pytest.raises(ConflictError) as caught:
+        ws.move_through("todos", "x", "done")
+    message = str(caught.value)
+    assert "in-progress → testing" in message and "nothing was changed" in message
+    assert ws.get_item("todos", "x") == before  # state and its date included

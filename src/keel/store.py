@@ -450,6 +450,35 @@ class Workspace:
         _write_json(self._item_path(collection_id, item_id), moved.to_document())
         return moved
 
+    def move_through(self, collection_id: str, item_id: str, to_state: str) -> Item:
+        """Move an item to `to_state` by the shortest run of allowed moves, checking every rule on the way (for
+        recording work that is already done). All or nothing: if a step is refused the item is put back as it was."""
+        item = self.get_item(collection_id, item_id)
+        workflow = self._workflow_of(collection_id)
+        if workflow is None:
+            raise ConflictError(f"collection {collection_id} has no workflow")
+        if to_state not in {s.id for s in workflow.states}:
+            raise ValidationError("unknown state", [f"{to_state} is not a state of {workflow.id}"])
+        current = item.state or workflow.initial.id
+        steps = workflow.path(current, to_state)
+        if steps is None:
+            options = ", ".join(workflow.next_states(current)) or "none"
+            raise ConflictError(
+                f"there is no way to move from {current} to {to_state} in workflow {workflow.id} "
+                f"(from {current} you can move to: {options})"
+            )
+        moved, previous = item, current
+        for step in steps:
+            try:
+                moved = self.move(collection_id, item_id, step)
+            except KeelError as error:
+                _write_json(self._item_path(collection_id, item_id), item.to_document())
+                raise ConflictError(
+                    f"stopped at {previous} → {step}: {error}; nothing was changed"
+                ) from error
+            previous = step
+        return moved
+
     def delete_item(self, collection_id: str, item_id: str, *, cascade: bool = False) -> list[str]:
         """Delete an item. With sub-items it refuses unless `cascade` is True. Returns the deleted ids."""
         items = {i.id: i for i in self.list_items(collection_id)}

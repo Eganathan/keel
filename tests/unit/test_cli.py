@@ -584,3 +584,13 @@ def test_batch_reads_json_lines_from_a_file_or_stdin_and_is_all_or_nothing(
         "todos/d" not in run(capsys, "list", "todos")[1]
         and "d  " not in run(capsys, "list", "todos")[1]
     )
+
+
+def test_move_through_from_the_command_line(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(capsys, "add", "todos", "x", "--title", "X", "--description", "x")
+    code, _, err = run(capsys, "move", "todos", "x", "testing")
+    assert code == 1 and "you can move to" in err
+    code, out, _ = run(capsys, "move", "todos", "x", "testing", "--through")
+    assert code == 0 and "[testing]" in out

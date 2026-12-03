@@ -515,5 +515,6 @@ class Toolbox:
 
     def _tool_move_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
-        moved = self.workspace.move(collection.id, args["id"], args["to_state"])
+        move = self.workspace.move_through if args.get("through") else self.workspace.move
+        moved = move(collection.id, args["id"], args["to_state"])
         return item_view(moved, collection)
