@@ -241,3 +241,24 @@ def test_a_refused_move_names_the_states_that_are_allowed(box: Toolbox) -> None:
     with pytest.raises(ToolError) as caught:
         box.call("move_item", {"collection": "todos", "id": "x", "to_state": "done"})
     assert f"from open you can move to: {', '.join(allowed)}" in str(caught.value)
+
+
+def test_list_items_filters_by_several_or_negated_states_and_counts_each_state(
+    box: Toolbox,
+) -> None:
+    for name in ("a", "b", "c"):
+        box.call(
+            "add_item", {"collection": "todos", "id": name, "title": name, "description": "A todo."}
+        )
+    box.call("move_item", {"collection": "todos", "id": "b", "to_state": "in-progress"})
+    box.call("move_item", {"collection": "todos", "id": "c", "to_state": "in-progress"})
+
+    def ids(state: str) -> list[str]:
+        listed = box.call("list_items", {"collection": "todos", "state": state})
+        return [i["id"] for i in listed["items"]]
+
+    assert ids("open") == ["a"] and ids("open,in-progress") == ["a", "b", "c"]
+    assert ids("!open") == ["b", "c"] and ids("!open,in-progress") == []
+    listed = box.call("list_items", {"collection": "todos", "state": "open", "limit": 1})
+    assert listed["by_state"] == {"open": 1, "in-progress": 2}  # ignores the state filter
+    assert box.call("list_items", {"collection": "test-accounts"}).get("by_state") is None

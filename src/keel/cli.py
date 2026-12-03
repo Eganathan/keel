@@ -111,7 +111,9 @@ def build_parser() -> argparse.ArgumentParser:
         "list", parents=[common, readable], help="list the items of a collection"
     )
     lst.add_argument("collection")
-    lst.add_argument("--state")
+    lst.add_argument(
+        "--state", help="one state, a list (open,in-progress), or !state to leave a state out"
+    )
     lst.add_argument("--parent")
     lst.add_argument("--project", help="only items of this project")
     lst.add_argument("--limit", type=int, default=50)
@@ -450,12 +452,35 @@ def _briefing_lines(data: dict[str, Any]) -> list[str]:
 
 
 def _list_lines(data: dict[str, Any]) -> list[str]:
+    items = data["items"]
+    has_state = any("state" in i for i in items)
+    has_priority = any("priority" in i.get("fields", {}) for i in items)
+    id_width = max((len(i["id"]) for i in items), default=0)
+    state_width = max((len(i.get("state", "")) for i in items), default=0) + 2
+    priority_width = max(
+        (len(str(i.get("fields", {}).get("priority", ""))) for i in items), default=0
+    )
     rows = []
-    for i in data["items"]:
-        state = f"[{i['state']}]  " if "state" in i else ""
-        rows.append(f"{i['id']}  {state}{i['title']}")
+    for i in items:
+        cells = [i["id"].ljust(id_width)]
+        if has_state:
+            cells.append(
+                f"[{i['state']}]".ljust(state_width) if "state" in i else " " * state_width
+            )
+        if has_priority:
+            cells.append(str(i.get("fields", {}).get("priority", "")).ljust(priority_width))
+        rows.append("  ".join([*cells, i["title"]]))
+    if not items and not data["total"]:
+        return rows  # an empty list prints nothing, which keeps it easy to script
+    counts = ", ".join(f"{state} {n}" for state, n in data.get("by_state", {}).items())
+    footer = f"showing {len(items)} of {data['total']}" + (f" ({counts})" if counts else "")
+    hint = ["--state S (or !S, or a,b)", "--limit N (up to 100)", "--json"]
     if data["truncated"]:
-        rows.append(f"... {data['total'] - len(data['items'])} more (use --limit)")
+        rows.append(
+            f"{footer}; narrow with {hint[0]} or show more with {hint[1]}; scripts: {hint[2]}"
+        )
+    elif len(items) > 1 or counts:
+        rows.append(f"{footer}; scripts: {hint[2]}")
     return rows
 
 

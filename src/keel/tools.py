@@ -263,18 +263,27 @@ class Toolbox:
             items = [i for i in items if i.parent == args["parent"]]
         if args.get("roots_only"):
             items = [i for i in items if i.parent is None]
-        if "state" in args:
-            items = [i for i in items if i.state == args["state"]]
         if "project" in args:
             check_project(self.workspace, args["project"])
             paths = project_paths(self.workspace)
             items = [i for i in items if belongs_to(i, args["project"], paths)]
+        by_state: dict[str, int] = {}
+        for i in items:
+            if i.state is not None:
+                by_state[i.state] = by_state.get(i.state, 0) + 1
+        if "state" in args:
+            exclude = args["state"].startswith("!")
+            states = set(args["state"].removeprefix("!").split(","))
+            items = [i for i in items if (i.state in states) != exclude]
         limit = min(args.get("limit", LIST_LIMIT), LIST_MAX)
-        return {
+        result: dict[str, Any] = {
             "items": [item_view(i, collection) for i in items[:limit]],
             "total": len(items),
             "truncated": len(items) > limit,
         }
+        if by_state:
+            result["by_state"] = by_state
+        return result
 
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])

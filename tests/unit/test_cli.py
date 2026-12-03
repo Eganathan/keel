@@ -65,7 +65,7 @@ def test_add_show_move_list_search(project: Path, capsys: pytest.CaptureFixture[
     assert code == 0 and "todos/fix-login  [open]" in out
     assert run(capsys, "move", "todos", "fix-login", "in-progress")[0] == 0
     code, out, _ = run(capsys, "list", "todos", "--state", "in-progress")
-    assert code == 0 and "fix-login  [in-progress]  Fix login" in out
+    assert code == 0 and "fix-login  [in-progress]  high  Fix login" in out
     code, out, _ = run(capsys, "search", "login")
     assert "todos/fix-login" in out
     code, out, _ = run(capsys, "show", "todos", "fix-login", "--json")
@@ -297,3 +297,32 @@ def test_a_collection_title_works_on_the_command_line(
     assert code == 0 and "fix-login" in out
     code, _, err = run(capsys, "list", "backlog")
     assert code == 1 and "known collections:" in err
+
+
+def test_list_aligns_columns_shows_priority_and_a_footer_with_totals(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for i in range(3):
+        assert (
+            run(
+                capsys,
+                "add",
+                "todos",
+                f"t{i}",
+                "--title",
+                f"Todo {i}",
+                "--description",
+                "x",
+                "--field",
+                "priority=high" if i == 0 else "priority=low",
+            )[0]
+            == 0
+        )
+    assert run(capsys, "move", "todos", "t2", "in-progress")[0] == 0
+    code, out, _ = run(capsys, "list", "todos", "--limit", "2")
+    lines = out.splitlines()
+    assert code == 0 and lines[0].split()[:3] == ["t0", "[open]", "high"]
+    assert lines[0].index("Todo 0") == lines[1].index("Todo 1")  # aligned
+    assert "showing 2 of 3 (open 2, in-progress 1)" in out and "--limit" in out and "--json" in out
+    code, out, _ = run(capsys, "list", "todos", "--state", "!open")
+    assert code == 0 and "t2" in out and "t0" not in out and "showing 1 of 1" in out
