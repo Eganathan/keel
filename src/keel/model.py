@@ -45,6 +45,10 @@ class Collection:
             workflow=doc.get("workflow"),
         )
 
+    def describe_fields(self) -> str:
+        """The fields this collection defines, as one line for an error message."""
+        return ", ".join(f"{f.name} ({f.type})" for f in self.fields) or "none"
+
     def to_document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,

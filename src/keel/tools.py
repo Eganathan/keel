@@ -52,6 +52,7 @@ from keel.projects import (
     project_paths,
 )
 from keel.report import html_page, render_pdf, reports_dir
+from keel.schema_view import schema_of
 from keel.scrub import Scrubber
 from keel.search import search
 from keel.secrets import MASK, SecretRef, resolve
@@ -284,6 +285,9 @@ class Toolbox:
         if by_state:
             result["by_state"] = by_state
         return result
+
+    def _tool_get_schema(self, args: dict[str, Any]) -> dict[str, Any]:
+        return schema_of(self.workspace, args.get("collection"))
 
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])

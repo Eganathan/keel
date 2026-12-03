@@ -1,0 +1,23 @@
+{
+  "name": "get_schema",
+  "description": "How to use the collections correctly, in one call: for each collection (or the one you name) its fields with type and whether required, its states with the states each can move to, what each move requires, and a ready-to-adapt add example; plus the item properties and how each field type is given. Call it before add_item or move_item instead of guessing field names. It holds no item data.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "A collection id (or title). Omit for all collections."
+      }
+    },
+    "required": []
+  }
+}

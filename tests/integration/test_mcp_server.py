@@ -16,6 +16,7 @@ from keel.tools import Toolbox
 
 READ_TOOLS = {
     "get_context",
+    "get_schema",
     "list_collections",
     "list_workflows",
     "list_items",

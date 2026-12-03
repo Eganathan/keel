@@ -210,7 +210,7 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The twenty tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
+The twenty-one tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
 
 ## Work by stage, and the changelog (the command-center preset)
 
@@ -245,6 +245,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel discover [--apply]` | find the project folders and register them |
 | `keel preset tracker` | install or update the tracker preset in an existing workspace |
 | `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
+| `keel schema [collection]` | read: fields, states, allowed moves and an `add` example for a collection |
 | `keel add` / `keel update <collection> <id> [--title T] [--description D] [--field N=V] [--tag T] [--parent P \| --clear-parent]` / `keel move <collection> <id> <state>` / `keel mark-verified <collection> <id>` | write; the same checks as the agent's tools. `update` changes only what you give (`--tag` replaces all tags); the state changes only through `move` |
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
 | `keel import checklist\|docs\|json` | bring existing files in |

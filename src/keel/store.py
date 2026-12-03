@@ -111,7 +111,10 @@ def check_fields(collection: Collection, fields: Mapping[str, FieldValue]) -> No
     for name, value in fields.items():
         definition = definitions.get(name)
         if definition is None:
-            problems.append(f"fields/{name}: not defined by collection {collection.id}")
+            problems.append(
+                f"fields/{name}: not defined by collection {collection.id} "
+                f"(defined: {collection.describe_fields()})"
+            )
             continue
         problem = _type_problem(definition.type, value)
         if problem:

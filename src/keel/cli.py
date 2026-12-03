@@ -109,6 +109,13 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
     commands.add_parser("collections", parents=[common, readable], help="list the collections")
 
+    schema = commands.add_parser(
+        "schema",
+        parents=[common, readable],
+        help="how to use the collections: fields, states, allowed moves and an add example",
+    )
+    schema.add_argument("collection", nargs="?", help="one collection (id or title); default: all")
+
     lst = commands.add_parser(
         "list", parents=[common, readable], help="list the items of a collection"
     )
@@ -507,6 +514,27 @@ def _briefing_lines(data: dict[str, Any]) -> list[str]:
             f"Health: {health['errors']} errors, {health['warnings']} warnings (keel doctor)",
         ]
     return lines
+
+
+def _schema_lines(data: dict[str, Any]) -> list[str]:
+    rows: list[str] = []
+    for c in data["collections"]:
+        rows.append(f"{c['id']}: {c['title']}. {c['description']}")
+        for f in c["fields"]:
+            rows.append(f"  field {f['name']} ({f['type']}){' required' if f['required'] else ''}")
+        if c["states"]:
+            rows.append(f"  workflow {c['workflow']}:")
+            for st in c["states"]:
+                mark = " (start)" if st["initial"] else " (final)" if st["final"] else ""
+                rows.append(f"    {st['id']}{mark} -> {', '.join(st['next']) or 'nothing'}")
+            for m in c["moves"]:
+                if m["requires"]:
+                    rows.append(
+                        f"    {m['from']} -> {m['to']} requires: {'; '.join(m['requires'])}"
+                    )
+        rows.append(f"  add: {c['example']['cli']}")
+    rows.append("item properties: " + ", ".join(data["item_properties"]))
+    return rows
 
 
 def _list_lines(data: dict[str, Any]) -> list[str]:
@@ -999,6 +1027,9 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             args.json,
             lambda d: [f"{c['id']}: {c['title']}. {c['description']}" for c in d["collections"]],
         )
+    elif args.command == "schema":
+        schema_args = {"collection": args.collection} if args.collection else {}
+        _emit(box.call("get_schema", schema_args), args.json, _schema_lines)
     elif args.command == "list":
         params: dict[str, Any] = {"collection": args.collection, "limit": args.limit}
         if args.state:

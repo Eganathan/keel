@@ -455,3 +455,14 @@ def test_import_checklist_warns_without_a_project_when_projects_exist(
     backlog.write_text("- [ ] One\n", encoding="utf-8")
     code, out, _ = run(capsys, "import", "checklist", str(backlog), "--collection", "todos")
     assert code == 0 and "warning:" in out and "--project" in out  # a warning is not a failure
+
+
+def test_schema_prints_fields_states_and_an_add_example(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = run(capsys, "schema", "Todos")
+    assert code == 0 and "todos:" in out and "field priority" in out
+    assert "open (start) ->" in out and "add: keel add todos my-todos --title" in out
+    data = json.loads(run(capsys, "schema", "--json")[1])
+    assert {c["id"] for c in data["collections"]} >= {"todos", "rcas"}
+    assert run(capsys, "schema", "nope")[0] == 1
