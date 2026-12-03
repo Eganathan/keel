@@ -239,3 +239,15 @@ def test_the_session_hook_text_asks_the_agent_to_offer_onboarding(
     assert main(["briefing", "--hook"]) == 0
     text = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
     assert "Onboarding" in text and "keel-onboard" in text and "blog" in text
+
+
+def test_mark_verified_works_from_the_command_line(
+    hub: Workspace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    register_android(hub)
+    add_doc(hub, None)
+    monkeypatch.chdir(hub.root.parent)
+    assert main(["mark-verified", "docs", "android-architecture"]) == 0
+    head = git(hub.root.parent / "android", "rev-parse", "--short", "HEAD")
+    assert hub.get_item("docs", "android-architecture").fields["verified_commit"] == head
+    assert head in capsys.readouterr().out and stale_docs(hub) == []

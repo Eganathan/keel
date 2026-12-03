@@ -326,3 +326,85 @@ def test_list_aligns_columns_shows_priority_and_a_footer_with_totals(
     assert "showing 2 of 3 (open 2, in-progress 1)" in out and "--limit" in out and "--json" in out
     code, out, _ = run(capsys, "list", "todos", "--state", "!open")
     assert code == 0 and "t2" in out and "t0" not in out and "showing 1 of 1" in out
+
+
+def test_update_changes_only_what_is_given(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(
+        capsys,
+        "add",
+        "todos",
+        "fix-login",
+        "--title",
+        "Fix login",
+        "--description",
+        "Placeholder.",
+        "--field",
+        "priority=high",
+        "--url",
+        "https://example.com/a",
+        "--tag",
+        "auth",
+    )
+    code, out, _ = run(
+        capsys,
+        "update",
+        "todos",
+        "fix-login",
+        "--description",
+        "Login fails on empty password.",
+        "--field",
+        "priority=low",
+    )
+    assert code == 0 and "todos/fix-login" in out
+    item = json.loads(run(capsys, "show", "todos", "fix-login", "--json")[1])
+    assert item["description"] == "Login fails on empty password."
+    assert item["title"] == "Fix login" and item["tags"] == ["auth"]  # untouched
+    assert item["url"] == "https://example.com/a" and item["fields"] == {"priority": "low"}
+    assert (
+        run(
+            capsys,
+            "update",
+            "todos",
+            "fix-login",
+            "--title",
+            "Fix the login",
+            "--tag",
+            "a",
+            "--tag",
+            "b",
+        )[0]
+        == 0
+    )
+    item = json.loads(run(capsys, "show", "todos", "fix-login", "--json")[1])
+    assert item["title"] == "Fix the login" and item["tags"] == [
+        "a",
+        "b",
+    ]  # --tag replaces the tags
+
+
+def test_update_can_clear_a_parent_and_refuses_nothing_to_do_or_unknown_fields(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(capsys, "add", "todos", "epic", "--title", "Epic", "--description", "x")
+    run(
+        capsys,
+        "add",
+        "todos",
+        "child",
+        "--title",
+        "Child",
+        "--description",
+        "x",
+        "--parent",
+        "epic",
+    )
+    assert run(capsys, "update", "todos", "child", "--clear-parent")[0] == 0
+    assert "parent" not in json.loads(run(capsys, "show", "todos", "child", "--json")[1])
+    code, _, err = run(capsys, "update", "todos", "child")
+    assert code == 1 and "nothing to change" in err
+    code, _, err = run(capsys, "update", "todos", "child", "--field", "nope=1")
+    assert code == 1 and "nope" in err
+    code, _, err = run(capsys, "update", "todos", "ghost", "--title", "X")
+    assert code == 1 and "does not exist" in err

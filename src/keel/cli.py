@@ -251,6 +251,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="a secret field, given only as a reference",
     )
 
+    update = commands.add_parser(
+        "update",
+        parents=[common, readable],
+        help="change an item: only what you give is changed (use `move` for the state)",
+    )
+    update.add_argument("collection")
+    update.add_argument("id")
+    update.add_argument("--title")
+    update.add_argument("--description")
+    update.add_argument("--parent")
+    update.add_argument("--clear-parent", action="store_true", help="make it a top-level item")
+    update.add_argument("--url")
+    update.add_argument("--path")
+    update.add_argument("--tag", action="append", default=[], help="replaces all the tags")
+    update.add_argument("--field", action="append", default=[], metavar="NAME=VALUE")
+    update.add_argument(
+        "--secret",
+        action="append",
+        default=[],
+        metavar="NAME=env:VARIABLE",
+        help="a secret field, given only as a reference",
+    )
+
+    verified = commands.add_parser(
+        "mark-verified",
+        parents=[common, readable],
+        help="record that a doc is up to date (its project's git HEAD and today's date)",
+    )
+    verified.add_argument("collection")
+    verified.add_argument("id")
+
     move = commands.add_parser(
         "move", parents=[common, readable], help="move an item to another state"
     )
@@ -971,6 +1002,31 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         if fields:
             params["fields"] = fields
         _emit(box.call("add_item", params), args.json, _item_lines)
+    elif args.command == "update":
+        args.collection = workspace.resolve_collection(args.collection)
+        params = {"collection": args.collection, "id": args.id}
+        for key in ("title", "description", "url", "path"):
+            if getattr(args, key) is not None:
+                params[key] = getattr(args, key)
+        if args.clear_parent and args.parent:
+            raise ValidationError("use either --parent or --clear-parent, not both")
+        if args.parent:
+            params["parent"] = args.parent
+        elif args.clear_parent:
+            params["parent"] = None
+        if args.tag:
+            params["tags"] = args.tag
+        fields = _typed_fields(workspace.get_collection(args.collection), args.field, args.secret)
+        if fields:
+            params["fields"] = fields
+        if len(params) == 2:
+            raise ValidationError(
+                "nothing to change: give at least one of --title, --description, --field ..."
+            )
+        _emit(box.call("update_item", params), args.json, _item_lines)
+    elif args.command == "mark-verified":
+        data = box.call("mark_verified", {"collection": args.collection, "id": args.id})
+        _emit(data, args.json, _item_lines)
     else:  # move
         data = box.call(
             "move_item", {"collection": args.collection, "id": args.id, "to_state": args.state}

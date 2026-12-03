@@ -122,7 +122,7 @@ The web page, the terminal and the agent all go through the same core, so the sa
 | `keel ui` | open the web UI |
 | `keel briefing` | what is in flight, per project |
 | `keel list todos` / `show` / `search words` | read |
-| `keel add` / `keel move todos fix-login testing` | write, with the same checks as the agent |
+| `keel add` / `update` / `move todos fix-login testing` / `mark-verified` | write, with the same checks as the agent |
 | `keel init --preset command-center` | Backlog, Now (work by stage) and a changelog with statuses (`--dod` adds the changelog-before-testing rule) |
 | `keel overflow [--days N] [--apply]`, `keel retention [DAYS]` | for scripts: move finished work into the changelog (a dry run without `--apply`), show or set the retention. Your agent does this through its tools. |
 | `keel doctor [--deep] [--fix] [--undo]` | check every file; `--deep` also runs probes and the core-edit check; `--fix` makes the safe repairs, `--undo` reverses them |

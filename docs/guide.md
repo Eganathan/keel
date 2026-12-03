@@ -236,7 +236,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel discover [--apply]` | find the project folders and register them |
 | `keel preset tracker` | install or update the tracker preset in an existing workspace |
 | `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
-| `keel add` / `keel move <collection> <id> <state>` | write; the same checks as the agent's tools |
+| `keel add` / `keel update <collection> <id> [--title T] [--description D] [--field N=V] [--tag T] [--parent P \| --clear-parent]` / `keel move <collection> <id> <state>` / `keel mark-verified <collection> <id>` | write; the same checks as the agent's tools. `update` changes only what you give (`--tag` replaces all tags); the state changes only through `move` |
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
 | `keel import checklist\|docs\|json` | bring existing files in |
 | `keel overflow [--days N] [--apply]` / `keel retention [DAYS]` | move finished work from Now into the changelog; show or set the retention (default 90 days) |
