@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from keel.assets import asset_problems
 from keel.errors import ValidationError
 from keel.model import Collection, Item
 from keel.secrets import SecretRef, keychain_has
@@ -333,7 +334,7 @@ def diagnose(
         loaded[entry.name] = (entry, collection)
 
     _check_connectors(run)
-    for problem in wiring_problems(project, which=which, home=home):
+    for problem in [*wiring_problems(project, which=which, home=home), *asset_problems(project)]:
         run.warn("wiring", None, problem)
     _check_workflow_rules(run, workflows, {name: c for name, (_, c) in loaded.items()})
 

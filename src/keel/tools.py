@@ -17,7 +17,7 @@ import os
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +58,11 @@ from keel.schema_view import schema_of
 from keel.scrub import Scrubber
 from keel.search import search
 from keel.secrets import MASK, SecretRef, resolve
-from keel.spec import mcp_dir, validate, validate_with
+from keel.spec import validate, validate_with
 from keel.store import Workspace
+from keel.toolspec import ToolSpec, load_specs
+
+__all__ = ["Audit", "ToolError", "ToolSpec", "Toolbox", "item_view", "load_specs"]
 from keel.workflow import Workflow
 
 LIST_LIMIT = 50
@@ -69,30 +72,6 @@ SEARCH_LIMIT = 50
 
 class ToolError(KeelError):
     """A tool call failed. The message is safe to show to a model: scrubbed and value-free."""
-
-
-@dataclass(frozen=True)
-class ToolSpec:
-    name: str
-    description: str
-    tier: str
-    annotations: Mapping[str, bool]
-    input_schema: Mapping[str, Any]
-
-
-def load_specs() -> dict[str, ToolSpec]:
-    specs: dict[str, ToolSpec] = {}
-    for path in sorted(mcp_dir().glob("*.json")):
-        document = json.loads(path.read_text(encoding="utf-8"))
-        validate("tool", document)
-        specs[document["name"]] = ToolSpec(
-            document["name"],
-            document["description"],
-            document["tier"],
-            document["annotations"],
-            document["input_schema"],
-        )
-    return specs
 
 
 def item_view(item: Item, collection: Collection) -> dict[str, Any]:

@@ -18,6 +18,7 @@ from keel.agents import (
     plan_agent_files,
     write_plans,
 )
+from keel.assets import update_assets
 from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.discover import discover
 from keel.doctor import diagnose
@@ -463,6 +464,22 @@ def build_parser() -> argparse.ArgumentParser:
         "all: skill and agents-md only, never settings or .mcp.json (without --write the text is only printed)",
     )
     agent.add_argument("--dir", help="the project folder to write into (default: the workspace's)")
+
+    refresh = commands.add_parser(
+        "update-agent",
+        parents=[common],
+        help="refresh the agent files Keel wrote (skills, AGENTS.md block) after upgrading Keel",
+        description="Refreshes the installed skills and AGENTS.md block that are out of date with this Keel. A file "
+        "you edited, or one written before version stamps existed, is kept unless you pass --force. It never "
+        "installs what is missing (use init-agent) and never touches the rest of AGENTS.md.",
+    )
+    refresh.add_argument("--dir", help="the project folder to refresh (default: the workspace's)")
+    refresh.add_argument(
+        "--dry-run", action="store_true", help="say what would change, write nothing"
+    )
+    refresh.add_argument(
+        "--force", action="store_true", help="also replace edited and unstamped files"
+    )
 
     ui = commands.add_parser("ui", parents=[common], help="open the Keel web UI on this machine")
     ui.add_argument("--port", type=int, default=8765)
@@ -1106,15 +1123,29 @@ def _cmd_batch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _agent_project(args: argparse.Namespace) -> Path:
+    """The project folder the agent files live in: --dir, or the folder the workspace serves."""
+    if args.dir:
+        return Path(args.dir)
+    folder = _workspace_folder(args.workspace)
+    return folder.parent if folder.name == ".keel" else folder
+
+
+def _cmd_update_agent(args: argparse.Namespace) -> int:
+    results = update_assets(_agent_project(args), force=args.force, dry_run=args.dry_run)
+    project = _agent_project(args)
+    for r in results:
+        print(f"{r.action}: {r.status.path.relative_to(project).as_posix()}")
+    if not any(r.action in {"updated", "would update"} for r in results):
+        print("nothing to update")
+    return 0
+
+
 def _cmd_init_agent(args: argparse.Namespace) -> int:
     if not args.write:
         print(agents_md_block(), end="")
         return 0
-    if args.dir:
-        project = Path(args.dir)
-    else:
-        folder = _workspace_folder(args.workspace)
-        project = folder.parent if folder.name == ".keel" else folder
+    project = _agent_project(args)
     plans = plan_agent_files(project, args.write)
     written = set(write_plans(plans))
     for plan in plans:
@@ -1276,6 +1307,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "retention": _cmd_retention,
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
+    "update-agent": _cmd_update_agent,
     "batch": _cmd_batch,
 }
 
