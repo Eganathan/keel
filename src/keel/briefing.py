@@ -6,6 +6,7 @@ initial state is open; one in a final state is done. Titles of items in a `sensi
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 from keel.discover import discover
@@ -17,6 +18,7 @@ from keel.gitinfo import git_state
 from keel.model import Collection, Item
 from keel.projects import belongs_to, is_assigned, project_dir, project_ids, project_paths
 from keel.store import Workspace
+from keel.work import live_claim
 from keel.workflow import Workflow
 
 IN_FLIGHT_CAP = 10
@@ -32,11 +34,20 @@ def _kind(workflow: Workflow, state: str) -> str:
     return "in-flight"
 
 
+def _listed(item: Item, now: datetime.datetime) -> dict[str, str]:
+    row = {"id": item.id, "title": item.title}
+    held = live_claim(item, now)
+    if held is not None:
+        row["claimed_by"] = held[0]
+    return row
+
+
 def _collection_section(
     collection: Collection,
     workflow: Workflow,
     items: list[Item],
     unassigned: int | None,
+    now: datetime.datetime,
 ) -> dict[str, Any]:
     states: list[dict[str, Any]] = []
     for state in workflow.states:
@@ -52,7 +63,7 @@ def _collection_section(
         }
         cap = {"in-flight": IN_FLIGHT_CAP, "open": OPEN_CAP, "done": 0}[kind]
         if cap and not collection.sensitive:
-            entry["items"] = [{"id": i.id, "title": i.title} for i in here[:cap]]
+            entry["items"] = [_listed(i, now) for i in here[:cap]]
         states.append(entry)
     section: dict[str, Any] = {
         "collection": collection.id,
@@ -122,9 +133,14 @@ def _waiting(
 
 
 def briefing(
-    workspace: Workspace, project: str | None = None, *, inferred: bool = False
+    workspace: Workspace,
+    project: str | None = None,
+    *,
+    inferred: bool = False,
+    now: datetime.datetime | None = None,
 ) -> dict[str, Any]:
     """The briefing for `project`, or for the whole workspace when it is None. `project` must exist."""
+    now = now or datetime.datetime.now(datetime.UTC)
     paths = project_paths(workspace)
     workflows = {w.id: w for w in workspace.list_workflows()}
     sections: list[dict[str, Any]] = []
@@ -150,7 +166,7 @@ def briefing(
             scoped = [i for i in items if belongs_to(i, project, paths)]
             if any(f.name == "project" for f in collection.fields):
                 unassigned = sum(1 for i in items if not is_assigned(i, paths))
-        sections.append(_collection_section(collection, workflow, scoped, unassigned))
+        sections.append(_collection_section(collection, workflow, scoped, unassigned, now))
     pending = _onboarding(workspace, project, paths)
     waiting = _waiting(workspace, project, paths, workflows)
     report = diagnose(workspace.root)

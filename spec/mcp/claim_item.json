@@ -1,0 +1,38 @@
+{
+  "name": "claim_item",
+  "description": "Claim an item so no one else works on it at the same time: record who holds it and until when (default four hours, at most a day). Anyone else's update_item or move_item on it is refused, naming you and the time, until the claim runs out or you release it. Claiming again extends your own claim. Use it when you start work; release_item when you stop. The collection needs the claimed_by and claim_expires fields (the work collections have them).",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "minutes": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1440
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Take over a claim someone else holds."
+      }
+    },
+    "required": [
+      "collection",
+      "id"
+    ]
+  }
+}

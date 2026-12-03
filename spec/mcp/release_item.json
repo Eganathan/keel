@@ -1,0 +1,33 @@
+{
+  "name": "release_item",
+  "description": "Give up your claim on an item so others can work on it. Only the holder can release it, unless force is set. Does nothing if the item is not claimed.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Release a claim someone else holds."
+      }
+    },
+    "required": [
+      "collection",
+      "id"
+    ]
+  }
+}

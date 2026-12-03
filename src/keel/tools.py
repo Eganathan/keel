@@ -64,6 +64,15 @@ from keel.store import Workspace
 from keel.toolspec import ToolSpec, load_specs
 
 __all__ = ["Audit", "ToolError", "ToolSpec", "Toolbox", "item_view", "load_specs"]
+from keel.work import (
+    CLAIM_EXPIRES,
+    CLAIMED_BY,
+    DEFAULT_CLAIM_MINUTES,
+    claim_conflict,
+    claimed,
+    released,
+    require_fields,
+)
 from keel.workflow import Workflow
 
 LIST_LIMIT = 50
@@ -154,8 +163,26 @@ class Toolbox:
         self._handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
             name: getattr(self, f"_tool_{name}") for name in self.specs
         }
+        self.clock: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(datetime.UTC)
         self._sent: deque[float] = deque()
         self._pending: dict[str, float] = {}
+
+    @property
+    def actor(self) -> str:
+        """Who is acting, for claims: `KEEL_ACTOR` when set (an agent session names itself there), else the
+        client; an MCP server is one session, so it is told apart by its process."""
+        named = os.environ.get("KEEL_ACTOR", "").strip()
+        if named:
+            return named[:80]
+        return f"{self.client}-{os.getpid()}" if self.client == "mcp" else self.client or "unknown"
+
+    def _guard_claim(self, collection_id: str, item_id: str, args: dict[str, Any]) -> None:
+        if args.get("force"):
+            return
+        item = self.workspace.get_item(collection_id, item_id)
+        conflict = claim_conflict(item, self.actor, self.clock())
+        if conflict is not None:
+            raise conflict
 
     def _settings(self) -> dict[str, Any]:
         try:
@@ -373,8 +400,25 @@ class Toolbox:
         stored = self.workspace.add_item(Item.from_document(document))
         return item_view(stored, collection)
 
+    def _tool_claim_item(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection = self.workspace.get_collection(args["collection"])
+        require_fields(collection, CLAIMED_BY, CLAIM_EXPIRES)
+        self._guard_claim(collection.id, args["id"], args)
+        item = self.workspace.get_item(collection.id, args["id"])
+        minutes = args.get("minutes", DEFAULT_CLAIM_MINUTES)
+        mine = claimed(item, self.actor, self.clock(), minutes)
+        return item_view(self.workspace.update_item(mine), collection)
+
+    def _tool_release_item(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection = self.workspace.get_collection(args["collection"])
+        require_fields(collection, CLAIMED_BY, CLAIM_EXPIRES)
+        self._guard_claim(collection.id, args["id"], args)
+        item = self.workspace.get_item(collection.id, args["id"])
+        return item_view(self.workspace.update_item(released(item)), collection)
+
     def _tool_update_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
+        self._guard_claim(collection.id, args["id"], args)
         document = self.workspace.get_item(collection.id, args["id"]).to_document()
         for key in ("title", "description", "parent", "url", "path", "tags", "last_verified"):
             if key in args:
@@ -498,6 +542,7 @@ class Toolbox:
 
     def _tool_move_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
+        self._guard_claim(collection.id, args["id"], args)
         move = self.workspace.move_through if args.get("through") else self.workspace.move
         moved = move(collection.id, args["id"], args["to_state"])
         return item_view(moved, collection)

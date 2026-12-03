@@ -67,7 +67,10 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 continue
             block.lines.append(_Line(f"  {state['title']} ({state['count']})", priority))
             for item in shown:
-                block.lines.append(_Line(f"    {item['id']}: {_clip(item['title'])}", priority))
+                held = f" (claimed by {item['claimed_by']})" if item.get("claimed_by") else ""
+                block.lines.append(
+                    _Line(f"    {item['id']}: {_clip(item['title'])}{held}", priority)
+                )
             if state["count"] > len(shown):
                 block.lines.append(_Line(f"    ... {state['count'] - len(shown)} more", priority))
         if section.get("unassigned"):

@@ -4,6 +4,7 @@ terminal and an agent get the same checks, the same masking and the same audit t
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -51,7 +52,7 @@ from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
-from keel.work import ensure_work_fields
+from keel.work import ensure_work_fields, live_holder
 
 
 def _workspace_folder(path: str | None) -> Path:
@@ -369,6 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--path")
     update.add_argument("--tag", action="append", default=[], help="replaces all the tags")
     update.add_argument("--field", action="append", default=[], metavar="NAME=VALUE")
+    update.add_argument("--force", action="store_true", help="although someone else holds a claim")
     update.add_argument(
         "--secret",
         action="append",
@@ -376,6 +378,22 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME=env:VARIABLE",
         help="a secret field, given only as a reference",
     )
+
+    claim = commands.add_parser(
+        "claim",
+        parents=[common, readable],
+        help="claim an item so no one else works on it (set KEEL_ACTOR to name this session)",
+    )
+    claim.add_argument("collection")
+    claim.add_argument("id")
+    claim.add_argument("--minutes", type=int, help="how long (default 240, at most 1440)")
+    claim.add_argument("--force", action="store_true", help="take over a claim someone else holds")
+    release = commands.add_parser(
+        "release", parents=[common, readable], help="give up your claim on an item"
+    )
+    release.add_argument("collection")
+    release.add_argument("id")
+    release.add_argument("--force", action="store_true", help="release a claim someone else holds")
 
     verified = commands.add_parser(
         "mark-verified",
@@ -391,6 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     move.add_argument("collection")
     move.add_argument("id")
     move.add_argument("state")
+    move.add_argument("--force", action="store_true", help="although someone else holds a claim")
     move.add_argument(
         "--through",
         action="store_true",
@@ -648,7 +667,8 @@ def _list_lines(data: dict[str, Any]) -> list[str]:
             )
         if has_priority:
             cells.append(str(i.get("fields", {}).get("priority", "")).ljust(priority_width))
-        rows.append("  ".join([*cells, i["title"]]))
+        held = live_holder(i.get("fields", {}), datetime.datetime.now(datetime.UTC))
+        rows.append("  ".join([*cells, i["title"] + (f" (claimed by {held[0]})" if held else "")]))
     if not items and not data["total"]:
         return rows  # an empty list prints nothing, which keeps it easy to script
     counts = ", ".join(f"{state} {n}" for state, n in data.get("by_state", {}).items())
@@ -1327,11 +1347,20 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         fields = _typed_fields(workspace.get_collection(args.collection), args.field, args.secret)
         if fields:
             params["fields"] = fields
-        if len(params) == 2:
+        if args.force:
+            params["force"] = True
+        if len(params) == 2 + bool(args.force):
             raise ValidationError(
                 "nothing to change: give at least one of --title, --description, --field ..."
             )
         _emit(box.call("update_item", params), args.json, _item_lines)
+    elif args.command in {"claim", "release"}:
+        params = {"collection": args.collection, "id": args.id}
+        if args.force:
+            params["force"] = True
+        if args.command == "claim" and args.minutes:
+            params["minutes"] = args.minutes
+        _emit(box.call(f"{args.command}_item", params), args.json, _item_lines)
     elif args.command == "mark-verified":
         data = box.call("mark_verified", {"collection": args.collection, "id": args.id})
         _emit(data, args.json, _item_lines)
@@ -1343,6 +1372,7 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
                 "id": args.id,
                 "to_state": args.state,
                 **({"through": True} if args.through else {}),
+                **({"force": True} if args.force else {}),
             },
         )
         _emit(data, args.json, _item_lines)

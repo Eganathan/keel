@@ -1,6 +1,6 @@
 {
   "name": "update_item",
-  "description": "Change an existing item. Only the properties you give are changed; `fields` is merged key by key. The state cannot be changed here: use move_item. A secret field is given as {\"secret_ref\": \"env:NAME\"}, never as a value.",
+  "description": "Change an existing item. Only the properties you give are changed; `fields` is merged key by key. The state cannot be changed here: use move_item. A secret field is given as {\"secret_ref\": \"env:NAME\"}, never as a value. Refused while someone else holds a live claim on the item, unless force is set.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -60,6 +60,10 @@
       "fields": {
         "type": "object",
         "description": "Values for the fields the collection defines. A secret field is given as {\"secret_ref\": \"env:NAME\"}, never as a value."
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Go ahead although someone else holds a claim on the item (see claim_item)."
       }
     },
     "required": [

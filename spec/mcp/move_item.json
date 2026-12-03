@@ -1,6 +1,6 @@
 {
   "name": "move_item",
-  "description": "Move an item to another state of its collection's workflow, for example from in-progress to testing. Refused if the workflow does not allow the move or a rule of the move is not satisfied; the error says which rule. If the move is not allowed directly, the error lists the states it can go to; pass `through` to walk several steps at once.",
+  "description": "Move an item to another state of its collection's workflow, for example from in-progress to testing. Refused if the workflow does not allow the move or a rule of the move is not satisfied; the error says which rule. If the move is not allowed directly, the error lists the states it can go to; pass `through` to walk several steps at once. Refused while someone else holds a live claim on the item, unless force is set.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -27,6 +27,10 @@
       "through": {
         "type": "boolean",
         "description": "Walk the shortest run of allowed moves to to_state, checking every rule on the way, instead of refusing when it is not the next state. For recording work that is already done. All or nothing: if a step is refused the item is left as it was."
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Go ahead although someone else holds a claim on the item (see claim_item)."
       }
     },
     "required": [

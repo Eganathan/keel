@@ -7,8 +7,13 @@ behaviours in this module work only on collections that define the fields they u
 
 from __future__ import annotations
 
+import datetime
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any
+
 from keel.errors import ConflictError
-from keel.model import Collection, FieldDef
+from keel.model import Collection, FieldDef, Item
 from keel.store import Workspace
 
 WORK_FIELDS: tuple[FieldDef, ...] = (
@@ -50,3 +55,53 @@ def require_fields(collection: Collection, *names: str) -> None:
             f"collection {collection.id} has no {', '.join(missing)} field; add it, or run `keel upgrade` "
             "to give the work collections the work fields"
         )
+
+
+# -- claims ------------------------------------------------------------------------------------------------------
+
+DEFAULT_CLAIM_MINUTES = 240
+CLAIMED_BY, CLAIM_EXPIRES = "claimed_by", "claim_expires"
+
+
+def live_holder(
+    fields: Mapping[str, Any], now: datetime.datetime
+) -> tuple[str, datetime.datetime] | None:
+    """(holder, expires) from an item's fields while the claim has not run out; otherwise None."""
+    holder = fields.get(CLAIMED_BY)
+    expires = fields.get(CLAIM_EXPIRES)
+    if not holder or not isinstance(expires, str):
+        return None
+    try:
+        until = datetime.datetime.fromisoformat(expires)
+    except ValueError:
+        return None
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=datetime.UTC)
+    return (str(holder), until) if until > now else None
+
+
+def live_claim(item: Item, now: datetime.datetime) -> tuple[str, datetime.datetime] | None:
+    return live_holder(item.fields, now)
+
+
+def claim_conflict(item: Item, actor: str, now: datetime.datetime) -> ConflictError | None:
+    """An error to raise when someone other than `actor` holds a live claim on `item`; None when it is free."""
+    held = live_claim(item, now)
+    if held is None or held[0] == actor:
+        return None
+    holder, until = held
+    return ConflictError(
+        f"{item.collection}/{item.id} is claimed by {holder} until {until:%Y-%m-%d %H:%M} UTC: ask them, wait, "
+        "or pass force to take it over"
+    )
+
+
+def claimed(item: Item, actor: str, now: datetime.datetime, minutes: int) -> Item:
+    until = (now + datetime.timedelta(minutes=minutes)).isoformat(timespec="minutes")
+    return replace(item, fields={**item.fields, CLAIMED_BY: actor, CLAIM_EXPIRES: until})
+
+
+def released(item: Item) -> Item:
+    return replace(
+        item, fields={k: v for k, v in item.fields.items() if k not in {CLAIMED_BY, CLAIM_EXPIRES}}
+    )
