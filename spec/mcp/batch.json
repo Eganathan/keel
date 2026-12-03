@@ -1,0 +1,48 @@
+{
+  "name": "batch",
+  "description": "Apply many add_item, update_item and move_item operations in one call, all or nothing. Use it for migrations, planning sessions and any time you would otherwise make a dozen calls in a row. Each operation is {\"op\": \"add_item\"|\"update_item\"|\"move_item\", \"arguments\": {...the tool's own arguments}}. They run in order, so a later one may build on an earlier one (add a parent, then its child). Each is checked exactly as the single tool would check it; if any fails, nothing is changed and the error names the operation. Pass dry_run=true to prove the batch would succeed without writing anything. At most 200 operations.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "operations": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 200,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "enum": [
+                "add_item",
+                "update_item",
+                "move_item"
+              ]
+            },
+            "arguments": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "op",
+            "arguments"
+          ]
+        }
+      },
+      "dry_run": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "operations"
+    ]
+  }
+}

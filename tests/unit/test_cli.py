@@ -528,3 +528,59 @@ def test_show_and_search_take_fields(project: Path, capsys: pytest.CaptureFixtur
     assert shown == {"id": "a", "collection": "todos", "title": "Todo a", "priority": "high"}
     code, out, _ = run(capsys, "search", "todo", "--fields", "id,title", "--format", "tsv")
     assert code == 0 and "a\tTodo a" in out.splitlines()
+
+
+def test_batch_reads_json_lines_from_a_file_or_stdin_and_is_all_or_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = [
+        {
+            "op": "add",
+            "collection": "todos",
+            "id": "a",
+            "title": "A",
+            "description": "x",
+            "fields": {"priority": "high"},
+        },
+        {"op": "add", "collection": "Todos", "id": "b", "title": "B", "description": "x"},
+        {"op": "move", "collection": "todos", "id": "b", "to_state": "in-progress"},
+        {"op": "update", "collection": "todos", "id": "a", "title": "Alpha"},
+    ]
+    file = project / "ops.jsonl"
+    file.write_text("\n".join(json.dumps(line) for line in lines) + "\n\n", encoding="utf-8")
+    code, out, _ = run(capsys, "batch", str(file), "--dry-run")
+    assert code == 0 and "dry run" in out and "4 operations" in out
+    assert run(capsys, "list", "todos")[1].strip() == ""
+    code, out, _ = run(capsys, "batch", str(file))
+    assert code == 0 and "applied 4 operations" in out and "todos/a" in out
+    assert "Alpha" in run(capsys, "list", "todos")[1]
+    import io
+
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(
+            json.dumps(
+                {"op": "add", "collection": "todos", "id": "c", "title": "C", "description": "x"}
+            )
+            + "\n"
+        ),
+    )
+    assert run(capsys, "batch", "-")[0] == 0
+    file.write_text(json.dumps(lines[0]) + "\nnot json\n", encoding="utf-8")
+    code, _, err = run(capsys, "batch", str(file))
+    assert code == 1 and "line 2" in err
+    file.write_text(
+        json.dumps(
+            {"op": "add", "collection": "todos", "id": "d", "title": "D", "description": "x"}
+        )
+        + "\n"
+        + json.dumps(lines[0])
+        + "\n",
+        encoding="utf-8",
+    )
+    code, _, err = run(capsys, "batch", str(file))  # the second line repeats id a: nothing is added
+    assert code == 1 and "operation 2" in err and "nothing was changed" in err
+    assert (
+        "todos/d" not in run(capsys, "list", "todos")[1]
+        and "d  " not in run(capsys, "list", "todos")[1]
+    )

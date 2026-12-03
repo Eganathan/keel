@@ -24,7 +24,7 @@ FIELD_TYPES: dict[str, str] = {
     "number": "a number: --field name=3",
     "date": "a date, YYYY-MM-DD: --field name=2026-01-31",
     "tags": "comma-separated words: --field name=a,b",
-    "secret": "a reference, never a value: --secret name=env:VARIABLE",
+    "secret": "a reference, never a value: --secret name=env:VARIABLE",  # secret-scan: allow
 }
 
 # The properties every item has, besides its collection's own fields.

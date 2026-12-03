@@ -306,6 +306,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="a secret field, given only as a reference",
     )
 
+    batch = commands.add_parser(
+        "batch",
+        parents=[common, readable],
+        help="many add/update/move operations from JSON Lines (a file, or - for stdin), all or nothing",
+        description='Each line is one JSON object: {"op": "add"|"update"|"move", ...that command\'s arguments}, '
+        'for example {"op": "add", "collection": "todos", "id": "x", "title": "T", "description": "D"}. All '
+        "lines are checked as the single commands would check them; if one fails nothing is changed.",
+    )
+    batch.add_argument("file", help="a JSON Lines file, or - to read standard input")
+    batch.add_argument("--dry-run", action="store_true", help="check everything, write nothing")
+
     update = commands.add_parser(
         "update",
         parents=[common, readable],
@@ -1047,6 +1058,48 @@ def _cmd_agent_guide(args: argparse.Namespace) -> int:
     return 0
 
 
+_BATCH_OPS = {"add": "add_item", "update": "update_item", "move": "move_item"}
+
+
+def _batch_operations(text: str) -> list[dict[str, Any]]:
+    """JSON Lines to batch operations. `{"op": "add", ...}` is shorthand for {"op": "add_item", "arguments": {...}}."""
+    operations: list[dict[str, Any]] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as error:
+            raise ValidationError(f"line {number} is not valid JSON") from error
+        if not isinstance(row, dict) or not isinstance(row.get("op"), str):
+            raise ValidationError(f"line {number} must be an object with an op")
+        op = row.pop("op")
+        arguments = row.pop("arguments") if "arguments" in row else row
+        operations.append({"op": _BATCH_OPS.get(op, op), "arguments": arguments})
+    return operations
+
+
+def _cmd_batch(args: argparse.Namespace) -> int:
+    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    box = Toolbox(_resolve_workspace(args.workspace), client="cli")
+    result = box.call("batch", {"operations": _batch_operations(text), "dry_run": args.dry_run})
+
+    def lines(data: dict[str, Any]) -> list[str]:
+        out = [
+            f"dry run, nothing written: {data['count']} operations would apply"
+            if data["dry_run"]
+            else f"applied {data['count']} operations"
+        ]
+        out += [
+            f"  {r['op']} {r['collection']}/{r['id']}" + (f" [{r['state']}]" if r["state"] else "")
+            for r in data["results"]
+        ]
+        return out
+
+    _emit(result, args.json, lines)
+    return 0
+
+
 def _cmd_init_agent(args: argparse.Namespace) -> int:
     if not args.write:
         print(agents_md_block(), end="")
@@ -1211,6 +1264,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "retention": _cmd_retention,
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
+    "batch": _cmd_batch,
 }
 
 

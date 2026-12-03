@@ -23,6 +23,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from keel.batch import run_batch
 from keel.briefing import briefing
 from keel.connectors import (
     MAX_ATTACHMENT,
@@ -201,12 +202,7 @@ class Toolbox:
             raise ToolError(f"{name} is not available: this server is read-only")
         args = dict(arguments or {})
         try:
-            if isinstance(args.get("collection"), str) and "collection" in spec.input_schema.get(
-                "properties", {}
-            ):
-                args["collection"] = self.workspace.resolve_collection(args["collection"])
-            validate_with(self._validators[name], args, f"arguments of {name}")
-            result = self._handlers[name](args)
+            result = self._invoke(name, args)
         except KeelError as error:
             self._record(spec, args, ok=False)
             raise ToolError(self._scrubber.text(str(error))) from error
@@ -220,6 +216,17 @@ class Toolbox:
         if spec.tier != "read":
             self._scrubber.refresh()
         return self._scrubber.scrub(result)
+
+    def _invoke(self, name: str, args: dict[str, Any]) -> Any:
+        """Check `args` against the tool's schema and run it, with no audit and no scrubbing: the caller does those.
+        A collection given by title is resolved to its id in `args`."""
+        spec = self.specs[name]
+        if isinstance(args.get("collection"), str) and "collection" in spec.input_schema.get(
+            "properties", {}
+        ):
+            args["collection"] = self.workspace.resolve_collection(args["collection"])
+        validate_with(self._validators[name], args, f"arguments of {name}")
+        return self._handlers[name](args)
 
     def _record(
         self, spec: ToolSpec, args: Mapping[str, Any], *, ok: bool, note: str | None = None
@@ -290,6 +297,11 @@ class Toolbox:
 
     def _tool_get_schema(self, args: dict[str, Any]) -> dict[str, Any]:
         return schema_of(self.workspace, args.get("collection"))
+
+    def _tool_batch(self, args: dict[str, Any]) -> dict[str, Any]:
+        return run_batch(
+            self.workspace, args["operations"], self._invoke, dry_run=args.get("dry_run", False)
+        )
 
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])

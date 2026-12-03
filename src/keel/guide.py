@@ -84,6 +84,8 @@ def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "- `keel move <collection> <id> <state>`: change the state. A refused move lists the states it can go to "
         "and any rule that blocked it.",
         "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
+        "- Many changes at once (a migration, a planning session): the `batch` tool or `keel batch FILE|-` takes "
+        "JSON Lines, all or nothing, and `--dry-run` proves it would work first.",
         "- Write a description someone could understand cold: agents read it. There is no delete for agents.",
         "- A field named in the collection only. An unknown field's error lists the ones that exist.",
     ]
