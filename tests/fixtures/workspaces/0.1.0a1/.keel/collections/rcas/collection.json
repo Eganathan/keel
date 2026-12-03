@@ -1,0 +1,22 @@
+{
+  "schema_version": 0,
+  "id": "rcas",
+  "title": "Root cause analyses",
+  "description": "One entry per incident: what happened, why, and the fix.",
+  "view": "table",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "severity",
+      "label": "Severity",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "project",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "workflow": "rca"
+}

@@ -31,7 +31,7 @@ uv tool install --prerelease allow "keelhq[mcp]"
 keel --version
 ```
 
-`--prerelease allow` is needed while Keel is an alpha (with pip: `pip install --pre "keelhq[mcp]"`). To try it without installing: `uvx --prerelease allow --from "keelhq[mcp]" keel --version`. To update later, run the install command again with `--force`.
+`--prerelease allow` is needed while Keel is an alpha (with pip: `pip install --pre "keelhq[mcp]"`). To try it without installing: `uvx --prerelease allow --from "keelhq[mcp]" keel --version`. To update later, run the install command again with `--force`, then run `keel upgrade` in your project: it backs up your workspace, migrates its data if the format changed, refreshes the agent files Keel wrote, and runs the doctor. It never edits what you changed by hand.
 
 ## Quick start
 

@@ -1,0 +1,12 @@
+{
+  "schema_version": 0,
+  "id": "t2",
+  "collection": "todos",
+  "title": "Write docs",
+  "description": "Document the API.",
+  "state": "in-progress",
+  "state_since": "2026-12-04",
+  "fields": {
+    "project": "app"
+  }
+}

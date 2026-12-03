@@ -1,0 +1,169 @@
+{
+  "schema_version": 0,
+  "id": "changelog",
+  "title": "Changelog status",
+  "description": "dev, testing, mr, qa, ready, live. Archived marks work that was dropped.",
+  "states": [
+    {
+      "id": "dev",
+      "title": "Dev",
+      "initial": true
+    },
+    {
+      "id": "testing",
+      "title": "Testing"
+    },
+    {
+      "id": "mr",
+      "title": "MR"
+    },
+    {
+      "id": "qa",
+      "title": "QA"
+    },
+    {
+      "id": "ready",
+      "title": "Ready"
+    },
+    {
+      "id": "live",
+      "title": "Live",
+      "final": true
+    },
+    {
+      "id": "archived",
+      "title": "Archived",
+      "final": true
+    }
+  ],
+  "moves": [
+    {
+      "from": "dev",
+      "to": "testing"
+    },
+    {
+      "from": "dev",
+      "to": "mr"
+    },
+    {
+      "from": "dev",
+      "to": "qa"
+    },
+    {
+      "from": "dev",
+      "to": "ready"
+    },
+    {
+      "from": "testing",
+      "to": "dev"
+    },
+    {
+      "from": "testing",
+      "to": "mr"
+    },
+    {
+      "from": "testing",
+      "to": "qa"
+    },
+    {
+      "from": "testing",
+      "to": "ready"
+    },
+    {
+      "from": "mr",
+      "to": "dev"
+    },
+    {
+      "from": "mr",
+      "to": "testing"
+    },
+    {
+      "from": "mr",
+      "to": "qa"
+    },
+    {
+      "from": "mr",
+      "to": "ready"
+    },
+    {
+      "from": "qa",
+      "to": "dev"
+    },
+    {
+      "from": "qa",
+      "to": "testing"
+    },
+    {
+      "from": "qa",
+      "to": "mr"
+    },
+    {
+      "from": "qa",
+      "to": "ready"
+    },
+    {
+      "from": "ready",
+      "to": "dev"
+    },
+    {
+      "from": "ready",
+      "to": "testing"
+    },
+    {
+      "from": "ready",
+      "to": "mr"
+    },
+    {
+      "from": "ready",
+      "to": "qa"
+    },
+    {
+      "from": "dev",
+      "to": "live"
+    },
+    {
+      "from": "testing",
+      "to": "live"
+    },
+    {
+      "from": "mr",
+      "to": "live"
+    },
+    {
+      "from": "qa",
+      "to": "live"
+    },
+    {
+      "from": "ready",
+      "to": "live"
+    },
+    {
+      "from": "dev",
+      "to": "archived"
+    },
+    {
+      "from": "testing",
+      "to": "archived"
+    },
+    {
+      "from": "mr",
+      "to": "archived"
+    },
+    {
+      "from": "qa",
+      "to": "archived"
+    },
+    {
+      "from": "ready",
+      "to": "archived"
+    },
+    {
+      "from": "live",
+      "to": "testing"
+    },
+    {
+      "from": "archived",
+      "to": "dev"
+    }
+  ]
+}

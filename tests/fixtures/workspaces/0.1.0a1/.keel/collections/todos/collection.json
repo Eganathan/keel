@@ -1,0 +1,41 @@
+{
+  "schema_version": 0,
+  "id": "todos",
+  "title": "Backlog",
+  "description": "The backlog: work to do, with a priority, the project it belongs to and its release. An item is pulled into Now when work starts.",
+  "view": "table",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "priority",
+      "label": "Priority",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "project",
+      "label": "Project",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "sprint",
+      "label": "Sprint",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "source",
+      "label": "Source",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "release",
+      "label": "Release",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "workflow": "todo"
+}

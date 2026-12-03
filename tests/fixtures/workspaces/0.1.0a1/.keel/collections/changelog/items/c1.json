@@ -1,0 +1,12 @@
+{
+  "schema_version": 0,
+  "id": "c1",
+  "collection": "changelog",
+  "title": "Shipped login",
+  "description": "Login fix is live.",
+  "state": "dev",
+  "state_since": "2026-12-04",
+  "fields": {
+    "project": "app"
+  }
+}

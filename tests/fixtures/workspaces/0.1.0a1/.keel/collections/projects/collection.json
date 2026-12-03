@@ -1,0 +1,40 @@
+{
+  "schema_version": 0,
+  "id": "projects",
+  "title": "Projects",
+  "description": "The projects of this workspace: where they live, how they deploy.",
+  "view": "cards",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "short",
+      "label": "Short name",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "repository",
+      "label": "Repository",
+      "type": "url",
+      "required": false
+    },
+    {
+      "name": "branch",
+      "label": "Branch",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "stack",
+      "label": "Stack",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "deploy_workflow",
+      "label": "Deploy workflow",
+      "type": "path",
+      "required": false
+    }
+  ]
+}

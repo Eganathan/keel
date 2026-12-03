@@ -1,0 +1,16 @@
+{
+  "schema_version": 0,
+  "id": "t1",
+  "collection": "todos",
+  "title": "Fix login",
+  "description": "Login fails on empty password.",
+  "state": "open",
+  "state_since": "2026-12-04",
+  "tags": [
+    "auth"
+  ],
+  "fields": {
+    "priority": "high",
+    "project": "app"
+  }
+}

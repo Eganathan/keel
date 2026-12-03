@@ -19,11 +19,12 @@ from pathlib import Path
 from typing import Any
 
 from keel.assets import asset_problems
-from keel.errors import ValidationError
+from keel.errors import ConflictError, ValidationError
 from keel.model import Collection, Item
 from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
 from keel.store import _TMP_PREFIX, Workspace, _is_date, _is_url, check_fields
+from keel.upgrade import check_format
 from keel.wiring import wiring_problems
 from keel.workflow import ANY, Workflow
 
@@ -31,7 +32,7 @@ from keel.workflow import ANY, Workflow
 @dataclass(frozen=True)
 class Finding:
     severity: str  # "error" or "warning"
-    code: str  # missing, invalid-json, schema, mismatch, inconsistent, unreachable, secret, path, stray, wiring
+    code: str  # missing, invalid-json, schema, mismatch, inconsistent, unreachable, secret, path, stray, wiring, format
     where: str  # a path inside the workspace, or "" for the workspace as a whole
     message: str
 
@@ -296,6 +297,17 @@ def diagnose(
             )
         )
         return run.report
+    try:
+        version = json.loads(config_path.read_text(encoding="utf-8")).get("schema_version")
+        if isinstance(version, int):
+            check_format(version)
+    except (
+        ConflictError
+    ) as error:  # a newer or older data format: say what to do, not a schema error
+        run.error("format", config_path, str(error))
+        return run.report
+    except (OSError, ValueError, AttributeError):
+        pass  # unreadable or not an object: `load` below reports it
     run.load(config_path, "config")
     project = path.parent if path.name == ".keel" else path
 

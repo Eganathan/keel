@@ -1,0 +1,22 @@
+{
+  "schema_version": 0,
+  "id": "releases",
+  "title": "Releases",
+  "description": "Versions that are planned, in test or live.",
+  "view": "table",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "version",
+      "label": "Version",
+      "type": "text",
+      "required": true
+    },
+    {
+      "name": "project",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "workflow": "release"
+}

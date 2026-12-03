@@ -48,6 +48,7 @@ from keel.presets import install_command_center, install_tracker
 from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
+from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
 
 
 def _workspace_folder(path: str | None) -> Path:
@@ -465,6 +466,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument("--dir", help="the project folder to write into (default: the workspace's)")
 
+    up = commands.add_parser(
+        "upgrade",
+        parents=[common],
+        help="after upgrading Keel: migrate the workspace data, refresh the agent files, run the doctor",
+        description="Run this after installing a newer Keel. It backs up the workspace, applies any data migrations "
+        "in order (all or nothing: a failure restores the backup), refreshes the agent files that are out of date "
+        "(see update-agent), and runs the doctor. A workspace written by a newer Keel than this one is refused, "
+        "never changed.",
+    )
+    up.add_argument("--dry-run", action="store_true", help="say what would change, write nothing")
+    up.add_argument(
+        "--undo", action="store_true", help="restore the workspace to before the last upgrade"
+    )
+    up.add_argument(
+        "--force",
+        action="store_true",
+        help="also replace agent files you edited or that have no stamp",
+    )
     refresh = commands.add_parser(
         "update-agent",
         parents=[common],
@@ -1125,10 +1144,45 @@ def _cmd_batch(args: argparse.Namespace) -> int:
 
 def _agent_project(args: argparse.Namespace) -> Path:
     """The project folder the agent files live in: --dir, or the folder the workspace serves."""
-    if args.dir:
+    if getattr(args, "dir", None):
         return Path(args.dir)
     folder = _workspace_folder(args.workspace)
     return folder.parent if folder.name == ".keel" else folder
+
+
+def _cmd_upgrade(args: argparse.Namespace) -> int:
+    root = _workspace_folder(args.workspace)
+    if args.undo:
+        backup = undo_upgrade(root)
+        print(f"restored the workspace to how it was before the last upgrade ({backup.name})")
+        print("agent files are not part of the undo: refresh or keep them with keel update-agent")
+        return 0
+    before = workspace_format(root)
+    print(
+        f"Keel {__version__}; workspace data format {before} (this Keel writes format {FORMAT_VERSION})"
+    )
+    result = upgrade(root, dry_run=args.dry_run)
+    if result.nothing_to_do:
+        print("data: up to date")
+    for step in result.applied:
+        print(
+            f"data: {'would apply' if result.dry_run else 'applied'} {step.from_version} -> {step.to_version}: {step.description}"
+        )
+    if result.backup is not None:
+        print(
+            f"backup: {result.backup.relative_to(root).as_posix()} (undo with: keel upgrade --undo)"
+        )
+    project = _agent_project(args)
+    for r in update_assets(project, force=args.force, dry_run=args.dry_run):
+        print(f"agent files: {r.action}: {r.status.path.relative_to(project).as_posix()}")
+    report = diagnose(root)
+    print(
+        f"doctor: {report.errors} errors, {report.warnings} warnings"
+        + ("" if report.ok else " (run keel doctor)")
+    )
+    if args.dry_run:
+        print("dry run: nothing was written")
+    return 0 if report.ok else 1
 
 
 def _cmd_update_agent(args: argparse.Namespace) -> int:
@@ -1308,6 +1362,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
     "update-agent": _cmd_update_agent,
+    "upgrade": _cmd_upgrade,
     "batch": _cmd_batch,
 }
 

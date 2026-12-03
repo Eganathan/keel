@@ -27,6 +27,7 @@ from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.model import SCHEMA_VERSION, Collection, FieldDef, FieldValue, Item
 from keel.secrets import SecretRef
 from keel.spec import validate
+from keel.upgrade import check_format
 from keel.workflow import Move, Workflow
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -182,6 +183,10 @@ class Workspace:
         if not config_path.is_file():
             raise NotFoundError(f"{path} is not a Keel workspace (no {cls.CONFIG})")
         config = _read_json(config_path)
+        if isinstance(config, dict) and isinstance(config.get("schema_version"), int):
+            check_format(
+                config["schema_version"]
+            )  # before the schema, so the message is the useful one
         validate("config", config)
         return cls(path, config)
 

@@ -1,0 +1,53 @@
+{
+  "schema_version": 0,
+  "id": "now",
+  "title": "Now",
+  "description": "Work in flight, by stage. Finished work (Completed or Archived) overflows into the changelog after the retention period.",
+  "view": "table",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "project",
+      "label": "Project",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "kind",
+      "label": "Kind",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "priority",
+      "label": "Priority",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "todo",
+      "label": "Backlog item",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "release",
+      "label": "Release",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "carried",
+      "label": "Days carried",
+      "type": "number",
+      "required": false
+    },
+    {
+      "name": "plan",
+      "label": "Plan or analysis",
+      "type": "path",
+      "required": false
+    }
+  ],
+  "workflow": "work"
+}

@@ -49,6 +49,7 @@ Todos carry an optional `sprint`. A sprint is one small file (name, dates, goal,
 - **Repairs are reviewable:** snapshot or commit first, repair as a diff, one-step rollback. Safe fixes may be automatic; the rest are proposals.
 - **Drift:** the core ships checksums. If core files were edited, `doctor` reports "modified core", stops at reporting, and points to an `overrides/` folder.
 - **Updates** are chosen by the team (pinned versions, changelog shown). Nothing rewrites code that agents execute by itself.
+- **Upgrades are a command, not a chore.** A workspace's data format is the `schema_version` in its config. A newer format than the installed Keel understands is refused (never written); an older one is brought forward by ordered migrations in `keel upgrade`, which snapshots first, restores on failure and can undo. Files Keel generates into a project carry a version stamp so `keel update-agent` refreshes only what is stale and keeps hand edits. A fixture workspace per released version is opened, upgraded and probed by a contract test, so no release can strand an older workspace.
 
 ## MCP server
 

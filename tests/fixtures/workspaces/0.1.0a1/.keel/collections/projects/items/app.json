@@ -1,0 +1,12 @@
+{
+  "schema_version": 0,
+  "id": "app",
+  "collection": "projects",
+  "title": "app",
+  "description": "Project in app.",
+  "path": "app",
+  "fields": {
+    "stack": "node",
+    "branch": "master"
+  }
+}
