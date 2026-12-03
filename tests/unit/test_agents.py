@@ -100,7 +100,8 @@ def test_dir_chooses_the_project_folder(
 
 
 def test_the_hook_is_added_and_everything_else_is_kept() -> None:
-    from keel.agents import HOOK_COMMAND, apply_session_hook
+    from keel.agents import apply_session_hook
+    from keel.wiring import HOOK_COMMAND
 
     created = json.loads(apply_session_hook(""))
     hook = created["hooks"]["SessionStart"][0]["hooks"][0]

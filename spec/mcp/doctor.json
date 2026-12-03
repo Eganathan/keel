@@ -1,6 +1,6 @@
 {
   "name": "doctor",
-  "description": "Check the workspace's files for problems and report them without changing anything: invalid or mismatched files, items that do not fit their collection, missing parents, parent cycles, states outside a workflow, unreachable workflow states, unset secret variables (by name only), missing linked files and leftover temporary files. Run it after an import or a manual edit.",
+  "description": "Check the workspace's files for problems and report them without changing anything: invalid or mismatched files, items that do not fit their collection, missing parents, parent cycles, states outside a workflow, unreachable workflow states, unset secret variables (by name only), missing linked files, leftover temporary files and agent setup that cannot work (the session-start hook or MCP registration present while `keel` is not on the PATH, or a hook without the MCP server). Run it after an import or a manual edit.",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,

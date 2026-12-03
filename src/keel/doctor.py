@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,13 +23,14 @@ from keel.model import Collection, Item
 from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
 from keel.store import _TMP_PREFIX, Workspace, _is_date, _is_url, check_fields
+from keel.wiring import wiring_problems
 from keel.workflow import ANY, Workflow
 
 
 @dataclass(frozen=True)
 class Finding:
     severity: str  # "error" or "warning"
-    code: str  # missing, invalid-json, schema, mismatch, inconsistent, unreachable, secret, path, stray
+    code: str  # missing, invalid-json, schema, mismatch, inconsistent, unreachable, secret, path, stray, wiring
     where: str  # a path inside the workspace, or "" for the workspace as a whole
     message: str
 
@@ -267,8 +269,16 @@ def _check_connectors(run: _Run) -> None:
             )
 
 
-def diagnose(root: str | Path, environ: Mapping[str, str] | None = None) -> Report:
-    """Check the workspace at `root`. Reads only; never raises for a problem in the workspace's files."""
+def diagnose(
+    root: str | Path,
+    environ: Mapping[str, str] | None = None,
+    *,
+    which: Callable[[str], str | None] = shutil.which,
+    home: Path | None = None,
+) -> Report:
+    """Check the workspace at `root`. Reads only; never raises for a problem in the workspace's files.
+
+    `which` and `home` say where to look for the `keel` command and the user's Claude config; tests pass their own."""
     path = Path(root)
     run = _Run(path, os.environ if environ is None else environ)
     config_path = path / Workspace.CONFIG
@@ -320,6 +330,8 @@ def diagnose(root: str | Path, environ: Mapping[str, str] | None = None) -> Repo
         loaded[entry.name] = (entry, collection)
 
     _check_connectors(run)
+    for problem in wiring_problems(project, which=which, home=home):
+        run.warn("wiring", None, problem)
     _check_workflow_rules(run, workflows, {name: c for name, (_, c) in loaded.items()})
 
     for entry, collection in loaded.values():

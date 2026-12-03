@@ -15,6 +15,7 @@ from typing import Any
 
 from keel.errors import ConflictError
 from keel.tools import load_specs
+from keel.wiring import HOOK_COMMAND, MCP_FILE
 
 BEGIN = "<!-- keel:begin -->"
 END = "<!-- keel:end -->"
@@ -150,9 +151,6 @@ def apply_block(existing: str, block: str) -> str:
     return existing[:start] + block.rstrip("\n") + existing[end + len(END) :]
 
 
-HOOK_COMMAND = "keel briefing --hook"
-
-
 def apply_session_hook(existing: str) -> str:
     """The text of a Claude Code settings file with the Keel session-start hook added once.
 
@@ -194,7 +192,6 @@ def apply_session_hook(existing: str) -> str:
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 
-MCP_FILE = ".mcp.json"
 MCP_SERVER = {
     "command": "keel",
     "args": ["mcp"],
