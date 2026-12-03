@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from keel.cli import main
+from keel.model import Collection, FieldDef
+from keel.store import Workspace
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--preset", "tracker"]) == 0
+    return tmp_path
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    code = main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_init_makes_a_hidden_workspace_with_a_gitignore(project: Path) -> None:
+    workspace = project / ".keel"
+    assert (workspace / "keel.config.json").is_file()
+    assert "local/" in (workspace / ".gitignore").read_text()
+    assert json.loads((workspace / "keel.config.json").read_text())["name"] == project.name
+
+
+def test_commands_find_the_hidden_workspace_from_a_subfolder(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "src" / "deep").mkdir(parents=True)
+    monkeypatch.chdir(project / "src" / "deep")
+    code, out, _ = run(capsys, "context")
+    assert code == 0 and "todos (0 items, workflow todo)" in out
+
+
+def test_no_workspace_is_a_clear_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    code, _, err = run(capsys, "context")
+    assert code == 1 and "no Keel workspace" in err
+
+
+def test_add_show_move_list_search(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = run(
+        capsys,
+        "add",
+        "todos",
+        "fix-login",
+        "--title",
+        "Fix login",
+        "--description",
+        "Login fails.",
+        "--field",
+        "priority=high",
+        "--tag",
+        "auth",
+    )
+    assert code == 0 and "todos/fix-login  [open]" in out
+    assert run(capsys, "move", "todos", "fix-login", "in-progress")[0] == 0
+    code, out, _ = run(capsys, "list", "todos", "--state", "in-progress")
+    assert code == 0 and "fix-login  [in-progress]  Fix login" in out
+    code, out, _ = run(capsys, "search", "login")
+    assert "todos/fix-login" in out
+    code, out, _ = run(capsys, "show", "todos", "fix-login", "--json")
+    assert json.loads(out)["fields"] == {"priority": "high"}
+    code, _, err = run(capsys, "move", "todos", "fix-login", "done")
+    assert code == 1 and "does not allow" in err
+
+
+def test_a_secret_is_given_as_a_reference_and_shown_masked(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Workspace.open(project / ".keel").create_collection(
+        Collection("accounts", "Accounts", "Logins.", fields=(FieldDef("password", "secret"),))
+    )
+    code, _, _ = run(
+        capsys,
+        "add",
+        "accounts",
+        "admin",
+        "--title",
+        "Admin",
+        "--description",
+        "Admin login.",
+        "--secret",
+        "password=env:ADMIN_LOGIN",
+    )
+    assert code == 0
+    _, shown, _ = run(capsys, "show", "accounts", "admin")
+    assert "password: ••••" in shown and "ADMIN_LOGIN" not in shown
+
+
+def test_a_text_field_cannot_hold_a_secret_reference(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _, err = run(
+        capsys,
+        "add",
+        "projects",
+        "site",
+        "--title",
+        "Site",
+        "--description",
+        "The site.",
+        "--secret",
+        "branch=env:SITE_LOGIN",
+    )
+    assert code == 1 and "secret_ref" in err
+
+
+def test_delete_needs_yes_outside_a_terminal_and_is_audited(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(capsys, "add", "docs", "note", "--title", "Note", "--description", "A note.")
+    code, _, err = run(capsys, "delete", "docs", "note")
+    assert code == 1 and "--yes" in err
+    code, out, _ = run(capsys, "delete", "docs", "note", "--yes")
+    assert code == 0 and "deleted note" in out
+    audit = [
+        json.loads(line)
+        for line in (project / ".keel" / "local" / "audit.jsonl").read_text().splitlines()
+    ]
+    assert [(e["tool"], e["ok"], e["client"]) for e in audit] == [
+        ("add_item", True, "cli"),
+        ("delete_item", True, "cli"),
+    ]
+
+
+def test_import_checklist_is_a_dry_run_until_apply(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backlog = project / "blog.md"
+    backlog.write_text("- [x] Done thing\n- [ ] Open thing\n", encoding="utf-8")
+    code, out, _ = run(
+        capsys, "import", "checklist", str(backlog), "--collection", "todos", "--project", "blog"
+    )
+    assert code == 0 and "dry run" in out and "2 to create" in out
+    _, listing, _ = run(capsys, "list", "todos")
+    assert listing.strip() == ""
+    code, out, _ = run(
+        capsys,
+        "import",
+        "checklist",
+        str(backlog),
+        "--collection",
+        "todos",
+        "--project",
+        "blog",
+        "--apply",
+    )
+    assert code == 0 and "applied" in out
+    _, listing, _ = run(capsys, "list", "todos")
+    assert "[done]" in listing and "[open]" in listing
+
+
+def test_import_json_and_docs(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    registry = project / "projects.json"
+    registry.write_text(
+        json.dumps([{"id": "blog", "name": "Blog", "stack": "Hugo"}]), encoding="utf-8"
+    )
+    code, out, _ = run(
+        capsys,
+        "import",
+        "json",
+        str(registry),
+        "--collection",
+        "projects",
+        "--id-key",
+        "id",
+        "--title-key",
+        "name",
+        "--field",
+        "stack",
+        "--apply",
+    )
+    assert code == 0 and "1 to create" in out
+    docs = project / "notes"
+    docs.mkdir()
+    (docs / "plan.md").write_text("# Plan\n\nThe plan.\n", encoding="utf-8")
+    code, out, _ = run(
+        capsys,
+        "import",
+        "docs",
+        str(docs),
+        "--collection",
+        "docs",
+        "--root",
+        str(project),
+        "--apply",
+    )
+    assert code == 0
+    _, shown, _ = run(capsys, "show", "docs", "notes-plan")
+    assert "path: notes/plan.md" in shown
+
+
+def test_mcp_without_a_workspace_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    code, _, err = run(capsys, "mcp")
+    assert code == 1 and "no Keel workspace" in err

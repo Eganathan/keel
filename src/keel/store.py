@@ -119,6 +119,17 @@ def check_fields(collection: Collection, fields: Mapping[str, FieldValue]) -> No
         raise ValidationError(f"item does not fit collection {collection.id}", problems)
 
 
+def find_workspace(start: str | Path) -> Path | None:
+    """The workspace a command should use: from `start` upward, a folder holding keel.config.json, or one
+    holding a hidden `.keel` folder that does. Hidden, so a project's own folders are what people see."""
+    here = Path(start).resolve()
+    for folder in (here, *here.parents):
+        for candidate in (folder, folder / ".keel"):
+            if (candidate / Workspace.CONFIG).is_file():
+                return candidate
+    return None
+
+
 class Workspace:
     CONFIG = "keel.config.json"
 
@@ -137,6 +148,11 @@ class Workspace:
         validate("config", config)
         _write_json(path / cls.CONFIG, config)
         (path / "collections").mkdir(exist_ok=True)
+        gitignore = path / ".gitignore"
+        if not gitignore.exists():
+            gitignore.write_text(
+                "# local-only state: the audit log and, later, secrets\nlocal/\n", encoding="utf-8"
+            )
         return cls(path, config)
 
     @classmethod
@@ -289,24 +305,42 @@ class Workspace:
                 seen.add(cursor)
                 cursor = others[cursor].parent if cursor in others else None
 
-    def add_item(self, item: Item) -> Item:
+    def _prepare(self, item: Item, keep_state: bool) -> Item:
+        """The item as it will be stored: a new item starts in its workflow's initial state.
+
+        With `keep_state` (importers only, to bring in history) a state that is already set is kept;
+        it must still be a state of the workflow, which `_validate_item` checks.
+        """
+        workflow = self._workflow_of(item.collection)
+        if workflow is None or (keep_state and item.state is not None):
+            return item
+        if item.state not in (None, workflow.initial.id):
+            raise ConflictError("a new item starts in the initial state; change it with move()")
+        return replace(item, state=workflow.initial.id)
+
+    def check_item(self, item: Item, *, keep_state: bool = False) -> Item:
+        """Run every check `add_item` or `update_item` would run, without writing. Returns the prepared item."""
+        others = {i.id: i for i in self.list_items(item.collection)}
+        prepared = self._prepare(item, keep_state)
+        self._validate_item(
+            prepared, {**others, prepared.id: prepared} if prepared.id in others else others
+        )
+        return prepared
+
+    def add_item(self, item: Item, *, keep_state: bool = False) -> Item:
         others = {i.id: i for i in self.list_items(item.collection)}
         if item.id in others:
             raise ConflictError(f"item {item.id} already exists in collection {item.collection}")
-        workflow = self._workflow_of(item.collection)
-        if workflow is not None:
-            if item.state not in (None, workflow.initial.id):
-                raise ConflictError("a new item starts in the initial state; change it with move()")
-            item = replace(item, state=workflow.initial.id)
+        item = self._prepare(item, keep_state)
         self._validate_item(item, others)
         _write_json(self._item_path(item.collection, item.id), item.to_document())
         return item
 
-    def update_item(self, item: Item) -> Item:
+    def update_item(self, item: Item, *, keep_state: bool = False) -> Item:
         others = {i.id: i for i in self.list_items(item.collection)}
         if item.id not in others:
             raise NotFoundError(f"item {item.id} does not exist in collection {item.collection}")
-        if item.state != others[item.id].state:
+        if not keep_state and item.state != others[item.id].state:
             raise ConflictError("the state changes only through move(), so its rules are checked")
         # The updated item replaces the stored one, so a parent chain through its children is seen as a cycle.
         self._validate_item(item, {**others, item.id: item})

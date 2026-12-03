@@ -144,5 +144,12 @@ def test_any_state_move(tracker: Workspace) -> None:
 
 def test_install_tracker_is_repeatable(tracker: Workspace) -> None:
     install_tracker(tracker)  # a second run changes nothing and raises nothing
-    assert {c.id for c in tracker.list_collections()} == {"todos", "rcas", "releases", "changelog"}
+    assert {c.id for c in tracker.list_collections()} == {
+        "todos",
+        "rcas",
+        "releases",
+        "changelog",
+        "projects",
+        "docs",
+    }
     assert {w.id for w in tracker.list_workflows()} == {"todo", "rca", "release"}

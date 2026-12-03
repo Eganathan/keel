@@ -5,7 +5,7 @@ implements them over a Workspace. The MCP server is only a thin adapter on top, 
 change without touching the tools.
 
 Rules every tool follows: secret fields are shown masked; every result and error is scrubbed; a read-only
-toolbox refuses write tools; each write call is recorded in `.keel/audit.jsonl` (never with values).
+toolbox refuses write tools; each write call is recorded in `local/audit.jsonl` (never with values).
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ class Toolbox:
         self.client = client
         self.specs = load_specs()
         self._scrubber = Scrubber(workspace)
-        self._audit = Audit(workspace.root / ".keel" / "audit.jsonl")
+        self._audit = Audit(workspace.root / "local" / "audit.jsonl")
         self._validators = {
             n: Draft202012Validator(dict(s.input_schema)) for n, s in self.specs.items()
         }

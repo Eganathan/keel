@@ -19,7 +19,7 @@ All of them must pass before a change is done.
 - **One milestone at a time** (see the README). Do not start M(n+1) code before M(n) contract tests pass.
 - **Tests before behaviour.** Write or update the contract or acceptance test first, then the code. An `xfail(strict=True)` marker is removed in the same change that makes it pass.
 - **Never write a secret** (token, password, webhook, key, real email or URL of a company) into any file, test, example, log or commit message. Examples use fake data and `example.com`. A secret field is always `{"secret_ref": "env:NAME"}`.
-- **Never read** `.env`, `.env.*`, `.keel/secrets/` or key files, and never print their contents.
+- **Never read** `.env`, `.env.*`, a workspace's `local/` folder or key files, and never print their contents.
 - **The core is read-only for users.** Do not add behaviour that asks a user to edit core files; put it behind data, configuration or a plugin.
 - **Small changes.** One concern per change; explain what and why in plain words.
 - **Do not commit or push** unless the user asks. No attribution trailers unless the user asks.

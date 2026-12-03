@@ -1,0 +1,268 @@
+"""Generic importers: bring existing Markdown and JSON into a workspace. Read-only on the source.
+
+Each importer builds items from a source, then `run_import` checks every one with the same rules as a normal
+add (a dry run, the default) and writes only when asked. Nothing is overwritten unless asked; an item that is
+already there and identical is reported as unchanged. Ids are derived from the content, so running an import
+twice never makes duplicates. Anything specific to one person's layout belongs in a script that calls these.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import textwrap
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from keel.errors import KeelError, ValidationError
+from keel.model import FieldValue, Item
+from keel.store import Workspace
+
+_NON_ID = re.compile(r"[^a-z0-9]+")
+_CHECKBOX = re.compile(r"^- \[( |x|X)\] (.*)$")
+TITLE_CAP = 90
+DESCRIPTION_CAP = 300
+
+
+def slug(text: str, limit: int = 48) -> str:
+    return _NON_ID.sub("-", text.lower()).strip("-")[:limit].strip("-") or "item"
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:6]  # noqa: S324 - an id suffix, not security
+
+
+@dataclass
+class ImportReport:
+    applied: bool
+    created: list[str] = field(default_factory=list)
+    updated: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    def lines(self) -> list[str]:
+        mode = "applied" if self.applied else "dry run, nothing written (add --apply)"
+        out = [
+            f"import {mode}: {len(self.created)} to create, {len(self.updated)} to update, "
+            f"{len(self.unchanged)} unchanged, {len(self.skipped)} already there, "
+            f"{len(self.problems)} problem(s)"
+        ]
+        out += [f"  problem: {p}" for p in self.problems]
+        return out
+
+
+def run_import(
+    workspace: Workspace,
+    collection_id: str,
+    candidates: Sequence[Item],
+    *,
+    apply: bool = False,
+    overwrite: bool = False,
+) -> ImportReport:
+    report = ImportReport(applied=apply)
+    existing = {i.id: i for i in workspace.list_items(collection_id)}
+    seen: set[str] = set()
+    for item in candidates:
+        if item.id in seen:
+            report.problems.append(f"{item.id}: appears twice in this import")
+            continue
+        seen.add(item.id)
+        try:
+            if item.id in existing:
+                if existing[item.id] == item:
+                    report.unchanged.append(item.id)
+                elif not overwrite:
+                    report.skipped.append(item.id)
+                else:
+                    workspace.check_item(item, keep_state=True)
+                    if apply:
+                        workspace.update_item(item, keep_state=True)
+                    report.updated.append(item.id)
+            else:
+                workspace.check_item(item, keep_state=True)
+                if apply:
+                    workspace.add_item(item, keep_state=True)
+                report.created.append(item.id)
+        except KeelError as error:
+            report.problems.append(f"{item.id}: {error}")
+    return report
+
+
+# -- Markdown checklist: "- [ ] text" and "- [x] text", nested lines belong to the bullet above ------------
+
+
+@dataclass
+class Entry:
+    line: int
+    done: bool
+    first: str
+    extra: list[str]
+
+
+def parse_checklist(text: str) -> list[Entry]:
+    entries: list[Entry] = []
+    current: Entry | None = None
+    for number, raw in enumerate(text.splitlines(), start=1):
+        match = _CHECKBOX.match(raw)
+        if match:
+            current = Entry(number, match.group(1).lower() == "x", match.group(2).strip(), [])
+            entries.append(current)
+        elif not raw.strip():
+            continue
+        elif current is not None and raw[:1] in {" ", "\t"}:
+            current.extra.append(raw.rstrip())
+        else:
+            current = None  # a heading or other text ends the bullet
+    return entries
+
+
+def make_title(first: str, cap: int = TITLE_CAP) -> str:
+    """Up to the first colon or full stop (when that leaves a real phrase), without markdown marks, capped."""
+    text = re.sub(r"\*\*|__|`", "", first).strip()
+    cut = re.search(r": |\. ", text)
+    head = text[: cut.start()] if cut and cut.start() >= 12 else text
+    head = head.strip()
+    if len(head) > cap:
+        head = head[: cap - 1].rsplit(" ", 1)[0].rstrip(",;:- ") + "…"
+    return head or text[:cap]
+
+
+def checklist_items(
+    workspace: Workspace, file: Path, collection_id: str, *, project: str | None = None
+) -> list[Item]:
+    collection = workspace.get_collection(collection_id)
+    defined = {f.name for f in collection.fields}
+    open_state = done_state = None
+    if collection.workflow:
+        workflow = workspace.get_workflow(collection.workflow)
+        open_state = workflow.initial.id
+        finals = [s.id for s in workflow.states if s.final]
+        done_state = finals[0] if finals else workflow.states[-1].id
+    items: list[Item] = []
+    for entry in parse_checklist(file.read_text(encoding="utf-8")):
+        if not entry.first:
+            continue
+        title = make_title(entry.first)
+        description = "\n".join(
+            [entry.first, *textwrap.dedent("\n".join(entry.extra)).splitlines()]
+        )
+        fields: dict[str, FieldValue] = {}
+        if project and "project" in defined:
+            fields["project"] = project
+        if "source" in defined:
+            fields["source"] = f"{file.name}:{entry.line}"
+        prefix = f"{slug(project)}-" if project else ""
+        items.append(
+            Item(
+                id=f"{prefix}{slug(title, 40)}-{_hash((project or '') + entry.first)}",
+                collection=collection_id,
+                title=title,
+                description=description,
+                fields=fields,
+                state=done_state if entry.done else open_state,
+            )
+        )
+    return items
+
+
+# -- Markdown documents: one item per file, pointing at the file; the text stays in the file ---------------
+
+
+def describe_markdown(text: str, fallback: str) -> tuple[str, str]:
+    """(title, description): the first `# heading`, and the first plain paragraph after it."""
+    lines = text.splitlines()
+    title = fallback
+    start = 0
+    for index, line in enumerate(lines):
+        heading = re.match(r"^#\s+(.*\S)\s*$", line)
+        if heading:
+            title, start = heading.group(1), index + 1
+            break
+    paragraph: list[str] = []
+    for line in lines[start:]:
+        plain = line.strip() and not re.match(r"^\s*(#|\||[-*+] |\d+\. |>|```)", line)
+        if plain:
+            paragraph.append(line.strip())
+        elif paragraph:
+            break
+    description = " ".join(paragraph) or f"Document: {title}"
+    if len(description) > DESCRIPTION_CAP:
+        description = description[: DESCRIPTION_CAP - 1].rsplit(" ", 1)[0] + "…"
+    return title, description
+
+
+def docs_items(
+    folder: Path, collection_id: str, *, root: Path | None = None, tag: str | None = None
+) -> list[Item]:
+    base = (root or folder).resolve()
+    items: list[Item] = []
+    used: set[str] = set()
+    for path in sorted(folder.rglob("*.md")):
+        relative = path.resolve().relative_to(base).as_posix()
+        title, description = describe_markdown(
+            path.read_text(encoding="utf-8", errors="replace"), path.stem
+        )
+        tags = [*path.relative_to(folder).parts[:-1], *([tag] if tag else [])]
+        item_id = slug(relative.removesuffix(".md"), 60)
+        if item_id in used:
+            item_id = f"{item_id[:53]}-{_hash(relative)}"
+        used.add(item_id)
+        items.append(
+            Item(
+                id=item_id,
+                collection=collection_id,
+                title=title,
+                description=description,
+                path=relative,
+                tags=tuple(dict.fromkeys(tags)),
+            )
+        )
+    return items
+
+
+# -- JSON list: one item per object, with the keys mapped by the caller -------------------------------------
+
+
+def json_items(
+    file: Path,
+    collection_id: str,
+    *,
+    id_key: str,
+    title_key: str,
+    description_key: str | None = None,
+    url_key: str | None = None,
+    path_key: str | None = None,
+    field_keys: Mapping[str, str] | None = None,
+) -> list[Item]:
+    data: Any = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise ValidationError("the JSON file must hold a list of objects")
+    items: list[Item] = []
+    for row in data:
+        title = str(row.get(title_key) or row.get(id_key) or "").strip()
+        if not title or not row.get(id_key):
+            raise ValidationError(
+                "every object needs the id and title keys", [str(row.get(id_key))]
+            )
+        description = str(row.get(description_key) or title) if description_key else title
+        fields: dict[str, FieldValue] = {}
+        for source, dest in (field_keys or {}).items():
+            value = row.get(source)
+            if isinstance(value, str | int | float) and not isinstance(value, bool):
+                fields[dest] = value
+        items.append(
+            Item(
+                id=slug(str(row[id_key])),
+                collection=collection_id,
+                title=title,
+                description=description,
+                url=str(row[url_key]) if url_key and row.get(url_key) else None,
+                path=str(row[path_key]) if path_key and row.get(path_key) else None,
+                fields=fields,
+            )
+        )
+    return items

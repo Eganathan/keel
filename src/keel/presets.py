@@ -76,7 +76,7 @@ RELEASE_WORKFLOW = Workflow(
 
 
 def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -> None:
-    """Todos, RCAs, releases and a changelog, each with a workflow.
+    """Todos, RCAs, releases and a changelog, each with a workflow, plus projects and docs.
 
     With `definition_of_done`, moving a todo to testing needs a changelog entry whose `todo` field names it.
     Existing collections and workflows are left alone (ConflictError is not raised twice).
@@ -86,7 +86,7 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
         if workflow.id not in existing_workflows:
             workspace.create_workflow(workflow)
     existing_collections = {c.id for c in workspace.list_collections()}
-    collections = (
+    collections: tuple[Collection, ...] = (
         Collection(
             "todos",
             "Todos",
@@ -96,6 +96,7 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
                 FieldDef("priority", "text", "Priority"),
                 FieldDef("project", "text", "Project"),
                 FieldDef("sprint", "text", "Sprint"),
+                FieldDef("source", "text", "Source"),
             ),
         ),
         Collection(
@@ -121,6 +122,27 @@ def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -
                 FieldDef("version", "text", "Version"),
                 FieldDef("status", "text", "Status"),
             ),
+        ),
+    )
+    collections += (
+        Collection(
+            "projects",
+            "Projects",
+            "The projects of this workspace: where they live, how they deploy.",
+            view="cards",
+            fields=(
+                FieldDef("short", "text", "Short name"),
+                FieldDef("repository", "url", "Repository"),
+                FieldDef("branch", "text", "Branch"),
+                FieldDef("stack", "text", "Stack"),
+                FieldDef("deploy_workflow", "path", "Deploy workflow"),
+            ),
+        ),
+        Collection(
+            "docs",
+            "Docs",
+            "Notes, memos and documents. Each item points at a file; the text stays in the file.",
+            view="links",
         ),
     )
     for collection in collections:

@@ -61,9 +61,13 @@ Generic tools over the collections and the tracked areas, each with a title and 
 
 Safety tiers: read, write, outbound, action. Guards live inside the tool (for example a daily sign-in budget for a test tool). Rules such as "moving a todo to testing needs a changelog row" are enforced by the tools, so they hold for every agent.
 
+## CLI and importers (as built)
+
+A workspace lives in a hidden `.keel/` folder at the project root by default; `find_workspace` looks for `keel.config.json` or `.keel/keel.config.json` from the current folder upward, so no flag is needed inside a project. Local-only state (the audit log, later secrets) goes in `local/` inside the workspace, which `keel init` git-ignores. The CLI reads and writes through the same Toolbox as the MCP server (client `cli`), so a person and an agent get the same checks, masking and audit trail; `keel delete` exists for people only and is audited. Importers (`checklist`, `docs`, `json`) are generic; a team's folder names go in its own wiring script. Importing history uses `keep_state` on the store (add or update with a known state) so a `done` item need not walk the workflow; normal adds always start at the initial state. A workspace is checked as it would be on a real add (`check_item`) during a dry run.
+
 ## MCP in M2 (as built)
 
-`keel mcp --workspace <folder> [--read-only]` serves ten tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `.keel/audit.jsonl` without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
+`keel mcp --workspace <folder> [--read-only]` serves ten tools over stdio. Each tool is a file in `spec/mcp/` (name, description, tier, MCP hints, input schema); `keel.tools.Toolbox` implements them with no protocol code, and `keel.mcp_server` is a thin adapter over the official `mcp` SDK, installed as the optional extra `keelhq[mcp]`, so the SDK can be replaced without touching the tools. Writes are on by default and `--read-only` turns them off. Delete is not exposed. Write calls go to `local/audit.jsonl` inside the workspace, without values. Results use the masked view and pass through a scrubber that removes the current value of every environment variable the workspace refers to, and token-shaped text. Lists are capped (100 items, 50 search hits). The tools run synchronously, which is fine for one local client.
 
 ## Secrets and the model
 

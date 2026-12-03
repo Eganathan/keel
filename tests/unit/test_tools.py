@@ -197,7 +197,7 @@ def test_write_calls_are_audited_without_values(box: Toolbox, ws: Workspace) -> 
     with pytest.raises(ToolError):
         add(box)  # duplicate id
     box.call("search", {"query": "staging"})  # reads are not recorded
-    lines = (ws.root / ".keel" / "audit.jsonl").read_text().splitlines()
+    lines = (ws.root / "local" / "audit.jsonl").read_text().splitlines()
     entries = [json.loads(line) for line in lines]
     assert [(e["tool"], e["ok"], e["collection"], e["item"], e["client"]) for e in entries] == [
         ("add_item", True, "test-accounts", "staging-admin", "test"),
