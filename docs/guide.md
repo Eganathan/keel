@@ -247,6 +247,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
 | `keel list ... [--fields a,b] [--format tsv\|compact] [--count] [--group-by F]` / `search` / `show --fields` | read, in less space: only the fields you name, one line per row, counts, groups |
 | `keel batch FILE\|- [--dry-run]` | write: many add/update/move operations from JSON Lines, all or nothing; a dry run proves it would work |
+| `keel briefing [--budget TOKENS] [--since-last]` | what is in flight; `--budget` leaves out the least important lines to fit, `--since-last` shows first what changed since the last time. The session-start hook uses a default budget of about 1,200 tokens; to also get the changes there, change its command in `.claude/settings.json` to `keel briefing --hook --since-last` |
 | `keel upgrade [--dry-run] [--undo] [--force]` | after installing a newer Keel: back up the workspace, apply data migrations (all or nothing), refresh the agent files, run the doctor. `--undo` restores the backup |
 | `keel update-agent [--dry-run] [--force]` | refresh the skills and AGENTS.md block Keel wrote when they are out of date; a file you edited is kept unless `--force` |
 | `keel agent-guide` | read: a one-page guide for an AI agent (collections, states, commands, JSON shapes, common tasks), generated from the workspace |

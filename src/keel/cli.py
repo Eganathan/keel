@@ -19,7 +19,9 @@ from keel.agents import (
     write_plans,
 )
 from keel.assets import update_assets
+from keel.briefing_text import render as render_briefing
 from keel.connectors import load_connectors, save_connectors, secret_ready
+from keel.delta import since_last
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import KeelError, NotFoundError, ValidationError
@@ -196,6 +198,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--hook",
         action="store_true",
         help="print Claude Code session-start JSON; silent when there is no workspace",
+    )
+    brief.add_argument(
+        "--budget",
+        type=int,
+        metavar="TOKENS",
+        help=f"leave out the least important lines to fit about this many tokens (--hook: default "
+        f"{HOOK_BUDGET}; in-flight work and the header are never left out)",
+    )
+    brief.add_argument(
+        "--since-last",
+        action="store_true",
+        help="put what changed since the last time this was run (with --hook) before the briefing",
     )
 
     disc = commands.add_parser(
@@ -550,69 +564,8 @@ def _context_lines(ctx: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _briefing_lines(data: dict[str, Any]) -> list[str]:
-    scope = data["scope"]
-    if scope["project"]:
-        origin = " (from the current folder)" if scope["inferred"] else ""
-        where = f"project {scope['project']}{origin}"
-    else:
-        where = "all projects"
-    lines = [f"Keel: {data['workspace']}, {where}"]
-    for section in data["collections"]:
-        if not any(state["count"] for state in section["states"]) and not section.get("unassigned"):
-            continue
-        lines += ["", section["title"]]
-        for state in section["states"]:
-            shown = state.get("items", [])
-            if state["kind"] == "done" or not shown:
-                if state["count"]:
-                    lines.append(f"  {state['title']}: {state['count']}")
-                continue
-            lines.append(f"  {state['title']} ({state['count']})")
-            for item in shown:
-                title = item["title"] if len(item["title"]) <= 80 else item["title"][:79] + "…"
-                lines.append(f"    {item['id']}: {title}")
-            if state["count"] > len(shown):
-                lines.append(f"    ... {state['count'] - len(shown)} more")
-        if section.get("unassigned"):
-            lines.append(f"  without a project: {section['unassigned']}")
-    note = data.get("housekeeping")
-    if note:
-        lines += [
-            "",
-            f"Housekeeping: {note['overflow_due']} finished entries in Now are older than "
-            f"{note['retention_days']} days. Ask the user, then call overflow (see overflow_due).",
-        ]
-    projects = data.get("projects", [])
-    if projects:
-        lines += ["", "Projects"]
-        for p in projects:
-            mark = "*" if p["project"] == scope["project"] else " "
-            git = p.get("git")
-            repo = f" | {git['branch']}, {git['uncommitted']} uncommitted" if git else ""
-            lines.append(
-                f" {mark}{p['project']}: {p['in_flight']} in flight, {p['open']} open{repo}"
-            )
-    pending = data.get("onboarding")
-    if pending:
-        lines += ["", "Onboarding pending"]
-        if pending["unregistered"]:
-            names = ", ".join(
-                f"{u['path']} ({u['stack']})" if u["stack"] else u["path"]
-                for u in pending["unregistered"]
-            )
-            lines.append(f"  folders not registered as projects: {names}")
-        if pending["projects_without_docs"]:
-            lines.append(f"  projects without docs: {', '.join(pending['projects_without_docs'])}")
-        for doc in pending["stale_docs"]:
-            lines.append(f"  stale doc: {doc['id']} ({doc['project']}): {doc['reason']}")
-    health = data["health"]
-    if health["errors"] or health["warnings"]:
-        lines += [
-            "",
-            f"Health: {health['errors']} errors, {health['warnings']} warnings (keel doctor)",
-        ]
-    return lines
+def _briefing_lines(data: dict[str, Any], budget: int | None = None) -> list[str]:
+    return render_briefing(data, budget=budget)
 
 
 def _schema_lines(data: dict[str, Any]) -> list[str]:
@@ -809,6 +762,8 @@ def _cmd_delete(args: argparse.Namespace) -> int:
     return 0
 
 
+HOOK_BUDGET = 1200  # tokens (estimated) the session-start briefing may take; the hook's default
+
 HOOK_FOOTER = (
     "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
     "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
@@ -818,21 +773,36 @@ HOOK_FOOTER = (
 )
 
 
+def _changes_since_last(workspace: Workspace, args: argparse.Namespace, client: str) -> list[str]:
+    """The changes since this client last looked; never an error, since a briefing must always get through."""
+    try:
+        return since_last(workspace, args.project, client)
+    except (KeelError, OSError):
+        return []
+
+
 def _cmd_briefing(args: argparse.Namespace) -> int:
     if not args.hook:
         return _cmd_with_toolbox(args)
     try:
-        box = Toolbox(_resolve_workspace(args.workspace), client="hook")
+        workspace = _resolve_workspace(args.workspace)
+        box = Toolbox(workspace, client="hook")
         data = box.call("briefing", {"project": args.project} if args.project else {})
     except KeelError:
         return 0  # a session must never be blocked, or cluttered, by the briefing
+    budget = args.budget if args.budget is not None else HOOK_BUDGET
     footer = HOOK_FOOTER
     if data.get("onboarding"):
         footer += (
             " Onboarding is pending (see above): offer to run it, using the keel-onboard skill or the "
             "Onboarding steps in AGENTS.md, and wait for the user's go-ahead before writing anything."
         )
-    text = "\n".join(_briefing_lines(data)) + "\n\n" + footer
+    changes = _changes_since_last(workspace, args, "hook") if args.since_last else []
+    text = (
+        "\n".join([*changes, *([""] if changes else []), *_briefing_lines(data, budget)])
+        + "\n\n"
+        + footer
+    )
     print(
         json.dumps(
             {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
@@ -1286,7 +1256,15 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         params = {"all_projects": True} if args.all else {}
         if args.project:
             params["project"] = args.project
-        _emit(box.call("briefing", params), args.json, _briefing_lines)
+        if args.since_last and not args.json:
+            for line in _changes_since_last(workspace, args, "cli"):
+                print(line)
+            print()
+        _emit(
+            box.call("briefing", params),
+            args.json,
+            lambda d: _briefing_lines(d, args.budget),
+        )
     elif args.command == "add":
         args.collection = workspace.resolve_collection(args.collection)
         collection = workspace.get_collection(args.collection)
