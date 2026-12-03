@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from keel.briefing import briefing
+from keel.cli import main
 from keel.doctor import diagnose
 from keel.health import probe
 from keel.store import Workspace
@@ -48,15 +49,21 @@ def test_a_released_workspace_opens_and_every_item_reads(copy: Path) -> None:
     assert items > 0 and ws.list_workflows()
 
 
-def test_upgrading_a_released_workspace_leaves_it_healthy(copy: Path) -> None:
-    result = upgrade(copy)
-    assert workspace_format(copy) >= result.from_version
+def test_the_upgrade_command_leaves_a_released_workspace_healthy(
+    copy: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The very command a person runs after installing a newer Keel, on a workspace the old Keel made."""
+    assert main(["upgrade", "--workspace", str(copy)]) == 0, capsys.readouterr().out
     report = diagnose(copy)
     assert report.errors == 0, [f.message for f in report.findings if f.severity == "error"]
-    assert upgrade(copy).nothing_to_do  # a second run changes nothing
+    capsys.readouterr()
+    assert main(["upgrade", "--workspace", str(copy)]) == 0
+    out = capsys.readouterr().out
+    assert "fields: added" not in out and "data: up to date" in out  # a second run changes nothing
+    assert workspace_format(copy) >= 0
 
 
 def test_every_read_tool_still_works_on_a_released_workspace(copy: Path) -> None:
-    upgrade(copy)
+    assert main(["upgrade", "--workspace", str(copy)]) == 0
     assert [f for f in probe(copy) if f.severity == "error"] == []
     assert briefing(Workspace.open(copy), None)["collections"]

@@ -93,6 +93,34 @@ def _onboarding(workspace: Workspace, project: str | None, paths: dict[str, str]
     }
 
 
+def _waiting(
+    workspace: Workspace, project: str | None, paths: dict[str, str], workflows: dict[str, Workflow]
+) -> list[dict[str, str]]:
+    """Unfinished work that waits on a person: assigned to `human`, or blocked on something. Agents should not
+    start the first kind, and the user is the one who can unblock the second."""
+    rows: list[dict[str, str]] = []
+    for collection in workspace.list_collections(skip_invalid=True):
+        names = {f.name for f in collection.fields}
+        workflow = workflows.get(collection.workflow) if collection.workflow else None
+        if workflow is None or not names & {"assignee", "blocked_on"}:
+            continue
+        for item in workspace.list_items(collection.id, skip_invalid=True):
+            if _kind(workflow, item.state or workflow.initial.id) == "done":
+                continue
+            if project is not None and not belongs_to(item, project, paths):
+                continue
+            blocked = str(item.fields.get("blocked_on") or "")
+            if item.fields.get("assignee") == "human":
+                why = "for you"
+            elif blocked:
+                why = f"blocked on {blocked}"
+            else:
+                continue
+            title = "" if collection.sensitive else item.title
+            rows.append({"collection": collection.id, "id": item.id, "title": title, "why": why})
+    return rows[:IN_FLIGHT_CAP]
+
+
 def briefing(
     workspace: Workspace, project: str | None = None, *, inferred: bool = False
 ) -> dict[str, Any]:
@@ -124,6 +152,7 @@ def briefing(
                 unassigned = sum(1 for i in items if not is_assigned(i, paths))
         sections.append(_collection_section(collection, workflow, scoped, unassigned))
     pending = _onboarding(workspace, project, paths)
+    waiting = _waiting(workspace, project, paths, workflows)
     report = diagnose(workspace.root)
     result: dict[str, Any] = {
         "workspace": workspace.config["name"],
@@ -133,6 +162,8 @@ def briefing(
     }
     if pending:
         result["onboarding"] = pending
+    if waiting:
+        result["waiting"] = waiting
     due = len(overflow(workspace).would_move)
     if due:
         result["housekeeping"] = {

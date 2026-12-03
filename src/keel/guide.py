@@ -87,6 +87,9 @@ def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
         "- Many changes at once (a migration, a planning session): the `batch` tool or `keel batch FILE|-` takes "
         "JSON Lines, all or nothing, and `--dry-run` proves it would work first.",
+        "- Work with `assignee` = `human` can only be done by a person: do not start it. The briefing lists what "
+        'waits on the user under "Waiting on you". Filter with `keel list todos --where assignee=human` '
+        "(`*` means set, `!` means not set).",
         "- Write a description someone could understand cold: agents read it. There is no delete for agents.",
         "- A field named in the collection only. An unknown field's error lists the ones that exist.",
     ]

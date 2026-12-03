@@ -51,6 +51,7 @@ from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
+from keel.work import ensure_work_fields
 
 
 def _workspace_folder(path: str | None) -> Path:
@@ -100,6 +101,18 @@ def _shaping(parser: argparse.ArgumentParser) -> None:
         help="one line per row: tsv (tab-separated, no header) or compact (a | b | c); "
         "--fields without --format means compact",
     )
+
+
+def _where(conditions: list[str]) -> dict[str, str]:
+    where: dict[str, str] = {}
+    for text in conditions:
+        name, sep, value = text.partition("=")
+        if not sep or not name:
+            raise ValidationError(
+                "a --where must look like FIELD=VALUE (use * for set, ! for not set)"
+            )
+        where[name] = value
+    return where
 
 
 def _fields(args: argparse.Namespace) -> list[str]:
@@ -166,6 +179,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lst.add_argument("--parent")
     lst.add_argument("--project", help="only items of this project")
+    lst.add_argument(
+        "--where",
+        action="append",
+        default=[],
+        metavar="FIELD=VALUE",
+        help="only items whose field has this value (repeatable; * means set, ! means not set), "
+        "e.g. --where assignee=human --where blocked_on=*",
+    )
     lst.add_argument("--limit", type=int, default=50)
     _shaping(lst)
     lst.add_argument("--count", action="store_true", help="print only the number of items")
@@ -1142,6 +1163,10 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
         print(
             f"backup: {result.backup.relative_to(root).as_posix()} (undo with: keel upgrade --undo)"
         )
+    if not args.dry_run:
+        added = ensure_work_fields(Workspace.open(root))
+        for collection, names in added.items():
+            print(f"fields: added {', '.join(names)} to {collection}")
     project = _agent_project(args)
     for r in update_assets(project, force=args.force, dry_run=args.dry_run):
         print(f"agent files: {r.action}: {r.status.path.relative_to(project).as_posix()}")
@@ -1224,6 +1249,8 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             params["parent"] = args.parent
         if args.project:
             params["project"] = args.project
+        if args.where:
+            params["where"] = _where(args.where)
         if args.fields:
             params["fields"] = _fields(args)
         if args.group_by:  # keep what is shown, and what groups

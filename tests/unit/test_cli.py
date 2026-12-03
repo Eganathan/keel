@@ -594,3 +594,58 @@ def test_move_through_from_the_command_line(
     assert code == 1 and "you can move to" in err
     code, out, _ = run(capsys, "move", "todos", "x", "testing", "--through")
     assert code == 0 and "[testing]" in out
+
+
+def test_list_where_filters_on_fields_and_upgrade_adds_the_work_fields(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(
+        capsys,
+        "add",
+        "todos",
+        "a",
+        "--title",
+        "A",
+        "--description",
+        "x",
+        "--field",
+        "assignee=human",
+    )
+    run(capsys, "add", "todos", "b", "--title", "B", "--description", "x")
+    code, out, _ = run(
+        capsys,
+        "list",
+        "todos",
+        "--where",
+        "assignee=human",
+        "--format",
+        "compact",
+        "--fields",
+        "id",
+    )
+    assert code == 0 and out.strip() == "a"
+    assert (
+        run(
+            capsys,
+            "list",
+            "todos",
+            "--where",
+            "assignee=!",
+            "--format",
+            "compact",
+            "--fields",
+            "id",
+        )[1].strip()
+        == "b"
+    )
+    code, _, err = run(capsys, "list", "todos", "--where", "nope=1")
+    assert code == 1 and "not a field of todos" in err
+    assert run(capsys, "list", "todos", "--where", "oops")[0] == 1
+    # a workspace from before the fields existed: take them away, then upgrade gives them back
+    collection = project / ".keel" / "collections" / "todos" / "collection.json"
+    document = json.loads(collection.read_text())
+    document["fields"] = [f for f in document["fields"] if f["name"] not in {"assignee", "notes"}]
+    collection.write_text(json.dumps(document))
+    code, out, _ = run(capsys, "upgrade")
+    assert code == 0 and "fields: added" in out and "assignee" in out
+    assert "assignee" in run(capsys, "schema", "todos")[1]

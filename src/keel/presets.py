@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from keel.model import Collection, FieldDef
 from keel.store import Workspace
+from keel.work import WORK_FIELDS
 from keel.workflow import ANY, Move, Rule, State, Workflow
 
 
@@ -118,6 +119,7 @@ def _tracker_collections() -> tuple[Collection, ...]:
                 FieldDef("project", "text", "Project"),
                 FieldDef("sprint", "text", "Sprint"),
                 FieldDef("source", "text", "Source"),
+                *WORK_FIELDS,
             ),
         ),
         Collection(
@@ -276,6 +278,7 @@ def _command_center_collections() -> tuple[Collection, ...]:
             FieldDef("release", "text", "Release"),
             FieldDef("carried", "number", "Days carried"),
             FieldDef("plan", "path", "Plan or analysis"),
+            *WORK_FIELDS,
         ),
     )
     changelog = Collection(

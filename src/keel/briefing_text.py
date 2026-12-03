@@ -104,6 +104,17 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 )
             )
         blocks.append(block)
+    waiting = data.get("waiting")
+    if waiting:
+        block = _Block(["", "Waiting on you"])
+        for w in waiting:
+            title = f" {_clip(w['title'])}" if w["title"] else ""
+            block.lines.append(
+                _Line(
+                    f"  {w['collection']}/{w['id']}:{title} ({w['why']})", PRIORITIES["attention"]
+                )
+            )
+        blocks.append(block)
     pending = data.get("onboarding")
     if pending:
         block = _Block(["", "Onboarding pending"])

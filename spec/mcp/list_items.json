@@ -1,6 +1,6 @@
 {
   "name": "list_items",
-  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder). Pass `fields` (for example [\"title\", \"priority\"]) to get only those, which costs far fewer tokens.",
+  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder). Pass `fields` (for example [\"title\", \"priority\"]) to get only those, which costs far fewer tokens. Pass `where` to filter on field values, for example to find work that only a person can do or that is blocked.",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,
@@ -44,6 +44,17 @@
         },
         "uniqueItems": true,
         "description": "Return only these properties or collection fields (plus id and collection), to save space. Omit for everything."
+      },
+      "where": {
+        "type": "object",
+        "maxProperties": 5,
+        "propertyNames": {
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Only items whose collection fields have these values, for example {\"assignee\": \"human\"}. A value of \"*\" means the field is set, \"!\" means it is not. Every condition must hold. A field the collection does not define is an error."
       }
     },
     "required": [

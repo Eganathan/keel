@@ -53,6 +53,7 @@ from keel.projects import (
     project_of_folder,
     project_paths,
 )
+from keel.query import check_where, matches
 from keel.report import html_page, render_pdf, reports_dir
 from keel.schema_view import schema_of
 from keel.scrub import Scrubber
@@ -251,6 +252,9 @@ class Toolbox:
             items = [i for i in items if i.parent == args["parent"]]
         if args.get("roots_only"):
             items = [i for i in items if i.parent is None]
+        if "where" in args:
+            check_where(collection, args["where"])
+            items = [i for i in items if matches(i, args["where"])]
         if "project" in args:
             check_project(self.workspace, args["project"])
             paths = project_paths(self.workspace)
