@@ -508,6 +508,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 def _cmd_import(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
+    args.collection = workspace.resolve_collection(args.collection)
     if args.kind == "checklist":
         candidates = checklist_items(
             workspace, Path(args.file), args.collection, project=args.project
@@ -544,6 +545,7 @@ def _cmd_import(args: argparse.Namespace) -> int:
 
 def _cmd_delete(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
+    args.collection = workspace.resolve_collection(args.collection)
     if not args.yes:
         if not sys.stdin.isatty():
             raise ValidationError("deleting needs --yes when not run from a terminal")
@@ -924,6 +926,7 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             params["project"] = args.project
         _emit(box.call("briefing", params), args.json, _briefing_lines)
     elif args.command == "add":
+        args.collection = workspace.resolve_collection(args.collection)
         collection = workspace.get_collection(args.collection)
         params = {
             "collection": args.collection,

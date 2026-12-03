@@ -286,3 +286,14 @@ def test_preset_command_on_an_existing_workspace(
 ) -> None:
     assert run(capsys, "preset", "command-center")[0] == 0
     assert "now" in {c.id for c in Workspace.open(project / ".keel").list_collections()}
+
+
+def test_a_collection_title_works_on_the_command_line(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    added = run(capsys, "add", "Todos", "fix-login", "--title", "Fix login", "--description", "x")
+    assert added[0] == 0
+    code, out, _ = run(capsys, "list", "TODOS")
+    assert code == 0 and "fix-login" in out
+    code, _, err = run(capsys, "list", "backlog")
+    assert code == 1 and "known collections:" in err

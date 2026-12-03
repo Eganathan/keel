@@ -213,6 +213,20 @@ class Workspace:
         _write_json(self._collection_dir(collection_id) / "collection.json", document)
         return [f.name for f in new]
 
+    def resolve_collection(self, name: str) -> str:
+        """The id of the collection called `name`: its id, or else its title (ignoring case), so that what a
+        briefing shows ("Backlog") can be typed. A name that matches nothing lists the valid ids."""
+        known = self.list_collections(skip_invalid=True)
+        if any(c.id == name for c in known):
+            return name
+        wanted = name.strip().casefold()
+        titled = [c for c in known if wanted in (c.id.casefold(), c.title.casefold())]
+        if len(titled) == 1:
+            return titled[0].id
+        ids = ", ".join(c.id for c in known) or "none yet"
+        shown = name if _ID.match(name) else "with that name"  # never echo arbitrary text back
+        raise NotFoundError(f"collection {shown} does not exist (known collections: {ids})")
+
     def get_collection(self, collection_id: str) -> Collection:
         path = self._collection_dir(collection_id) / "collection.json"
         if not path.is_file():

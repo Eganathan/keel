@@ -199,6 +199,10 @@ class Toolbox:
             raise ToolError(f"{name} is not available: this server is read-only")
         args = dict(arguments or {})
         try:
+            if isinstance(args.get("collection"), str) and "collection" in spec.input_schema.get(
+                "properties", {}
+            ):
+                args["collection"] = self.workspace.resolve_collection(args["collection"])
             validate_with(self._validators[name], args, f"arguments of {name}")
             result = self._handlers[name](args)
         except KeelError as error:

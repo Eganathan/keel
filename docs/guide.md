@@ -45,6 +45,8 @@ keel briefing               # what is in flight, per project
 keel doctor                 # checks every file; "0 errors, 0 warnings" is what you want
 ```
 
+Wherever a collection is asked for you can give its id or its title, in any case (`keel list Todos`). A name that matches nothing lists the valid ids.
+
 **4. Connect an AI agent**
 
 For Claude Code (use the absolute path of your project's `.keel` folder):

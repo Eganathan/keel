@@ -2,6 +2,10 @@
 
 Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0440/); `a` marks an alpha.
 
+## Unreleased
+
+- A collection can be named by its title as well as its id (`keel list Backlog`), in the CLI, the UI and agent tools; an unknown name lists the valid ids. (#2)
+
 ## [0.1.0a1] - 2026-12-03
 
 First alpha. It works and is tested, but expect rough edges and changes between alphas.

@@ -215,3 +215,19 @@ def test_an_unexpected_failure_does_not_leak_its_details(box: Toolbox) -> None:
         box.call("get_context")
     assert "internal detail" not in str(caught.value)
     assert "RuntimeError" in str(caught.value)
+
+
+def test_a_collection_can_be_named_by_its_title(box: Toolbox) -> None:
+    by_id = box.call("list_items", {"collection": "todos"})
+    assert box.call("list_items", {"collection": "Todos"}) == by_id
+    assert box.call("list_items", {"collection": "Root cause analyses"})["total"] == 0
+    box.call("add_item", {"collection": "TODOS", "id": "a", "title": "A", "description": "A todo."})
+    assert box.call("get_item", {"collection": "todos", "id": "a"})["collection"] == "todos"
+
+
+def test_an_unknown_collection_lists_the_valid_ones(box: Toolbox) -> None:
+    with pytest.raises(ToolError) as caught:
+        box.call("list_items", {"collection": "backlog"})
+    message = str(caught.value)
+    assert "collection backlog does not exist" in message and "known collections:" in message
+    assert "todos" in message and "rcas" in message
