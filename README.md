@@ -107,6 +107,42 @@ The reading is the agent's job. With the session hook installed, the briefing sa
 
 From then on the briefing flags a doc as stale when a commit touched one of its watched paths after that commit, and the agent refreshes it from the git history and verifies it again. Nothing in a project's own source is ever changed. Workspaces made before this feature get the new docs fields with `keel preset tracker`.
 
+## Send messages: Telegram, Cliq and email
+
+Keel can send a message out (a briefing, a report, a note) without you writing a script. Sending is off until you set up a connector, and the connector settings are personal: they live in `.keel/local/connectors.json`, which is git-ignored, and hold only the *names* of environment variables, never a token.
+
+```sh
+export KEEL_TELEGRAM_TOKEN=...        # your bot's token, from @BotFather; set it in your shell or .env
+keel connect telegram --name me --token-env KEEL_TELEGRAM_TOKEN --chat me=123456789
+export KEEL_CLIQ_QA_WEBHOOK=...       # a Cliq channel webhook URL (it contains a key)
+keel connect cliq --name qa --webhook-env KEEL_CLIQ_QA_WEBHOOK
+
+keel connectors                       # what is set up, and whether each variable is set
+keel send me --text "Build is green"  # you are the confirmation: it sends now
+keel send me --briefing               # send today's briefing
+keel send qa --stdin < summary.txt
+
+keel connect email --name mail --host smtp.example.com --from me@example.com \
+  --to me=me@example.com --username me@example.com --password-env KEEL_SMTP_PASSWORD
+keel send mail --to me --subject "Weekly report" --text "See attached." --attach weekly.pdf
+```
+
+Email takes a host, a From address, named recipients, `--security starttls|ssl|none` (`none` only to this machine) and, if the server wants a login, a username and the name of the variable holding the password.
+
+For an agent, `list_connectors` shows the names it may use (never a token, address or chat id) and `send_message` sends. The default is **confirm** mode: the agent's first call returns a preview of exactly what would go out, and only an identical second call sends, so you see the text twice, once before it leaves. Only the chats you named can be addressed, secret values are removed from the text, long text is split to fit, at most 20 messages an hour go out, and each send is audited by connector and target, never by content. `--read-only` removes the send tool.
+
+## PDF reports
+
+```sh
+keel report notes.md --title "Weekly status" --name weekly     # Markdown file to .keel/local/reports/weekly.pdf
+keel report --briefing --name briefing                          # the briefing as a PDF
+keel send me --attach weekly.pdf --text "Weekly status"         # send it
+```
+
+The PDF is made by a Chromium-based browser already on your machine (Chrome, Chromium, Edge or Brave, found automatically; set `KEEL_BROWSER` to a path to choose one), so there is nothing to install for Keel itself. It runs headless in a throw-away profile, never touching yours, and the page is allowed to load nothing from the network. Markdown supports headings, lists, tables, quotes, code, bold and italic, and links; raw HTML and images are not rendered. For an agent the tool is `render_report`, and a message can attach only the PDFs made that way (`attachment`), so an agent cannot send any other file off your machine. Reports are kept in the git-ignored `local/` folder.
+
+HTTPS and email use your operating system's certificate store (the small `truststore` package), so a company network that re-signs traffic with its own certificate works once your machine trusts it. Plain Python does not, which is why a naive script fails there with "self-signed certificate in certificate chain".
+
 ## Bring in what you already have
 
 Importers never write unless you pass `--apply`, never overwrite unless you pass `--overwrite`, and give each item an id derived from its content, so running one twice changes nothing.
@@ -149,12 +185,12 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 
 ## What an agent can and cannot do
 
-- It can read, search, add, update and move items, and run the doctor.
+- It can read, search, add, update and move items, run the doctor, and send a message through a connector you set up, after a preview.
 - It cannot delete: there is no delete tool. It retires an item by moving it to a final state; `keel delete` is yours.
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The fourteen tools are defined in [`spec/mcp/`](spec/mcp/): `briefing`, `discover`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
+The seventeen tools are defined in [`spec/mcp/`](spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `mark_verified`.
 
 ## Commands
 
@@ -170,6 +206,8 @@ The fourteen tools are defined in [`spec/mcp/`](spec/mcp/): `briefing`, `discove
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |
 | `keel import checklist\|docs\|json` | bring existing files in |
 | `keel doctor [--strict]` | check every file; exit 1 on errors |
+| `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
+| `keel report [FILE \| --briefing]` | make a PDF report |
 | `keel init-agent [--write skill\|agents-md\|all]` | agent instructions |
 | `keel mcp [--read-only]` | the MCP server on stdio |
 
@@ -181,7 +219,8 @@ Be clear about the gap between this and a full project command centre:
 
 - **Only Claude Code gets a hook.** `--write hooks` is for Claude Code's `SessionStart`; for other agents the `AGENTS.md` block tells the agent to call `briefing` first, which is less reliable than a hook.
 - **No hooks or slash commands.** Keel does not install session-start or after-edit hooks, or commands like `/daily`. The plan is to offer them as opt-in generated files, like `init-agent`.
-- **No UI, connectors or plugins**, no sprints with carry-over, no OS keychain for secrets (`env:` only).
+- **Outbound only.** Telegram, Cliq and email can be sent to, with a PDF attached; nothing comes back in (replying in a chat to drive a session is not built).
+- **No UI or plugins**, no sprints with carry-over, no OS keychain for secrets (`env:` only).
 - **The doctor only reads.** It reports problems; it does not repair them.
 
 ## Design and principles

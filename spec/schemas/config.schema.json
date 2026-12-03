@@ -2,46 +2,54 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:keel:spec:config:v0",
   "title": "Workspace configuration",
-  "description": "Everything project-specific lives here, never in code: projects and folders, enabled modules, connectors (references to secrets only) and the safety policy.",
+  "description": "Everything project-specific that is safe to share lives here, never in code: the workspace name, projects and folders, enabled modules. Personal settings such as outbound connectors live in local/connectors.json.",
   "type": "object",
-  "required": ["schema_version", "name"],
+  "required": [
+    "schema_version",
+    "name"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "const": 0 },
-    "name": { "type": "string", "minLength": 1 },
+    "schema_version": {
+      "const": 0
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
     "projects": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "title", "path"],
+        "required": [
+          "id",
+          "title",
+          "path"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-          "title": { "type": "string" },
-          "path": { "type": "string" },
-          "kind": { "type": "string" }
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
         }
       }
     },
-    "modules": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-    "connectors": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "required": ["kind"],
-        "properties": {
-          "kind": { "type": "string" },
-          "secret_ref": { "type": "string", "pattern": "^(env|keychain):[A-Za-z0-9_.-]+$" }
-        }
-      }
-    },
-    "safety": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "outbound": { "enum": ["off", "confirm", "on"], "default": "off" },
-        "action": { "enum": ["off", "confirm", "on"], "default": "confirm" }
-      }
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
     }
   }
 }

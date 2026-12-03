@@ -31,7 +31,7 @@ def validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(load(SPEC / "schemas" / f"{name}.schema.json"))
 
 
-@pytest.mark.parametrize("kind", ["collection", "item", "config", "workflow"])
+@pytest.mark.parametrize("kind", ["collection", "item", "config", "workflow", "connectors"])
 def test_valid_examples_are_accepted(kind: str) -> None:
     for example in sorted((SPEC / "examples").glob(f"{kind}*.valid.json")):
         errors = list(validator(kind).iter_errors(load(example)))
@@ -54,3 +54,11 @@ def test_secret_reference_must_name_env_or_keychain() -> None:
 def test_workflow_rule_of_an_unknown_type_is_rejected() -> None:
     example = load(SPEC / "examples" / "workflow.bad-rule.invalid.json")
     assert list(validator("workflow").iter_errors(example))
+
+
+def test_a_connector_secret_must_be_an_environment_reference() -> None:
+    example = load(SPEC / "examples" / "connectors.plaintext-secret.invalid.json")
+    assert list(validator("connectors").iter_errors(example))
+    valid = load(SPEC / "examples" / "connectors.valid.json")
+    valid["connectors"]["me"]["kind"] = "sms"
+    assert list(validator("connectors").iter_errors(valid))

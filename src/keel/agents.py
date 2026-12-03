@@ -60,6 +60,10 @@ Rules:
 - There is no delete tool. To retire an item, move it to a final state; deleting is a person's action
   (`keel delete`).
 - If write tools are missing, the server runs read-only. Say so instead of editing files another way.
+- Send a message (`send_message`) only when the user asks. The first call returns a preview: show it to the
+  user, and only if they agree call again with identical arguments. Never put a secret in a message.
+- To send a report, make it with `render_report` (Markdown in, PDF out) and pass its name as `attachment`;
+  only reports made that way can be attached.
 
 Tools:
 

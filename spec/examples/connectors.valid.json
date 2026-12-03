@@ -1,0 +1,30 @@
+{
+  "schema_version": 0,
+  "outbound": "confirm",
+  "connectors": {
+    "me": {
+      "kind": "telegram",
+      "secret_ref": "env:KEEL_TELEGRAM_TOKEN",
+      "chats": {
+        "me": "123456789",
+        "team": "-1001234567890"
+      }
+    },
+    "qa-channel": {
+      "kind": "cliq",
+      "secret_ref": "env:KEEL_CLIQ_QA_WEBHOOK"
+    },
+    "mail": {
+      "kind": "email",
+      "host": "smtp.example.com",
+      "port": 587,
+      "security": "starttls",
+      "username": "keel@example.com",
+      "secret_ref": "env:KEEL_SMTP_PASSWORD",
+      "from": "keel@example.com",
+      "recipients": {
+        "me": "me@example.com"
+      }
+    }
+  }
+}

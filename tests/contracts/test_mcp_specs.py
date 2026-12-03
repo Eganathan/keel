@@ -42,11 +42,11 @@ def test_hints_match_the_tier() -> None:
             assert spec.annotations["readOnlyHint"] is True, spec.name
         else:
             assert spec.annotations["readOnlyHint"] is False, spec.name
-        assert spec.annotations["openWorldHint"] is False, spec.name
+        assert spec.annotations["openWorldHint"] is (spec.tier == "outbound"), spec.name
 
 
-def test_m2_offers_no_destructive_or_outbound_tools() -> None:
+def test_no_tool_is_destructive_and_only_outbound_tools_leave_the_machine() -> None:
     for spec in load_specs().values():
-        assert spec.tier in {"read", "write"}, spec.name
+        assert spec.tier in {"read", "write", "outbound"}, spec.name
         assert spec.annotations["destructiveHint"] is False, spec.name
         assert "delete" not in spec.name, spec.name

@@ -241,6 +241,22 @@ def _check_parents(
             cursor = items[cursor][1].parent
 
 
+def _check_connectors(run: _Run) -> None:
+    path = run.root / "local" / "connectors.json"
+    if not path.is_file():
+        return
+    document = run.load(path, "connectors")
+    if document is None:
+        return
+    for name, connector in sorted(document["connectors"].items()):
+        reference = connector.get("secret_ref")
+        variable = None if reference is None else str(reference).split(":", 1)[1]
+        if variable is not None and variable not in run.environ:
+            run.warn(
+                "secret", path, f"connector {name}: environment variable {variable} is not set"
+            )
+
+
 def diagnose(root: str | Path, environ: Mapping[str, str] | None = None) -> Report:
     """Check the workspace at `root`. Reads only; never raises for a problem in the workspace's files."""
     path = Path(root)
@@ -293,6 +309,7 @@ def diagnose(root: str | Path, environ: Mapping[str, str] | None = None) -> Repo
             run.error("missing", collection_path, f"workflow {collection.workflow} does not exist")
         loaded[entry.name] = (entry, collection)
 
+    _check_connectors(run)
     _check_workflow_rules(run, workflows, {name: c for name, (_, c) in loaded.items()})
 
     for entry, collection in loaded.values():

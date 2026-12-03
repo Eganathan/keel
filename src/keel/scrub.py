@@ -10,8 +10,11 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
+from keel.connectors import load_connectors, secret_variable
+from keel.errors import KeelError
 from keel.secrets import SecretRef
 from keel.store import Workspace
 
@@ -23,6 +26,14 @@ _PATTERNS = (
     re.compile(r"bot[0-9]{6,}:[A-Za-z0-9_-]{20,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
 )
+
+
+def _connector_env_names(root: Path) -> set[str]:
+    try:
+        settings = load_connectors(root)
+    except KeelError:
+        return set()
+    return {v for c in settings["connectors"].values() if (v := secret_variable(c))}
 
 
 class Scrubber:
@@ -43,6 +54,7 @@ class Scrubber:
                     if isinstance(v, SecretRef) and v.scheme == "env"
                 )
         names.update(_config_env_names(self._workspace.config))
+        names.update(_connector_env_names(self._workspace.root))
         values = {
             self._environ[n] for n in names if len(self._environ.get(n, "")) >= MIN_SECRET_LENGTH
         }

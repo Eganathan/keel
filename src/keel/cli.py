@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -19,6 +20,7 @@ from keel.agents import (
     onboard_skill_text,
     skill_text,
 )
+from keel.connectors import load_connectors, save_connectors
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
@@ -142,6 +144,63 @@ def build_parser() -> argparse.ArgumentParser:
     preset.add_argument(
         "--dod", action="store_true", help="tracker: require a changelog entry before testing"
     )
+
+    connect = commands.add_parser(
+        "connect", help="set up where messages may go (references to secrets only, kept out of git)"
+    )
+    kinds_c = connect.add_subparsers(dest="kind", required=True)
+    tg = kinds_c.add_parser("telegram", parents=[common], help="a Telegram bot and its chats")
+    tg.add_argument("--name", default="telegram")
+    tg.add_argument(
+        "--token-env", required=True, help="the environment variable holding the bot token"
+    )
+    tg.add_argument(
+        "--chat", action="append", required=True, metavar="NAME=ID", help="a chat you may message"
+    )
+    cq = kinds_c.add_parser("cliq", parents=[common], help="a Zoho Cliq channel webhook")
+    cq.add_argument("--name", default="cliq")
+    cq.add_argument(
+        "--webhook-env", required=True, help="the environment variable holding the webhook URL"
+    )
+
+    ml = kinds_c.add_parser(
+        "email", parents=[common], help="an SMTP account and the people you may mail"
+    )
+    ml.add_argument("--name", default="email")
+    ml.add_argument("--host", required=True)
+    ml.add_argument("--from", dest="sender", required=True, help="the From address")
+    ml.add_argument(
+        "--to",
+        action="append",
+        required=True,
+        metavar="NAME=ADDRESS",
+        help="a recipient you may mail",
+    )
+    ml.add_argument("--port", type=int)
+    ml.add_argument("--security", choices=["starttls", "ssl", "none"], default="starttls")
+    ml.add_argument("--username")
+    ml.add_argument("--password-env", help="the environment variable holding the SMTP password")
+
+    rep = commands.add_parser(
+        "report", parents=[common], help="make a PDF report from a Markdown file or the briefing"
+    )
+    rep.add_argument("file", nargs="?", help="a Markdown file")
+    rep.add_argument("--briefing", action="store_true", help="report the briefing instead")
+    rep.add_argument("--title")
+    rep.add_argument("--name", help="the PDF's name, without .pdf")
+
+    commands.add_parser("connectors", parents=[common, readable], help="list the connectors")
+
+    snd = commands.add_parser(
+        "send", parents=[common], help="send a message now (you are the confirmation)"
+    )
+    snd.add_argument("connector")
+    snd.add_argument("--to", help="the chat's name (when the connector has several)")
+    snd.add_argument("--text")
+    snd.add_argument("--stdin", action="store_true", help="read the text from standard input")
+    snd.add_argument("--briefing", action="store_true", help="send the briefing")
+    snd.add_argument("--attach", metavar="NAME.pdf", help="a report made with `keel report`")
+    snd.add_argument("--subject", help="email subject")
 
     add = commands.add_parser("add", parents=[common, readable], help="add an item")
     add.add_argument("collection")
@@ -500,6 +559,123 @@ def _cmd_preset(args: argparse.Namespace) -> int:
     return 0
 
 
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _cmd_connect(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    variable = getattr(
+        args, {"telegram": "token_env", "cliq": "webhook_env", "email": "password_env"}[args.kind]
+    )
+    if variable is not None and not _ENV_NAME.match(variable):
+        raise ValidationError(
+            "invalid environment variable name", ["letters, digits and underscores only"]
+        )
+    connector: dict[str, Any] = {"kind": args.kind}
+    if variable is not None:
+        connector["secret_ref"] = f"env:{variable}"
+    if args.kind == "email":
+        recipients: dict[str, str] = {}
+        for pair in args.to:
+            name, _, address = pair.partition("=")
+            if not address:
+                raise ValidationError(
+                    "invalid --to", ["use NAME=ADDRESS, for example me=me@example.com"]
+                )
+            recipients[name] = address
+        connector |= {
+            "host": args.host,
+            "from": args.sender,
+            "security": args.security,
+            "recipients": recipients,
+        }
+        if args.port:
+            connector["port"] = args.port
+        if args.username:
+            connector["username"] = args.username
+    if args.kind == "telegram":
+        chats: dict[str, str] = {}
+        for pair in args.chat:
+            name, _, chat_id = pair.partition("=")
+            if not chat_id:
+                raise ValidationError("invalid --chat", ["use NAME=ID, for example me=123456789"])
+            chats[name] = chat_id
+        connector["chats"] = chats
+    settings = load_connectors(workspace.root)
+    updated = args.name in settings["connectors"]
+    settings["connectors"][args.name] = connector
+    turned_on = settings["outbound"] == "off"
+    if turned_on:
+        settings["outbound"] = "confirm"
+    save_connectors(workspace.root, settings)
+    print(
+        f"{'updated' if updated else 'added'} connector {args.name} ({args.kind}) in local/connectors.json"
+    )
+    if turned_on:
+        print(
+            "sending is now in confirm mode: an agent shows a preview first and sends on a second, identical call"
+        )
+    if variable is not None and variable not in os.environ:
+        print(f"note: {variable} is not set in this shell; set it before sending")
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    box = Toolbox(workspace, client="cli")
+    if args.briefing:
+        markdown = "```\n" + "\n".join(_briefing_lines(box.call("briefing"))) + "\n```"
+        title = args.title or "Briefing"
+    elif args.file:
+        markdown = Path(args.file).read_text(encoding="utf-8")
+        title = args.title or Path(args.file).stem.replace("-", " ").replace("_", " ")
+    else:
+        raise ValidationError("nothing to report", ["give a Markdown FILE or --briefing"])
+    params: dict[str, Any] = {"title": title, "markdown": markdown}
+    if args.name:
+        params["name"] = args.name
+    result = box.call("render_report", params)
+    print(
+        f"wrote {result['path']} ({result['bytes']} bytes); attach it with --attach {result['name']}"
+    )
+    return 0
+
+
+def _cmd_send(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    box = Toolbox(workspace, client="cli")
+    if args.briefing:
+        text = "\n".join(_briefing_lines(box.call("briefing")))
+    elif args.stdin:
+        text = sys.stdin.read()
+    elif args.text:
+        text = args.text
+    else:
+        raise ValidationError("nothing to send", ["need --text, --stdin or --briefing"])
+    params: dict[str, Any] = {"connector": args.connector, "text": text}
+    if args.to:
+        params["to"] = args.to
+    if args.attach:
+        params["attachment"] = args.attach
+    if args.subject:
+        params["subject"] = args.subject
+    result = box.call("send_message", params)
+    note = " (secret values were removed)" if result["redacted"] else ""
+    print(
+        f"sent to {result['to']} via {result['connector']} in {result['chunks']} message(s){note}"
+    )
+    return 0
+
+
+def _connector_lines(data: dict[str, Any]) -> list[str]:
+    lines = [f"sending: {data['outbound']}"]
+    for c in data["connectors"]:
+        targets_ = f" -> {', '.join(c['targets'])}" if c["targets"] else ""
+        ready = "ready" if c["ready"] else "variable not set"
+        lines.append(f"  {c['name']} ({c['kind']}){targets_}  [{ready}]")
+    return lines
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     report = diagnose(_workspace_folder(args.workspace))
 
@@ -599,6 +775,8 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         if args.project:
             params["project"] = args.project
         _emit(box.call("search", params), args.json, _search_lines)
+    elif args.command == "connectors":
+        _emit(box.call("list_connectors"), args.json, _connector_lines)
     elif args.command == "briefing":
         params = {"all_projects": True} if args.all else {}
         if args.project:
@@ -637,6 +815,9 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "doctor": _cmd_doctor,
     "briefing": _cmd_briefing,
     "discover": _cmd_discover,
+    "connect": _cmd_connect,
+    "send": _cmd_send,
+    "report": _cmd_report,
     "preset": _cmd_preset,
     "init-agent": _cmd_init_agent,
 }

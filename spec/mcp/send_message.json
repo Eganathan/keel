@@ -1,0 +1,43 @@
+{
+  "name": "send_message",
+  "description": "Send a message through a connector the user set up (see list_connectors): Telegram, a Cliq channel or email. `to` names a chat or recipient of that connector (optional when it has only one); email also takes a `subject`. `attachment` is the name of a PDF made with render_report. Sending leaves this machine, so do it only when the user asked for it. In confirm mode the first call returns a preview of exactly what would be sent; show it to the user and, if they agree, call again with identical arguments to send. Secret values are removed from the text; long text is split.",
+  "tier": "outbound",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "connector": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 13000
+      },
+      "to": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "subject": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "attachment": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.pdf$"
+      }
+    },
+    "required": [
+      "connector",
+      "text"
+    ]
+  }
+}

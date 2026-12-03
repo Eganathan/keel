@@ -10,7 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 # Licence not chosen yet (MIT or Apache-2.0 are the candidates). Nothing is published until it is.
 license = { text = "UNLICENSED" }
-dependencies = ["jsonschema>=4.23"]
+dependencies = ["jsonschema>=4.23",
+    "truststore>=0.9"]
 
 [project.scripts]
 keel = "keel.cli:main"

@@ -24,6 +24,7 @@ READ_TOOLS = {
     "doctor",
     "briefing",
     "discover",
+    "list_connectors",
 }
 
 

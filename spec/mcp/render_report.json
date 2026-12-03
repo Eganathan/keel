@@ -1,0 +1,36 @@
+{
+  "name": "render_report",
+  "description": "Make a PDF report from Markdown (headings, lists, tables, code, bold and italic; raw HTML and images are not rendered) using a Chromium-based browser on this machine. The file is saved as <name>.pdf in the workspace's local/reports folder; attach it to a message with send_message's `attachment`. Secret values are removed from the text. Fails with a clear message if no Chrome, Chromium, Edge or Brave is installed.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "markdown": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200000
+      },
+      "name": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "maxLength": 80
+      }
+    },
+    "required": [
+      "title",
+      "markdown"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "list_connectors",
+  "description": "List the outbound connectors (Telegram chats, Cliq channels) the user has set up: each one's name, kind, the target names you may address, and whether it is ready (its secret variable is set). Also says whether sending is off, confirm or on. Never shows a token, address or chat id.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

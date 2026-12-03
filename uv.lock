@@ -391,6 +391,7 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
+    { name = "truststore" },
 ]
 
 [package.optional-dependencies]
@@ -411,6 +412,7 @@ dev = [
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2" },
+    { name = "truststore", specifier = ">=0.9" },
 ]
 provides-extras = ["mcp"]
 

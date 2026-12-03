@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:keel:spec:connectors:v0",
+  "title": "Connectors (personal, git-ignored)",
+  "description": "Where outbound messages may go. Lives in the workspace's local/ folder, never in git: chat ids and variable names are personal. Secrets are references to environment variables, never values. 'outbound' is the master switch: off hides the send tool, confirm makes an agent send twice (a preview, then the identical call), on sends at once. Email needs no password for a relay that does not ask for one; a username needs a secret_ref.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "outbound",
+    "connectors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 0
+    },
+    "outbound": {
+      "enum": [
+        "off",
+        "confirm",
+        "on"
+      ]
+    },
+    "connectors": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "secret_ref",
+              "chats"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "telegram"
+              },
+              "secret_ref": {
+                "$ref": "#/$defs/secret_ref"
+              },
+              "chats": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^(-?[0-9]+|@[A-Za-z0-9_]{5,})$"
+                }
+              },
+              "api_base": {
+                "type": "string",
+                "pattern": "^https?://"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "secret_ref"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "cliq"
+              },
+              "secret_ref": {
+                "$ref": "#/$defs/secret_ref"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "host",
+              "from",
+              "recipients"
+            ],
+            "additionalProperties": false,
+            "dependentRequired": {
+              "username": [
+                "secret_ref"
+              ]
+            },
+            "properties": {
+              "kind": {
+                "const": "email"
+              },
+              "host": {
+                "type": "string",
+                "minLength": 1
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "security": {
+                "enum": [
+                  "starttls",
+                  "ssl",
+                  "none"
+                ]
+              },
+              "username": {
+                "type": "string",
+                "minLength": 1
+              },
+              "secret_ref": {
+                "$ref": "#/$defs/secret_ref"
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^[^@\\s]+@[^@\\s]+$"
+              },
+              "recipients": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "secret_ref": {
+      "type": "string",
+      "pattern": "^env:[A-Za-z_][A-Za-z0-9_]*$"
+    }
+  }
+}

@@ -17,7 +17,7 @@ from jsonschema.exceptions import ValidationError as SchemaError
 
 from keel.errors import KeelError, ValidationError
 
-KINDS = ("collection", "item", "config", "workflow", "tool")
+KINDS = ("collection", "item", "config", "workflow", "tool", "connectors")
 
 
 @cache

@@ -11,8 +11,11 @@ toolbox refuses write tools; each write call is recorded in `local/audit.jsonl` 
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
+import time
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,11 +24,24 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from keel.briefing import briefing
+from keel.connectors import (
+    MAX_ATTACHMENT,
+    MAX_TEXT,
+    load_connectors,
+    resolve_target,
+    secret_variable,
+    send_cliq,
+    send_email,
+    send_telegram,
+    targets,
+)
 from keel.discover import discover
 from keel.doctor import diagnose
-from keel.errors import ConflictError, KeelError
+from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.freshness import project_of_item
 from keel.gitinfo import head
+from keel.importers import slug
+from keel.minimd import to_html
 from keel.model import Collection, Item
 from keel.projects import (
     belongs_to,
@@ -34,9 +50,10 @@ from keel.projects import (
     project_of_folder,
     project_paths,
 )
+from keel.report import html_page, render_pdf, reports_dir
 from keel.scrub import Scrubber
 from keel.search import search
-from keel.secrets import MASK
+from keel.secrets import MASK, SecretRef, resolve
 from keel.spec import mcp_dir, validate, validate_with
 from keel.store import Workspace
 from keel.workflow import Workflow
@@ -113,7 +130,13 @@ class Audit:
         self._path = path
 
     def record(
-        self, tool: str, ok: bool, collection: str | None, item: str | None, client: str
+        self,
+        tool: str,
+        ok: bool,
+        collection: str | None,
+        item: str | None,
+        client: str,
+        note: str | None = None,
     ) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
@@ -124,11 +147,16 @@ class Audit:
             "item": item,
             "client": client,
         }
+        if note is not None:
+            entry["note"] = note
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 class Toolbox:
+    MAX_SENDS_PER_HOUR = 20
+    CONFIRM_SECONDS = 300
+
     def __init__(self, workspace: Workspace, *, read_only: bool = False, client: str = "") -> None:
         self.workspace = workspace
         self.read_only = read_only
@@ -142,10 +170,25 @@ class Toolbox:
         self._handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
             name: getattr(self, f"_tool_{name}") for name in self.specs
         }
+        self._sent: deque[float] = deque()
+        self._pending: dict[str, float] = {}
+
+    def _settings(self) -> dict[str, Any]:
+        try:
+            return load_connectors(self.workspace.root)
+        except KeelError:
+            return {"outbound": "off", "connectors": {}}
 
     def tools(self) -> list[ToolSpec]:
-        """The tools this toolbox offers: all of them, or only the read tools when read-only."""
-        return [s for s in self.specs.values() if not (self.read_only and s.tier != "read")]
+        """The tools this toolbox offers. Read-only offers only read tools; sending is offered only once the
+        user has set up a connector and turned outbound on."""
+        settings = self._settings()
+        can_send = settings["outbound"] != "off" and bool(settings["connectors"])
+        return [
+            s
+            for s in self.specs.values()
+            if not (self.read_only and s.tier != "read") and (s.tier != "outbound" or can_send)
+        ]
 
     def call(self, name: str, arguments: Mapping[str, Any] | None = None) -> Any:
         spec = self.specs.get(name)
@@ -163,21 +206,30 @@ class Toolbox:
         except Exception as error:  # a bug, not a user mistake: say so without exposing details
             self._record(spec, args, ok=False)
             raise ToolError(f"{name} failed unexpectedly ({type(error).__name__})") from error
-        self._record(spec, args, ok=True)
+        note = (
+            result.get("status") if spec.tier == "outbound" and isinstance(result, dict) else None
+        )
+        self._record(spec, args, ok=True, note=note)
         if spec.tier != "read":
             self._scrubber.refresh()
         return self._scrubber.scrub(result)
 
-    def _record(self, spec: ToolSpec, args: Mapping[str, Any], *, ok: bool) -> None:
+    def _record(
+        self, spec: ToolSpec, args: Mapping[str, Any], *, ok: bool, note: str | None = None
+    ) -> None:
         if spec.tier == "read":
             return
-        collection, item = args.get("collection"), args.get("id")
+        if spec.tier == "outbound":  # the connector and the target's name, never the text
+            collection, item = args.get("connector"), args.get("to")
+        else:
+            collection, item = args.get("collection"), args.get("id")
         self._audit.record(
             spec.name,
             ok,
             collection if isinstance(collection, str) else None,
             item if isinstance(item, str) else None,
             self.client,
+            note,
         )
 
     # -- read tools -----------------------------------------------------------------------------------
@@ -235,6 +287,22 @@ class Toolbox:
     def _tool_discover(self, _: dict[str, Any]) -> dict[str, Any]:
         return {"candidates": [c.to_document() for c in discover(self.workspace)]}
 
+    def _tool_list_connectors(self, _: dict[str, Any]) -> dict[str, Any]:
+        settings = self._settings()
+        return {
+            "outbound": settings["outbound"],
+            "connectors": [
+                {
+                    "name": name,
+                    "kind": connector["kind"],
+                    "targets": targets(connector),
+                    "ready": secret_variable(connector) is None
+                    or bool(os.environ.get(secret_variable(connector) or "")),
+                }
+                for name, connector in sorted(settings["connectors"].items())
+            ],
+        }
+
     def _tool_doctor(self, _: dict[str, Any]) -> dict[str, Any]:
         return diagnose(self.workspace.root).to_document()
 
@@ -289,6 +357,87 @@ class Toolbox:
             document["fields"] = {**document.get("fields", {}), **args["fields"]}
         validate("item", document)
         return item_view(self.workspace.update_item(Item.from_document(document)), collection)
+
+    def _tool_send_message(self, args: dict[str, Any]) -> dict[str, Any]:
+        self._scrubber.refresh()  # settings may have changed since this server started
+        settings = self._settings()
+        mode = settings["outbound"]
+        if mode == "off" or not settings["connectors"]:
+            raise ConflictError("sending is off: the user turns it on with `keel connect`")
+        name = args["connector"]
+        connector = settings["connectors"].get(name)
+        if connector is None:
+            known = ", ".join(sorted(settings["connectors"]))
+            raise NotFoundError(f"no connector named that (known: {known})")
+        target, address = resolve_target(name, connector, args.get("to"))
+        text = self._scrubber.text(args["text"])
+        if len(text) > MAX_TEXT:
+            raise ValidationError("message too long", [f"at most {MAX_TEXT} characters"])
+        attachment: tuple[str, bytes] | None = None
+        if "attachment" in args:
+            report = reports_dir(self.workspace.root) / args["attachment"]
+            if not report.is_file():
+                raise NotFoundError("no report with that name: make it first with render_report")
+            if report.stat().st_size > MAX_ATTACHMENT:
+                raise ValidationError("attachment too large", ["at most 20 MB"])
+            attachment = (args["attachment"], report.read_bytes())
+        subject = self._scrubber.text(
+            args.get("subject")
+            or (text.strip().splitlines() or [""])[0][:80]
+            or "Message from Keel"
+        )
+        if mode == "confirm" and self.client != "cli":
+            fingerprint = f"{name}\0{target}\0{subject}\0{text}\0{args.get('attachment', '')}"
+            token = hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
+            now = time.monotonic()
+            self._pending = {k: t for k, t in self._pending.items() if t > now}
+            if token not in self._pending:
+                self._pending[token] = now + self.CONFIRM_SECONDS
+                return {
+                    "status": "preview",
+                    "connector": name,
+                    "to": target,
+                    "text": text,
+                    **({"subject": subject} if connector["kind"] == "email" else {}),
+                    **({"attachment": args["attachment"]} if attachment else {}),
+                    "next": "show this to the user; if they agree, call send_message again with the same arguments",
+                }
+            del self._pending[token]
+        now = time.monotonic()
+        while self._sent and now - self._sent[0] > 3600:
+            self._sent.popleft()
+        if len(self._sent) >= self.MAX_SENDS_PER_HOUR:
+            raise ConflictError(
+                f"send limit reached ({self.MAX_SENDS_PER_HOUR} per hour); try later"
+            )
+        reference = connector.get("secret_ref")
+        secret = resolve(SecretRef.parse(reference)) if reference else None
+        if connector["kind"] == "telegram":
+            chunks = send_telegram(connector, secret or "", address, text, attachment)
+        elif connector["kind"] == "cliq":
+            chunks = send_cliq(secret or "", text, attachment)
+        else:
+            chunks = send_email(connector, secret, address, subject, text, attachment)
+        self._sent.append(now)
+        return {
+            "status": "sent",
+            "connector": name,
+            "to": target,
+            "chunks": chunks,
+            "redacted": text != args["text"],
+        }
+
+    def _tool_render_report(self, args: dict[str, Any]) -> dict[str, Any]:
+        title = self._scrubber.text(args["title"])
+        name = args.get("name") or f"{slug(title)}-{datetime.date.today().isoformat()}"
+        file = f"{name}.pdf"
+        markdown = self._scrubber.text(args["markdown"])
+        own_title = markdown.lstrip().startswith("# ")  # do not print the title twice
+        page = html_page(title, to_html(markdown), show_title=not own_title)
+        destination = reports_dir(self.workspace.root) / file
+        size = render_pdf(page, destination)
+        root = project_dir(self.workspace)
+        return {"name": file, "path": destination.relative_to(root).as_posix(), "bytes": size}
 
     def _tool_mark_verified(self, args: dict[str, Any]) -> dict[str, Any]:
         ws = self.workspace
