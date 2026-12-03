@@ -466,3 +466,11 @@ def test_schema_prints_fields_states_and_an_add_example(
     data = json.loads(run(capsys, "schema", "--json")[1])
     assert {c["id"] for c in data["collections"]} >= {"todos", "rcas"}
     assert run(capsys, "schema", "nope")[0] == 1
+
+
+def test_agent_guide_prints_a_page_that_matches_the_workspace(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = run(capsys, "agent-guide")
+    assert code == 0 and out.startswith("# Using Keel") and "`todos`" in out
+    assert "keel agent-guide" in run(capsys, "briefing", "--hook")[1]

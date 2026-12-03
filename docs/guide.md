@@ -245,6 +245,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel discover [--apply]` | find the project folders and register them |
 | `keel preset tracker` | install or update the tracker preset in an existing workspace |
 | `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
+| `keel agent-guide` | read: a one-page guide for an AI agent (collections, states, commands, JSON shapes, common tasks), generated from the workspace |
 | `keel schema [collection]` | read: fields, states, allowed moves and an `add` example for a collection |
 | `keel add` / `keel update <collection> <id> [--title T] [--description D] [--field N=V] [--tag T] [--parent P \| --clear-parent]` / `keel move <collection> <id> <state>` / `keel mark-verified <collection> <id>` | write; the same checks as the agent's tools. `update` changes only what you give (`--tag` replaces all tags); the state changes only through `move` |
 | `keel delete <collection> <id>` | people only; asks, or needs `--yes` outside a terminal |

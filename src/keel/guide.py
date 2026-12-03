@@ -1,0 +1,150 @@
+"""`keel agent-guide`: what an agent that has never seen Keel needs in its first minute, in one page.
+
+The page is a list of small sections, each a function from a workspace to lines of Markdown. To teach agents
+something new, add a section (or a recipe) here; nothing else changes. Everything about this workspace comes from
+`schema_of`, so the page matches the collections as they are now and holds no item data and no secrets.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from keel.schema_view import schema_of
+from keel.store import Workspace
+
+Section = Callable[[Workspace, dict[str, Any]], list[str]]
+
+
+def _intro(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    return [
+        "# Using Keel",
+        "",
+        "Keel holds this project's tracked work (todos, RCAs, releases, docs, links, settings) as small files in a "
+        "hidden `.keel/` folder. Read and change it only through Keel (these commands or the MCP tools), never by "
+        "editing those files. Run `keel schema` for the details of any collection.",
+    ]
+
+
+def _collections(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    lines = ["", "## Collections"]
+    for c in schema["collections"]:
+        lines += ["", f"- `{c['id']}`: {c['title']}. {c['description']}"]
+        fields = ", ".join(
+            f"{f['name']} ({f['type']}{', required' if f['required'] else ''})" for f in c["fields"]
+        )
+        if fields:
+            lines.append(f"  - fields: {fields}")
+        if c["states"]:
+            flow = "; ".join(f"{s['id']} → {', '.join(s['next']) or 'end'}" for s in c["states"])
+            lines.append(f"  - states (a move goes from one to the next listed): {flow}")
+            gated = [m for m in c["moves"] if m["requires"]]
+            for m in gated:
+                lines.append(f"  - {m['from']} → {m['to']} requires: {'; '.join(m['requires'])}")
+    return lines
+
+
+def _reading(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    return [
+        "",
+        "## Reading (read-only, safe to run any time)",
+        "",
+        "- `keel briefing`: what is in flight, per project. Start here.",
+        "- `keel schema [collection]`: fields, states, allowed moves and an add example.",
+        "- `keel list <collection> [--state S | !S | a,b] [--project P] [--limit N]`: items, with totals.",
+        "- `keel show <collection> <id>`: one item in full.",
+        "- `keel search <words> [--collection C] [--project P]`: every word must match.",
+        "- Add `--json` to any of these to get structured output instead of text.",
+        "- A collection can be named by its id or its title (`todos` or `Todos`).",
+    ]
+
+
+def _json_shape(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    return [
+        "",
+        "## JSON shapes",
+        "",
+        '- `list --json`: `{"items": [...], "total": N, "truncated": false, "by_state": {"open": 3}}`.',
+        '- An item: `{"id", "collection", "title", "description", "state"?, "fields"?, "tags"?, "url"?, '
+        '"path"?, "parent"?}`. Secret fields come back masked (`••••`).',
+        "- An id is made of lowercase letters, digits and hyphens, and is unique within its collection.",
+    ]
+
+
+def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    return [
+        "",
+        "## Writing",
+        "",
+        "- `keel add <collection> <id> --title T --description D [--field name=value] [--tag t] [--parent P]`",
+        "- `keel update <collection> <id> [--title T] [--description D] [--field name=value]`: changes only what "
+        "you give. It cannot change the state.",
+        "- `keel move <collection> <id> <state>`: change the state. A refused move lists the states it can go to "
+        "and any rule that blocked it.",
+        "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
+        "- Write a description someone could understand cold: agents read it. There is no delete for agents.",
+        "- A field named in the collection only. An unknown field's error lists the ones that exist.",
+    ]
+
+
+def _has(schema: dict[str, Any], collection_id: str, *fields: str) -> bool:
+    for c in schema["collections"]:
+        if c["id"] == collection_id:
+            names = {f["name"] for f in c["fields"]}
+            return all(f in names for f in fields)
+    return False
+
+
+def _recipes(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    if _has(schema, "todos", "project", "priority"):
+        lines += [
+            '- A todo for a project: `keel add todos fix-login --title "Fix login" --description "..." '
+            "--field project=<project id> --field priority=<high|medium|low>`. See the projects with "
+            "`keel list projects`.",
+        ]
+    if _has(schema, "changelog", "todo", "status"):
+        lines += [
+            '- A changelog row for finished work: `keel add changelog <id> --title "..." --description "..." '
+            "--field todo=<todo id> --field status=dev` (status moves to live later with `keel update`).",
+        ]
+    if _has(schema, "rcas", "project"):
+        lines += [
+            '- An RCA: `keel add rcas <id> --title "..." --description "what happened, why, the fix" --field project=<id>`.'
+        ]
+    if _has(schema, "docs", "project", "kind"):
+        lines += [
+            '- A doc that points at a file: `keel add docs <id> --title "..." --description "..." --path docs/x.md --field project=<id> --field kind=<kind>`.'
+        ]
+    for c in schema["collections"]:  # one move example per workflow, with a real state
+        first = next((s for s in c["states"] if s["next"]), None)
+        if first:
+            lines.append(
+                f"- Move a `{c['id']}` item along: `keel move {c['id']} <item id> {first['next'][0]}` "
+                f"(from {first['id']})."
+            )
+    return ["", "## Common tasks", "", *lines] if lines else []
+
+
+def _rules(_: Workspace, schema: dict[str, Any]) -> list[str]:
+    return [
+        "",
+        "## Rules",
+        "",
+        "- Secrets are references like `env:NAME` (`--secret name=env:NAME`). Never ask for, print or write a "
+        "secret value.",
+        "- Sending a message or report needs the user's go-ahead; show the preview first.",
+        "- If a command fails, read its message: it names what is wrong and what is allowed.",
+    ]
+
+
+# The page, in order. Add a section here to teach agents something new.
+SECTIONS: list[Section] = [_intro, _collections, _reading, _json_shape, _writing, _recipes, _rules]
+
+
+def agent_guide(workspace: Workspace) -> str:
+    schema = schema_of(workspace)
+    lines: list[str] = []
+    for section in SECTIONS:
+        lines += section(workspace, schema)
+    return "\n".join(lines) + "\n"

@@ -45,7 +45,9 @@ def _body() -> str:
 This project keeps its todos, RCAs, releases, docs, links, accounts, projects and notes in a Keel workspace
 (the hidden `.keel/` folder), reached through the `keel` MCP server. Use it instead of editing those records
 by hand, and do not edit the JSON files under `.keel/` directly: the tools validate every change. (Markdown
-documents under `.keel/docs/` are plain text and may be written directly.)
+documents under `.keel/docs/` are plain text and may be written directly.) New to this workspace? Call the
+`get_schema` tool (or run `keel agent-guide` in a terminal) first: it lists the collections, their fields and states,
+and how to add and move things.
 
 How to work:
 

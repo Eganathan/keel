@@ -23,6 +23,7 @@ from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.flow import overflow
+from keel.guide import agent_guide
 from keel.health import (
     apply_repairs,
     installed_drift,
@@ -85,7 +86,9 @@ def _readable() -> argparse.ArgumentParser:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="keel", description="Keel: agent-ready project workspaces."
+        prog="keel",
+        description="Keel: agent-ready project workspaces.",
+        epilog="New to Keel (a person or an agent)? Run `keel agent-guide` for a one-page guide.",
     )
     parser.add_argument("--version", action="version", version=f"keel {__version__}")
     common, readable = _common(), _readable()
@@ -109,6 +112,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
     commands.add_parser("collections", parents=[common, readable], help="list the collections")
 
+    commands.add_parser(
+        "agent-guide",
+        parents=[common],
+        help="a one-page guide for an AI agent: collections, states, commands, JSON shapes, common tasks",
+    )
     schema = commands.add_parser(
         "schema",
         parents=[common, readable],
@@ -694,7 +702,8 @@ HOOK_FOOTER = (
     "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
     "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
     "available, use the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
-    "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script)."
+    "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script). "
+    "New here? `keel agent-guide` is a one-page guide."
 )
 
 
@@ -975,6 +984,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if report.ok and not (args.strict and report.warnings) else 1
 
 
+def _cmd_agent_guide(args: argparse.Namespace) -> int:
+    print(agent_guide(_resolve_workspace(args.workspace)), end="")
+    return 0
+
+
 def _cmd_init_agent(args: argparse.Namespace) -> int:
     if not args.write:
         print(agents_md_block(), end="")
@@ -1123,6 +1137,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "overflow": _cmd_overflow,
     "retention": _cmd_retention,
     "init-agent": _cmd_init_agent,
+    "agent-guide": _cmd_agent_guide,
 }
 
 
