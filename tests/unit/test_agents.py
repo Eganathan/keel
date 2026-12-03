@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from keel.agents import BEGIN, END, agents_md_block, apply_block, skill_text
+from keel.cli import main
+from keel.tools import load_specs
+
+
+def test_the_instructions_name_every_tool_and_the_safety_rules() -> None:
+    text = agents_md_block()
+    for name in load_specs():
+        assert name in text
+    assert "get_context" in text
+    assert "secret" in text.lower()
+    assert "delete" in text.lower()
+
+
+def test_the_instructions_hold_no_personal_or_secret_data() -> None:
+    for text in (agents_md_block(), skill_text()):
+        assert "@" not in text.replace("@keel", "")
+        assert "http" not in text
+
+
+def test_the_skill_has_claude_frontmatter() -> None:
+    text = skill_text()
+    assert text.startswith("---\nname: keel\ndescription: ")
+    assert text.count("---") >= 2
+
+
+def test_apply_block_creates_updates_and_keeps_the_rest() -> None:
+    block = f"{BEGIN}\nfirst\n{END}\n"
+    created = apply_block("", block)
+    assert created == block
+    existing = f"# My rules\n\nkeep this\n\n{BEGIN}\nold\n{END}\n\nand this\n"
+    updated = apply_block(existing, block)
+    assert "old" not in updated and "first" in updated
+    assert updated.startswith("# My rules\n\nkeep this") and updated.endswith("and this\n")
+    assert apply_block(updated, block) == updated  # repeatable
+    appended = apply_block("# Plain file\n", block)
+    assert appended.startswith("# Plain file\n") and appended.endswith(block)
+
+
+def test_a_half_open_block_is_refused() -> None:
+    with pytest.raises(ValueError):
+        apply_block(f"text\n{BEGIN}\nno end\n", f"{BEGIN}\nx\n{END}\n")
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--preset", "tracker"]) == 0
+    return tmp_path
+
+
+def test_init_agent_prints_by_default_and_writes_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["init-agent"]) == 0
+    assert "get_context" in capsys.readouterr().out
+    assert not (project / "AGENTS.md").exists()
+    assert not (project / ".claude").exists()
+
+
+def test_init_agent_writes_the_skill(project: Path) -> None:
+    assert main(["init-agent", "--write", "skill"]) == 0
+    skill = project / ".claude" / "skills" / "keel" / "SKILL.md"
+    assert skill.read_text().startswith("---\nname: keel")
+    assert main(["init-agent", "--write", "skill"]) == 0  # repeatable
+
+
+def test_init_agent_writes_a_block_into_agents_md(project: Path) -> None:
+    (project / "AGENTS.md").write_text("# Rules\n\nBe kind.\n", encoding="utf-8")
+    assert main(["init-agent", "--write", "agents-md"]) == 0
+    first = (project / "AGENTS.md").read_text()
+    assert first.startswith("# Rules\n\nBe kind.\n") and BEGIN in first
+    assert main(["init-agent", "--write", "agents-md"]) == 0
+    assert (project / "AGENTS.md").read_text() == first
+
+
+def test_init_agent_can_write_both(project: Path) -> None:
+    assert main(["init-agent", "--write", "all"]) == 0
+    assert (project / "AGENTS.md").is_file()
+    assert (project / ".claude" / "skills" / "keel" / "SKILL.md").is_file()
+
+
+def test_dir_chooses_the_project_folder(
+    project: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    assert main(["init-agent", "--write", "agents-md", "--dir", str(elsewhere)]) == 0
+    assert (elsewhere / "AGENTS.md").is_file()
+    assert not (project / "AGENTS.md").exists()

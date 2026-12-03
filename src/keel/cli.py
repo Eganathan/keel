@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from keel import __version__
+from keel.agents import agents_md_block, apply_block, skill_text
 from keel.doctor import diagnose
-from keel.errors import KeelError, NotFoundError, ValidationError
+from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.importers import (
     ImportReport,
     checklist_items,
@@ -181,6 +182,19 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", parents=[common, readable], help="check the workspace files for problems"
     )
     doctor.add_argument("--strict", action="store_true", help="exit 1 on warnings as well")
+
+    agent = commands.add_parser(
+        "init-agent",
+        parents=[common],
+        help="print, or write, instructions that tell an AI agent how to use this workspace",
+    )
+    agent.add_argument(
+        "--write",
+        choices=["skill", "agents-md", "all"],
+        help="skill: .claude/skills/keel/SKILL.md; agents-md: a marked block in AGENTS.md "
+        "(without --write the text is only printed)",
+    )
+    agent.add_argument("--dir", help="the project folder to write into (default: the workspace's)")
 
     mcp = commands.add_parser(
         "mcp", parents=[common], help="run the MCP server on stdio (needs keelhq[mcp])"
@@ -358,6 +372,31 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if report.ok and not (args.strict and report.warnings) else 1
 
 
+def _cmd_init_agent(args: argparse.Namespace) -> int:
+    if not args.write:
+        print(agents_md_block(), end="")
+        return 0
+    if args.dir:
+        project = Path(args.dir)
+    else:
+        folder = _workspace_folder(args.workspace)
+        project = folder.parent if folder.name == ".keel" else folder
+    if args.write in {"skill", "all"}:
+        skill = project / ".claude" / "skills" / "keel" / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(skill_text(), encoding="utf-8")
+        print(f"wrote {skill}")
+    if args.write in {"agents-md", "all"}:
+        target = project / "AGENTS.md"
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+        try:
+            target.write_text(apply_block(current, agents_md_block()), encoding="utf-8")
+        except ValueError as error:
+            raise ConflictError(str(error)) from error
+        print(f"updated {target}")
+    return 0
+
+
 def _cmd_mcp(args: argparse.Namespace) -> int:
     try:
         from keel.mcp_server import run
@@ -426,6 +465,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "delete": _cmd_delete,
     "mcp": _cmd_mcp,
     "doctor": _cmd_doctor,
+    "init-agent": _cmd_init_agent,
 }
 
 

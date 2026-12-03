@@ -65,7 +65,7 @@ keel mcp --workspace /path/to/workspace            # all tools
 keel mcp --workspace /path/to/workspace --read-only  # read and search only
 ```
 
-In Claude Code: `claude mcp add keel -- keel mcp --workspace /path/to/workspace`. Codex and Gemini CLI also read MCP servers from their own settings; check each tool's current documentation for the exact syntax.
+In Claude Code: `claude mcp add keel -- keel mcp --workspace /path/to/workspace`. Tell the agent how to use it with `keel init-agent`: it prints instructions (generated from the tool specs, so they match the tools) and, with `--write skill`, writes a Claude Code skill to `.claude/skills/keel/SKILL.md`; with `--write agents-md` it puts a marked block into `AGENTS.md` (read by Codex and other agents), updating only that block on a rerun; `--write all` does both. Nothing is written unless you pass `--write`. Codex and Gemini CLI also read MCP servers from their own settings; check each tool's current documentation for the exact syntax.
 
 The eleven tools (`spec/mcp/`): `get_context` (call it first), `list_collections`, `list_workflows`, `list_items`, `get_item`, `search`, `doctor` (read-only health check), and the write tools `add_collection`, `add_item`, `update_item`, `move_item`. Secret fields are always shown masked and are stored only as references. Every result and error is scrubbed of secret values, and each write call is recorded in `<workspace>/local/audit.jsonl` (tool, target, outcome, never a value). There is no delete tool yet: an agent can move an item to a final state, and deleting stays a person's action.
 

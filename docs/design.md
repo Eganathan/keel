@@ -142,3 +142,7 @@ Which modules are core and which optional; the plugin discovery and trust model;
 - `Workspace.list_collections` and `list_items` take `skip_invalid=True`, so the secret scrubber and the MCP server still start on a damaged workspace and the doctor can be run through an agent.
 
 Not yet: repairs (`--fix` with backups), route and tool probes, drift check of the core files, migrations.
+
+## Agent instructions (as built)
+
+`keel init-agent` turns the tool specs into instructions an agent follows: call `get_context` first, look before adding, change state only with `move_item`, keep secrets as references, no delete tool, run `doctor` after bulk changes. One text, two forms: a Claude Code skill (`.claude/skills/keel/SKILL.md`, with a `description` that says when to use it) and a block between `<!-- keel:begin -->` and `<!-- keel:end -->` in `AGENTS.md`. The command only prints unless `--write` is given; a rerun replaces only the marked block; broken markers are refused rather than guessed at. The text reads no workspace items, so nothing private can appear in it. Whether Gemini CLI reads `AGENTS.md` by default is not verified here; check its documentation for its context-file setting.

@@ -1,6 +1,6 @@
 {
   "name": "get_context",
-  "description": "Start here. Returns the workspace name, every collection (id, title, description, view, fields, workflow, item count) and every workflow (states and allowed moves). Use it to learn what the workspace holds before searching or changing anything.",
+  "description": "Start here: learn what the workspace holds before searching or changing anything. Returns the workspace name, every collection (id, title, description, view, fields, workflow, item count) and every workflow (states and allowed moves).",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,
