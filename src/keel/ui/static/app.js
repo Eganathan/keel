@@ -6,9 +6,6 @@ const main = document.getElementById("main");
 const nav = document.getElementById("nav");
 let info = null; // /api/state
 
-const esc = (value) =>
-  String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
 async function api(path, body) {
   const options = { headers: { "X-Keel": "1" }, credentials: "same-origin" };
   if (body !== undefined) {
@@ -24,24 +21,11 @@ async function api(path, body) {
 }
 const call = (tool, args = {}) => api("/api/call", { tool, arguments: args }).then((r) => r.result);
 
-let toastTimer;
-function toast(message, bad = false) {
-  const el = document.getElementById("toast");
-  el.textContent = message;
-  el.className = bad ? "bad" : "";
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), bad ? 7000 : 3500);
-}
-const guard = (action) => async (...args) => {
-  try { return await action(...args); } catch (error) { toast(error.message, true); }
-};
-
 // -- shell ---------------------------------------------------------------------------------------------------
 
 function renderNav(active) {
   const link = (href, label, extra = "") =>
-    `<a href="${href}" class="${active === href ? "active" : ""}">${esc(label)}${extra}</a>`;
+    `<a href="${esc(href)}" class="${active === href ? "active" : ""}">${esc(label)}${extra}</a>`;
   const collections = (info.collections || [])
     .map((c) => link(`#/c/${c.id}`, c.title, `<span class="count">${c.items}</span>`))
     .join("");
@@ -79,10 +63,20 @@ function stateBlock(section) {
   const rows = section.states
     .map((s) => {
       const items = (s.items || []).map((i) => `<li><a href="#/c/${esc(section.collection)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("");
-      return `<div><strong>${esc(s.title)}</strong> <span class="pill">${s.count}</span>${items ? `<ul>${items}</ul>` : ""}</div>`;
+      return `<div><strong>${esc(s.title)}</strong> ${UI.pill(s.count)}${items ? `<ul>${items}</ul>` : ""}</div>`;
     })
     .join("");
-  return `<div class="card"><h3>${esc(section.title)}${section.unassigned ? ` <span class="muted">(${section.unassigned} without a project)</span>` : ""}</h3>${rows}</div>`;
+  const unassigned = section.unassigned ? ` <span class="muted">(${section.unassigned} without a project)</span>` : "";
+  return UI.card({ titleHtml: `<h3>${esc(section.title)}${unassigned}</h3>`, html: rows });
+}
+
+function pendingCard(pending) {
+  const list = [
+    ...pending.unregistered.map((u) => `Folder <code>${esc(u.path)}</code> is not registered${u.stack ? ` (${esc(u.stack)})` : ""}`),
+    ...pending.projects_without_docs.map((p) => `Project <code>${esc(p)}</code> has no docs yet`),
+    ...pending.stale_docs.map((d) => `Doc <code>${esc(d.id)}</code> is stale: ${esc(d.reason)}`),
+  ];
+  return UI.card({ tone: "warn", html: `<strong>Onboarding is pending.</strong><ul>${list.map((l) => `<li>${l}</li>`).join("")}</ul>${UI.button("Open setup", { kind: "primary", href: "#/setup" })}` });
 }
 
 async function pageHome(project) {
@@ -90,37 +84,31 @@ async function pageHome(project) {
   const pending = briefing.onboarding;
   const projects = briefing.projects || [];
   const select = projects.length
-    ? `<select id="project-pick" aria-label="Project"><option value="">All projects</option>${projects
-        .map((p) => `<option value="${esc(p.project)}" ${p.project === project ? "selected" : ""}>${esc(p.project)}</option>`)
-        .join("")}</select>`
+    ? `<select id="project-pick" aria-label="Project"><option value="">All projects</option>${UI.options(projects.map((p) => p.project), project)}</select>`
     : "";
-  const pendingCard = pending
-    ? `<div class="card warn"><strong>Onboarding is pending.</strong>
-        <ul>${pending.unregistered.map((u) => `<li>Folder <code>${esc(u.path)}</code> is not registered${u.stack ? ` (${esc(u.stack)})` : ""}</li>`).join("")}
-        ${pending.projects_without_docs.map((p) => `<li>Project <code>${esc(p)}</code> has no docs yet</li>`).join("")}
-        ${pending.stale_docs.map((d) => `<li>Doc <code>${esc(d.id)}</code> is stale: ${esc(d.reason)}</li>`).join("")}</ul>
-        <a class="button primary" href="#/setup">Open setup</a></div>`
+  const sum = (key) => projects.reduce((n, p) => n + (p[key] || 0), 0);
+  const attention = pending ? pending.unregistered.length + pending.projects_without_docs.length + pending.stale_docs.length : 0;
+  const tiles = projects.length && !project
+    ? UI.tiles([[projects.length, "Projects", "accent"], [sum("in_flight"), "In flight", "info"], [sum("open"), "Open", "ok"], [attention, "Needs attention", attention ? "warn" : "ok"]])
     : "";
   const table = projects.length
-    ? `<h2>Projects</h2><table><thead><tr><th>Project</th><th>In flight</th><th>Open</th><th>Git</th></tr></thead><tbody>${projects
-        .map((p) => `<tr class="link" data-project="${esc(p.project)}"><td>${esc(p.project)}</td><td>${p.in_flight}</td><td>${p.open}</td><td>${p.git ? `${esc(p.git.branch)}, ${p.git.uncommitted} uncommitted` : '<span class="muted">not a repository</span>'}</td></tr>`)
-        .join("")}</tbody></table>`
+    ? UI.section("Projects") + UI.table(["Project", "In flight", "Open", "Git"], projects.map((p) => ({
+        class: "link", "data-project": p.project,
+        cells: [esc(p.project), p.in_flight, p.open, p.git ? `${esc(p.git.branch)}, ${p.git.uncommitted} uncommitted` : '<span class="muted">not a repository</span>'],
+      })))
     : "";
-  const sections = briefing.collections
-    .filter((c) => c.states.some((s) => s.count) || c.unassigned)
-    .map(stateBlock)
-    .join("");
-  main.innerHTML = `<div class="row"><h1>${project ? esc(project) : esc(info.workspace.name)}</h1><span class="spacer"></span>${select}</div>
-    <p class="lead">${project ? "This project's work" : "What is in flight across the workspace"}</p>
-    ${pendingCard}${sections || '<p class="muted">Nothing is in flight yet. Add a todo from the Todos collection.</p>'}${table}`;
+  const sections = briefing.collections.filter((c) => c.states.some((s) => s.count) || c.unassigned).map(stateBlock).join("");
+  main.innerHTML = UI.header({ title: project ? project : info.workspace.name, actionsHtml: select, lead: project ? "This project's work" : "What is in flight across the workspace" })
+    + tiles + (pending ? pendingCard(pending) : "")
+    + (sections || UI.empty("Nothing is in flight yet. Add a todo from the Todos collection.")) + table;
   const pick = document.getElementById("project-pick");
   if (pick) pick.onchange = () => pageHome(pick.value || null);
-  main.querySelectorAll("tr[data-project]").forEach((tr) => (tr.onclick = () => pageHome(tr.dataset.project)));
+  on(main, "tr[data-project]", (tr) => pageHome(tr.dataset["project"]));
 }
 
 function stateBadge(item) {
   // the state's title (as on the move buttons), not its id
-  return item.state ? `<span class="pill">${esc(stateTitle(flowOf(metaOf(item.collection)), item.state))}</span>` : "";
+  return item.state ? UI.pill(stateTitle(flowOf(metaOf(item.collection)), item.state)) : "";
 }
 
 const metaOf = (id) => (info.collections || []).find((c) => c.id === id);
@@ -129,28 +117,15 @@ const stateTitle = (flow, id) => ((flow && flow.states.find((s) => s.id === id))
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
 const slugify = (text) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
-// A small confirmation dialog. Resolves to true only if the person confirms.
-function confirmDialog({ title, body, confirm, extra }) {
-  return new Promise((resolve) => {
-    const dialog = document.createElement("dialog");
-    dialog.innerHTML = `<h3>${esc(title)}</h3><p>${body}</p>${extra || ""}<div class="row"><span class="spacer"></span><button data-no>Cancel</button><button class="danger" data-yes>${esc(confirm)}</button></div>`;
-    document.body.appendChild(dialog);
-    dialog.querySelector("[data-no]").onclick = () => dialog.close("no");
-    dialog.querySelector("[data-yes]").onclick = () => dialog.close("yes");
-    dialog.onclose = () => { const yes = dialog.returnValue === "yes"; const box = dialog.querySelector("input[type=checkbox]"); dialog.remove(); resolve(yes ? (box ? { cascade: box.checked } : { cascade: false }) : false); };
-    dialog.showModal();
-  });
-}
-
 function itemRow(item) {
-  return `<tr class="link" data-id="${esc(item.id)}"><td>${esc(item.title)}</td><td>${stateBadge(item)}</td><td class="muted">${esc(item.description)}</td></tr>`;
+  return { class: "link", "data-id": item.id, cells: [esc(item.title), stateBadge(item), `<span class="muted">${esc(item.description)}</span>`] };
 }
 
 function renderItems(meta, items, box, flow) {
   const open = (el) => (el.onclick = () => (location.hash = `#/c/${meta.id}/${el.dataset.id}`));
-  if (!items.length) { box.innerHTML = '<p class="muted">Nothing here.</p>'; return; }
+  if (!items.length) { box.innerHTML = UI.empty("Nothing here."); return; }
   if (meta.view === "cards") {
-    box.innerHTML = `<div class="cards">${items.map((i) => `<div class="card link" data-id="${esc(i.id)}"><strong>${esc(i.title)}</strong> ${stateBadge(i)}<p class="muted">${esc(i.description)}</p></div>`).join("")}</div>`;
+    box.innerHTML = `<div class="cards">${items.map((i) => UI.card({ link: true, "data-id": i.id, html: `<strong>${esc(i.title)}</strong> ${stateBadge(i)}<p class="muted">${esc(i.description)}</p>` })).join("")}</div>`;
     box.querySelectorAll("[data-id]").forEach(open);
   } else if (meta.view === "links") {
     box.innerHTML = `<ul class="links">${items.map((i) => { const u = safeUrl(i.url); return `<li><a href="#/c/${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a>${u ? ` <a class="muted" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : ""}<div class="muted">${esc(i.description)}</div></li>`; }).join("")}</ul>`;
@@ -161,20 +136,19 @@ function renderItems(meta, items, box, flow) {
     const orphans = items.filter((i) => i.parent && !ids.has(i.parent));
     box.innerHTML = branch(null) + (orphans.length ? `<ul class="tree">${orphans.map((i) => `<li><a href="#/c/${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("")}</ul>` : "");
   } else {
-    box.innerHTML = `<table><thead><tr><th>Title</th><th>State</th><th>Description</th></tr></thead><tbody>${items.map((i) => itemRow(i)).join("")}</tbody></table>`;
+    box.innerHTML = UI.table(["Title", "State", "Description"], items.map(itemRow));
     box.querySelectorAll("tr[data-id]").forEach(open);
   }
 }
 
 async function pageCollection(id) {
   const meta = metaOf(id);
-  if (!meta) { main.innerHTML = `<h1>Not found</h1><p class="muted">There is no collection called ${esc(id)}.</p>`; return; }
+  if (!meta) { main.innerHTML = UI.header({ title: "Not found", lead: `There is no collection called ${id}.` }); return; }
   const data = await call("list_items", { collection: id, limit: 100 });
   const flow = flowOf(meta);
-  main.innerHTML = `<div class="row"><h1>${esc(meta.title)}</h1><span class="spacer"></span><a class="button primary" href="#/new/${esc(id)}">New item</a></div>
-    <p class="lead">${esc(meta.description)}</p>
-    <div class="row filters"><input type="text" id="filter" placeholder="Filter this list" aria-label="Filter">
-      ${flow ? `<select id="state-filter" aria-label="State"><option value="">Any state</option>${flow.states.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join("")}</select>` : ""}</div>
+  main.innerHTML = UI.header({ title: meta.title, lead: meta.description, actionsHtml: UI.button("New item", { kind: "primary", href: `#/new/${id}` }) })
+    + `<div class="row filters"><input type="text" id="filter" placeholder="Filter this list" aria-label="Filter">
+      ${flow ? `<select id="state-filter" aria-label="State"><option value="">Any state</option>${UI.options(flow.states.map((s) => [s.id, s.title]))}</select>` : ""}</div>
     <div id="items"></div>
     ${data.truncated ? `<p class="muted">Showing ${data.items.length} of ${data.total}. Use search to find the rest.</p>` : ""}`;
   const box = document.getElementById("items");
@@ -198,27 +172,33 @@ async function pageItem(collection, id) {
     ? [...new Set(flow.moves.filter((m) => (m.from === item.state || m.from === "*") && m.to !== item.state).map((m) => m.to))]
     : [];
   const defs = new Map(((meta && meta.fields) || []).map((f) => [f.name, f]));
-  const fields = Object.entries(item.fields || {}).map(([k, v]) => `<dt>${esc((defs.get(k) || {}).label || k)}</dt><dd>${esc(Array.isArray(v) ? v.join(", ") : v)}</dd>`).join("");
+  const fields = Object.entries(item.fields || {}).map(([k, v]) => [(defs.get(k) || {}).label || k, esc(Array.isArray(v) ? v.join(", ") : v)]);
   const url = safeUrl(item.url);
-  const extra = [["parent", item.parent && `<a href="#/c/${esc(collection)}/${esc(item.parent)}">${esc(item.parent)}</a>`], ["url", url && `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`], ["path", item.path && esc(item.path)], ["verified", item.last_verified && esc(item.last_verified)], ["tags", item.tags && item.tags.length && item.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join(" ")]]
-    .filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
-  main.innerHTML = `<p><a href="#/c/${esc(collection)}">← ${esc(meta ? meta.title : collection)}</a></p>
-    <div class="row"><h1>${esc(item.title)}</h1>${stateBadge(item)}<span class="spacer"></span>
-      <a class="button" href="#/edit/${esc(collection)}/${esc(id)}">Edit</a><button class="danger-outline" id="delete">Delete</button></div>
-    <p class="lead">${esc(item.description)}</p>
-    ${targets.length ? `<div class="row moves"><span class="muted">Move to</span>${targets.map((t) => `<button data-move="${esc(t)}">${esc(stateTitle(flow, t))}</button>`).join("")}</div>` : ""}
-    <div class="card"><dl class="kv"><dt>id</dt><dd>${esc(item.id)}</dd>${extra}${fields}</dl></div>
-    <div id="doc"></div>
-    <h2>Sub-items <a class="button" href="#/new/${esc(collection)}/${esc(id)}">Add</a></h2>
-    ${children.length ? `<ul class="links">${children.map((c) => `<li><a href="#/c/${esc(collection)}/${esc(c.id)}">${esc(c.title)}</a> ${stateBadge(c)}</li>`).join("")}</ul>` : '<p class="muted">None.</p>'}`;
-  main.querySelectorAll("[data-move]").forEach((b) => (b.onclick = guard(async () => {
+  const details = [
+    ["id", esc(item.id)],
+    ["parent", item.parent && `<a href="#/c/${esc(collection)}/${esc(item.parent)}">${esc(item.parent)}</a>`],
+    ["url", url && `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`],
+    ["path", item.path && esc(item.path)],
+    ["verified", item.last_verified && esc(item.last_verified)],
+    ["tags", item.tags && item.tags.length && item.tags.map((t) => UI.pill(t)).join(" ")],
+    ...fields,
+  ];
+  main.innerHTML = UI.back(`#/c/${collection}`, meta ? meta.title : collection)
+    + UI.header({ title: item.title, lead: item.description, badgeHtml: stateBadge(item),
+        actionsHtml: UI.button("Edit", { href: `#/edit/${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
+    + (targets.length ? `<div class="row moves"><span class="muted">Move to</span>${targets.map((t) => UI.button(stateTitle(flow, t), { "data-move": t })).join("")}</div>` : "")
+    + UI.card({ html: UI.kv(details) })
+    + `<div id="doc"></div>`
+    + UI.section("Sub-items", UI.button("Add", { href: `#/new/${collection}/${id}` }))
+    + (children.length ? `<ul class="links">${children.map((c) => `<li><a href="#/c/${esc(collection)}/${esc(c.id)}">${esc(c.title)}</a> ${stateBadge(c)}</li>`).join("")}</ul>` : UI.empty("No sub-items."));
+  on(main, "[data-move]", guard(async (b) => {
     await call("move_item", { collection, id, to_state: b.dataset.move });
     toast(`Moved to ${stateTitle(flow, b.dataset.move)}`);
     await refreshState(); pageItem(collection, id);
-  })));
+  }));
   document.getElementById("delete").onclick = guard(async () => {
     const extraBox = children.length ? `<label><input type="checkbox"> Also delete its ${children.length} sub-item(s)</label>` : "";
-    const answer = await confirmDialog({ title: "Delete this item?", body: `“${esc(item.title)}” will be removed. This cannot be undone (keep <code>.keel</code> in git if you want a way back).`, confirm: "Delete", extra: extraBox });
+    const answer = await confirmDialog({ title: "Delete this item?", bodyHtml: `“${esc(item.title)}” will be removed. This cannot be undone (keep <code>.keel</code> in git if you want a way back).`, confirm: "Delete", extraHtml: extraBox });
     if (!answer) return;
     await api("/api/item/delete", { collection, id, cascade: answer.cascade });
     toast("Deleted");
@@ -235,10 +215,10 @@ async function showDoc(collection, id) {
     box.innerHTML = '<p class="muted">The text of this document lives in the file above, outside <code>.keel/docs</code>, so open it in your editor. Only documents kept in <code>.keel/docs</code> open and save here.</p>';
     return;
   }
-  box.innerHTML = `<div class="card"><div class="row"><strong>Document</strong><span class="spacer"></span><button id="edit-doc">Edit text</button></div><div class="doc">${doc.html}</div></div>`;
+  box.innerHTML = UI.card({ html: `<div class="row"><strong>Document</strong><span class="spacer"></span>${UI.button("Edit text", { id: "edit-doc" })}</div><div class="doc">${doc.html}</div>` });
   document.getElementById("edit-doc").onclick = () => {
-    box.innerHTML = `<div class="card"><strong>Edit document</strong> <span class="muted">(Markdown)</span><textarea id="doc-text" class="doc-edit" spellcheck="false">${esc(doc.markdown)}</textarea>
-      <div class="row"><button class="primary" id="save-doc">Save</button><button id="cancel-doc">Cancel</button></div></div>`;
+    box.innerHTML = UI.card({ html: `<strong>Edit document</strong> <span class="muted">(Markdown)</span><textarea id="doc-text" class="doc-edit" spellcheck="false">${esc(doc.markdown)}</textarea>
+      <div class="row">${UI.button("Save", { kind: "primary", id: "save-doc" })}${UI.button("Cancel", { id: "cancel-doc" })}</div>` });
     document.getElementById("cancel-doc").onclick = () => showDoc(collection, id);
     document.getElementById("save-doc").onclick = guard(async () => {
       await api("/api/doc/save", { collection, id, markdown: document.getElementById("doc-text").value });
@@ -253,47 +233,45 @@ async function showDoc(collection, id) {
 const MASKED = "••••";
 
 function fieldInput(def, value, editing) {
-  const name = `f-${def.name}`;
-  const label = `<label for="${esc(name)}">${esc(def.label || def.name)}${def.required ? " *" : ""}</label>`;
   const masked = value === MASKED;
   const shown = masked ? "" : Array.isArray(value) ? value.join(", ") : value ?? "";
-  const common = `id="${esc(name)}" data-field="${esc(def.name)}" data-type="${esc(def.type)}" data-initial="${esc(shown)}"`;
+  const base = { id: `f-${def.name}`, label: def.label || def.name, required: Boolean(def.required), value: shown, "data-field": def.name, "data-type": def.type, "data-initial": shown };
   if (def.type === "secret") {
-    return `${label}<input type="text" ${common} placeholder="${editing && masked ? "unchanged (a reference is set)" : "env:NAME"}" autocomplete="off"><span class="hint">A reference to an environment variable, like <code>env:STAGING_PASSWORD</code>. Never the password itself.</span>`;
+    return UI.field({ ...base, placeholder: editing && masked ? "unchanged (a reference is set)" : "env:NAME", autocomplete: "off",
+      hintHtml: '<span class="hint">A reference to an environment variable, like <code>env:STAGING_PASSWORD</code>. Never the password itself.</span>' });
   }
-  if (def.type === "number") return `${label}<input type="number" step="any" ${common} value="${esc(shown)}">`;
-  if (def.type === "date") return `${label}<input type="date" ${common} value="${esc(shown)}">`;
-  if (def.type === "tags") return `${label}<input type="text" ${common} value="${esc(shown)}" placeholder="comma, separated"><span class="hint">Separate with commas.</span>`;
-  return `${label}<input type="text" ${common} value="${esc(shown)}">`;
+  if (def.type === "number") return UI.field({ ...base, type: "number", step: "any" });
+  if (def.type === "date") return UI.field({ ...base, type: "date" });
+  if (def.type === "tags") return UI.field({ ...base, placeholder: "comma, separated", hint: "Separate with commas." });
+  return UI.field(base);
 }
 
 const splitTags = (text) => [...new Set(text.split(",").map((t) => t.trim()).filter(Boolean))];
 
 async function pageForm(collection, id, parentPreset) {
   const meta = metaOf(collection);
-  if (!meta) { main.innerHTML = `<h1>Not found</h1>`; return; }
+  if (!meta) { main.innerHTML = UI.header({ title: "Not found" }); return; }
   const editing = Boolean(id);
   const item = editing ? await call("get_item", { collection, id }) : { fields: {}, parent: parentPreset || "" };
   const others = (await call("list_items", { collection, limit: 100 })).items.filter((i) => i.id !== id);
-  const parents = `<option value="">(none)</option>${others.map((i) => `<option value="${esc(i.id)}" ${i.id === item.parent ? "selected" : ""}>${esc(i.title)}</option>`).join("")}`;
+  const parents = UI.options([["", "(none)"], ...others.map((i) => [i.id, i.title])], item.parent || "");
   const defs = meta.fields || [];
-  main.innerHTML = `<p><a href="#/c/${esc(collection)}${editing ? "/" + esc(id) : ""}">← Back</a></p>
-    <h1>${editing ? "Edit" : "New"} ${editing ? esc(item.title) : esc(meta.title.replace(/s$/, ""))}</h1>
-    <form class="card form" id="item-form" autocomplete="off">
-      <label for="title">Title *</label><input type="text" id="title" value="${esc(item.title || "")}" required>
-      ${editing ? `<label>Id</label><code>${esc(id)}</code>` : `<label for="id">Id *</label><input type="text" id="id" placeholder="made from the title" pattern="[a-z0-9][a-z0-9\\-]*"><span class="hint">Lowercase letters, digits and hyphens. Fixed once created.</span>`}
-      <label for="description">Description *</label><textarea id="description" required>${esc(item.description || "")}</textarea>
-      <span class="hint">What this is and when to use it. Your agent reads this, so write it so someone could understand it cold.</span>
-      ${defs.map((d) => fieldInput(d, (item.fields || {})[d.name], editing)).join("")}
-      <details><summary>More</summary>
-        <label for="parent">Parent</label><select id="parent">${parents}</select>
-        <label for="url">URL</label><input type="text" id="url" value="${esc(item.url || "")}" placeholder="https://">
-        <label for="path">File path</label><input type="text" id="path" value="${esc(item.path || "")}">
-        <label for="tags">Tags</label><input type="text" id="tags" value="${esc((item.tags || []).join(", "))}" placeholder="comma, separated">
-        <label for="last_verified">Last verified</label><input type="date" id="last_verified" value="${esc(item.last_verified || "")}">
-      </details>
-      <div class="row"><button class="primary" type="submit">${editing ? "Save" : "Create"}</button><a class="button" href="#/c/${esc(collection)}${editing ? "/" + esc(id) : ""}">Cancel</a></div>
-    </form>`;
+  const backHref = `#/c/${collection}${editing ? "/" + id : ""}`;
+  main.innerHTML = UI.back(backHref, "Back") + UI.header({ title: `${editing ? "Edit" : "New"} ${editing ? item.title : meta.title.replace(/s$/, "")}` })
+    + `<form class="card form" id="item-form" autocomplete="off">`
+    + UI.field({ id: "title", label: "Title", value: item.title || "", required: true })
+    + (editing
+      ? `<label>Id</label><code>${esc(id)}</code>`
+      : UI.field({ id: "id", label: "Id", star: true, placeholder: "made from the title", pattern: "[a-z0-9][a-z0-9\\-]*", hint: "Lowercase letters, digits and hyphens. Fixed once created." }))
+    + UI.field({ id: "description", label: "Description", type: "textarea", value: item.description || "", required: true, hint: "What this is and when to use it. Your agent reads this, so write it so someone could understand it cold." })
+    + defs.map((d) => fieldInput(d, (item.fields || {})[d.name], editing)).join("")
+    + UI.details("More",
+        UI.field({ id: "parent", label: "Parent", type: "select", optionsHtml: parents })
+        + UI.field({ id: "url", label: "URL", value: item.url || "", placeholder: "https://" })
+        + UI.field({ id: "path", label: "File path", value: item.path || "" })
+        + UI.field({ id: "tags", label: "Tags", value: (item.tags || []).join(", "), placeholder: "comma, separated" })
+        + UI.field({ id: "last_verified", label: "Last verified", type: "date", value: item.last_verified || "" }))
+    + `<div class="row">${UI.submit(editing ? "Save" : "Create")}${UI.button("Cancel", { href: backHref })}</div></form>`;
   const val = (name) => document.getElementById(name).value.trim();
   if (!editing) {
     const idBox = document.getElementById("id"); let touched = false;
@@ -328,20 +306,15 @@ async function pageForm(collection, id, parentPreset) {
 // -- import --------------------------------------------------------------------------------------------------
 
 async function pageImport() {
-  const options = info.collections.map((c) => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join("");
-  main.innerHTML = `<h1>Import</h1><p class="lead">Bring in what you already have. Nothing is written until you have seen the preview and press Import.</p>
-    <form class="card form" id="import-form" autocomplete="off">
-      <label for="imp-kind">What are you importing?</label>
-      <select id="imp-kind"><option value="checklist">A Markdown checklist (- [ ] and - [x] lines), one item per line</option>
-        <option value="docs">A folder of Markdown files, one item per file</option></select>
-      <label for="imp-path">Path inside your project folder</label>
-      <input type="text" id="imp-path" placeholder="notes/backlog.md" required>
-      <span class="hint">Relative to <code>${esc(info.workspace.project_dir)}</code>. Files outside it are refused.</span>
-      <label for="imp-collection">Into which collection</label><select id="imp-collection">${options}</select>
-      <div id="imp-project-row"><label for="imp-project">Project name (optional)</label><input type="text" id="imp-project" placeholder="android"></div>
-      <label><input type="checkbox" id="imp-overwrite"> Replace items that already exist and differ</label>
-      <div class="row"><button class="primary" type="submit">Preview</button></div>
-    </form><div id="imp-out"></div>`;
+  const options = UI.options(info.collections.map((c) => [c.id, c.title]));
+  main.innerHTML = UI.header({ title: "Import", lead: "Bring in what you already have. Nothing is written until you have seen the preview and press Import." })
+    + `<form class="card form" id="import-form" autocomplete="off">`
+    + UI.field({ id: "imp-kind", label: "What are you importing?", type: "select", optionsHtml: UI.options([["checklist", "A Markdown checklist (- [ ] and - [x] lines), one item per line"], ["docs", "A folder of Markdown files, one item per file"]]) })
+    + UI.field({ id: "imp-path", star: false, label: "Path inside your project folder", required: true, placeholder: "notes/backlog.md", hintHtml: `<span class="hint">Relative to <code>${esc(info.workspace.project_dir)}</code>. Files outside it are refused.</span>` })
+    + UI.field({ id: "imp-collection", label: "Into which collection", type: "select", optionsHtml: options })
+    + UI.field({ id: "imp-project", label: "Project name (optional)", placeholder: "android", wrapId: "imp-project-row" })
+    + UI.field({ id: "imp-overwrite", label: "Replace items that already exist and differ", type: "checkbox" })
+    + `<div class="row">${UI.submit("Preview")}</div></form><div id="imp-out"></div>`;
   const kind = document.getElementById("imp-kind");
   const sync = () => (document.getElementById("imp-project-row").hidden = kind.value !== "checklist");
   kind.onchange = sync; sync();
@@ -351,10 +324,10 @@ async function pageImport() {
     const r = await api("/api/import", body);
     const lines = [["to create", r.created], ["to update", r.updated], ["unchanged", r.unchanged], ["already there", r.skipped]];
     const out = document.getElementById("imp-out");
-    out.innerHTML = `<div class="card"><strong>${r.applied ? "Imported" : "Preview"}</strong>
-      <p>${lines.map(([label, list]) => `${list.length} ${r.applied && label === "to create" ? "created" : r.applied && label === "to update" ? "updated" : label}`).join(", ")}${r.problems.length ? `, <span class="pill bad">${r.problems.length} problem(s)</span>` : ""}</p>
+    out.innerHTML = UI.card({ html: `<strong>${r.applied ? "Imported" : "Preview"}</strong>
+      <p>${lines.map(([label, list]) => `${list.length} ${r.applied && label === "to create" ? "created" : r.applied && label === "to update" ? "updated" : label}`).join(", ")}${r.problems.length ? `, ${UI.pill(`${r.problems.length} problem(s)`, "bad")}` : ""}</p>
       ${r.problems.length ? `<ul>${r.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
-      ${!r.applied && (r.created.length || r.updated.length) ? '<button class="primary" id="imp-go">Import now</button>' : ""}</div>`;
+      ${!r.applied && (r.created.length || r.updated.length) ? UI.button("Import now", { kind: "primary", id: "imp-go" }) : ""}` });
     const go = document.getElementById("imp-go");
     if (go) go.onclick = guard(async () => { await run(true); await refreshState(); renderNav("#/import"); });
     if (r.applied) toast("Imported");
@@ -373,17 +346,15 @@ const MODES = {
 // The send form, shared by the Connectors and Reports pages. The person always sees what will go out, and
 // agrees, before anything is sent.
 function sendBox(box, outbound, connectors, reports, attachment) {
-  if (!connectors.length) { box.innerHTML = '<p class="muted">Add a connector on the Connectors page to send a message or a report.</p>'; return; }
-  if (outbound === "off") { box.innerHTML = '<p class="muted">Sending is off. Switch it to Confirm or On on the <a href="#/connectors">Connectors</a> page to send.</p>'; return; }
-  const connectorOptions = connectors.map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${esc(c.kind)})</option>`).join("");
-  const reportOptions = ['<option value="">No attachment</option>'].concat(reports.map((r) => `<option value="${esc(r.name)}" ${r.name === attachment ? "selected" : ""}>${esc(r.name)}</option>`)).join("");
-  box.innerHTML = `<form class="card form" id="send-form" autocomplete="off"><h3>Send a message</h3>
-    <label for="snd-connector">Through</label><select id="snd-connector">${connectorOptions}</select>
-    <label for="snd-to">To</label><select id="snd-to"></select>
-    <div id="snd-subject-row"><label for="snd-subject">Subject (email)</label><input type="text" id="snd-subject" value="Message from Keel"></div>
-    <label for="snd-text">Message</label><textarea id="snd-text" required></textarea>
-    <label for="snd-attachment">Attach a report</label><select id="snd-attachment">${reportOptions}</select>
-    <div class="row"><button class="primary" type="submit">Send</button></div></form>`;
+  if (!connectors.length) { box.innerHTML = UI.empty("Add a connector on the Connectors page to send a message or a report."); return; }
+  if (outbound === "off") { box.innerHTML = UI.empty("Sending is off. Switch it to Confirm or On on the Connectors page to send.", UI.button("Open Connectors", { href: "#/connectors" })); return; }
+  box.innerHTML = `<form class="card form" id="send-form" autocomplete="off"><h3>Send a message</h3>`
+    + UI.field({ id: "snd-connector", label: "Through", type: "select", optionsHtml: UI.options(connectors.map((c) => [c.name, `${c.name} (${c.kind})`])) })
+    + UI.field({ id: "snd-to", label: "To", type: "select" })
+    + UI.field({ id: "snd-subject", label: "Subject (email)", value: "Message from Keel", wrapId: "snd-subject-row" })
+    + UI.field({ id: "snd-text", star: false, label: "Message", type: "textarea", required: true })
+    + UI.field({ id: "snd-attachment", label: "Attach a report", type: "select", optionsHtml: UI.options([["", "No attachment"], ...reports.map((r) => r.name)], attachment) })
+    + `<div class="row">${UI.submit("Send")}</div></form>`;
   const connector = () => connectors.find((c) => c.name === document.getElementById("snd-connector").value);
   const sync = () => {
     const c = connector();
@@ -403,7 +374,7 @@ function sendBox(box, outbound, connectors, reports, attachment) {
     // sending leaves this machine and cannot be taken back, so the page always asks first, in every mode
     const where = args.to ? `${c.name}, to ${args.to}` : c.name;
     const shown = `<pre>${esc(args.text)}</pre>${args.attachment ? `<p>Attachment: <code>${esc(args.attachment)}</code></p>` : ""}`;
-    const yes = await confirmDialog({ title: `Send through ${where}?`, body: "This leaves your machine and cannot be taken back.", confirm: "Send", extra: shown });
+    const yes = await confirmDialog({ title: `Send through ${where}?`, bodyHtml: "This leaves your machine and cannot be taken back.", confirm: "Send", extraHtml: shown, kind: "primary" });
     if (!yes) return;
     let result = await call("send_message", args);
     if (result.status === "preview") result = await call("send_message", args); // an agent-style preview: we already asked
@@ -412,37 +383,37 @@ function sendBox(box, outbound, connectors, reports, attachment) {
 }
 
 function connectorRow(c) {
-  const ready = c.ready ? '<span class="pill ok">ready</span>' : `<span class="pill warn">${c.secret_env ? `${esc(c.secret_env)} is not set` : "entry not found"}</span>`;
-  return `<tr><td>${esc(c.name)}</td><td>${esc(c.kind)}</td><td>${c.targets.map(esc).join(", ") || '<span class="muted">single channel</span>'}</td><td>${c.secret ? `<code>${esc(c.secret)}</code> ` : ""}${ready}</td><td><button class="danger-outline" data-remove="${esc(c.name)}">Remove</button></td></tr>`;
+  const ready = c.ready ? UI.pill("ready", "ok") : UI.pill(c.secret_env ? `${c.secret_env} is not set` : "entry not found", "warn");
+  return [esc(c.name), esc(c.kind), c.targets.map(esc).join(", ") || '<span class="muted">single channel</span>', `${c.secret ? `<code>${esc(c.secret)}</code> ` : ""}${ready}`, UI.button("Remove", { kind: "danger-outline", "data-remove": c.name })];
 }
 
 async function pageConnectors() {
   const [data, reportList] = await Promise.all([api("/api/connectors"), api("/api/reports")]);
-  const rows = data.connectors.map(connectorRow).join("");
-  main.innerHTML = `<h1>Connectors</h1><p class="lead">Where messages and reports may go. A secret is never stored here: you give the name of an environment variable and set its value yourself, in the environment where Keel runs.</p>
-    <div class="card"><label for="mode"><strong>Sending</strong></label>
-      <select id="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === data.outbound ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
-    ${rows ? `<table><thead><tr><th>Name</th><th>Kind</th><th>Targets</th><th>Secret</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No connectors yet.</p>'}
-    <details class="card form"><summary>Add or replace a connector</summary>
-      <form id="conn-form" autocomplete="off">
-        <label for="cn-kind">Kind</label><select id="cn-kind"><option value="telegram">Telegram bot</option><option value="cliq">Zoho Cliq channel webhook</option><option value="email">Email (SMTP)</option></select>
-        <label for="cn-name">Name</label><input type="text" id="cn-name" placeholder="telegram" pattern="[a-z0-9][a-z0-9\\-]*" required>
-        <span class="hint">Lowercase letters, digits and dashes.</span>
-        <div id="cn-secret-row"><label for="cn-source">Where the secret lives</label><select id="cn-source"><option value="env">An environment variable</option><option value="keychain">The system keychain (service name keel)</option></select>
-          <label for="cn-secret">Its name</label><input type="text" id="cn-secret" placeholder="TELEGRAM_BOT_TOKEN"><span class="hint" id="cn-secret-hint"></span></div>
-        <div id="cn-targets-row"><label for="cn-targets">Who you may message</label><textarea id="cn-targets" placeholder="me=123456789"></textarea><span class="hint" id="cn-targets-hint"></span></div>
-        <div id="cn-email"><label for="cn-host">SMTP host</label><input type="text" id="cn-host" placeholder="smtp.example.com">
-          <label for="cn-sender">From address</label><input type="text" id="cn-sender" placeholder="me@example.com">
-          <label for="cn-security">Security</label><select id="cn-security"><option value="starttls">STARTTLS</option><option value="ssl">SSL</option><option value="none">None (this machine only)</option></select>
-          <label for="cn-username">Username (if the server asks for a login)</label><input type="text" id="cn-username"></div>
-        <div class="row"><button class="primary" type="submit">Save connector</button></div></form></details>
-    <div id="send-box"></div>`;
+  const rows = data.connectors.map(connectorRow);
+  const connectorForm = `<form id="conn-form" autocomplete="off">`
+    + UI.field({ id: "cn-kind", label: "Kind", type: "select", optionsHtml: UI.options([["telegram", "Telegram bot"], ["cliq", "Zoho Cliq channel webhook"], ["email", "Email (SMTP)"]]) })
+    + UI.field({ id: "cn-name", star: false, label: "Name", required: true, placeholder: "telegram", pattern: "[a-z0-9][a-z0-9\\-]*", hint: "Lowercase letters, digits and dashes." })
+    + `<div id="cn-secret-row">`
+    + UI.field({ id: "cn-source", label: "Where the secret lives", type: "select", optionsHtml: UI.options([["env", "An environment variable"], ["keychain", "The system keychain (service name keel)"]]) })
+    + UI.field({ id: "cn-secret", label: "Its name", placeholder: "TELEGRAM_BOT_TOKEN", hintHtml: '<span class="hint" id="cn-secret-hint"></span>' })
+    + `</div>`
+    + UI.field({ id: "cn-targets", label: "Who you may message", type: "textarea", placeholder: "me=123456789", hintHtml: '<span class="hint" id="cn-targets-hint"></span>', wrapId: "cn-targets-row" })
+    + `<div id="cn-email">`
+    + UI.field({ id: "cn-host", label: "SMTP host", placeholder: "smtp.example.com" })
+    + UI.field({ id: "cn-sender", label: "From address", placeholder: "me@example.com" })
+    + UI.field({ id: "cn-security", label: "Security", type: "select", optionsHtml: UI.options([["starttls", "STARTTLS"], ["ssl", "SSL"], ["none", "None (this machine only)"]]) })
+    + UI.field({ id: "cn-username", label: "Username (if the server asks for a login)" })
+    + `</div><div class="row">${UI.submit("Save connector")}</div></form>`;
+  main.innerHTML = UI.header({ title: "Connectors", lead: "Where messages and reports may go. A secret is never stored here: you give the name of an environment variable and set its value yourself, in the environment where Keel runs." })
+    + UI.card({ html: UI.field({ id: "mode", label: "Sending", type: "select", optionsHtml: UI.options(Object.entries(MODES), data.outbound) }) })
+    + (rows.length ? UI.table(["Name", "Kind", "Targets", "Secret", ""], rows) : UI.empty("No connectors yet."))
+    + `<div class="card form">${UI.details("Add or replace a connector", connectorForm)}</div><div id="send-box"></div>`;
   document.getElementById("mode").onchange = guard(async (event) => { await api("/api/connectors/outbound", { mode: event.target.value }); toast("Saved"); await pageConnectors(); });
-  main.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = guard(async () => {
-    if (!(await confirmDialog({ title: `Remove ${b.dataset.remove}?`, body: "Messages can no longer go through it. The secret itself is not touched.", confirm: "Remove" }))) return;
+  on(main, "[data-remove]", guard(async (b) => {
+    if (!(await confirmDialog({ title: `Remove ${b.dataset.remove}?`, bodyHtml: "Messages can no longer go through it. The secret itself is not touched.", confirm: "Remove" }))) return;
     await api("/api/connectors/remove", { name: b.dataset.remove });
     toast("Removed"); await pageConnectors();
-  })));
+  }));
   const kind = document.getElementById("cn-kind");
   const syncKind = () => {
     const k = kind.value;
@@ -477,16 +448,15 @@ async function pageConnectors() {
 
 async function pageReports() {
   const [list, data] = await Promise.all([api("/api/reports"), api("/api/connectors")]);
-  const rows = list.reports.map((r) => `<tr><td><a href="/report/${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a></td><td>${Math.max(1, Math.round(r.bytes / 1024))} KB</td><td>${esc(new Date(r.modified * 1000).toLocaleString())}</td><td><button data-send="${esc(r.name)}">Send…</button></td></tr>`).join("");
-  main.innerHTML = `<h1>Reports</h1><p class="lead">PDF reports made from Markdown with a browser on this machine (Chrome, Chromium, Edge or Brave). They stay in <code>.keel/local/reports</code>, which git ignores.</p>
-    ${rows ? `<table><thead><tr><th>Report</th><th>Size</th><th>Made</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No reports yet.</p>'}
-    <form class="card form" id="rep-form" autocomplete="off"><h3>New report</h3>
-      <label for="rp-title">Title</label><input type="text" id="rp-title" required maxlength="200">
-      <label for="rp-md">Content (Markdown)</label><textarea id="rp-md" class="doc-edit" required></textarea>
-      <div class="row"><button class="primary" type="submit" id="rp-go">Make PDF</button></div></form>
-    <div id="send-box"></div>`;
+  const rows = list.reports.map((r) => [`<a href="/report/${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>`, `${Math.max(1, Math.round(r.bytes / 1024))} KB`, esc(new Date(r.modified * 1000).toLocaleString()), UI.button("Send…", { "data-send": r.name })]);
+  main.innerHTML = UI.header({ title: "Reports", leadHtml: '<p class="lead">PDF reports made from Markdown with a browser on this machine (Chrome, Chromium, Edge or Brave). They stay in <code>.keel/local/reports</code>, which git ignores.</p>' })
+    + (rows.length ? UI.table(["Report", "Size", "Made", ""], rows) : UI.empty("No reports yet."))
+    + `<form class="card form" id="rep-form" autocomplete="off"><h3>New report</h3>`
+    + UI.field({ id: "rp-title", star: false, label: "Title", required: true, maxlength: "200" })
+    + UI.field({ id: "rp-md", star: false, label: "Content (Markdown)", type: "textarea", required: true, class: "doc-edit" })
+    + `<div class="row">${UI.submit("Make PDF", { id: "rp-go" })}</div></form><div id="send-box"></div>`;
   const box = document.getElementById("send-box");
-  main.querySelectorAll("[data-send]").forEach((b) => (b.onclick = () => { sendBox(box, data.outbound, data.connectors, list.reports, b.dataset.send); box.scrollIntoView({ behavior: "smooth" }); }));
+  on(main, "[data-send]", (b) => { sendBox(box, data.outbound, data.connectors, list.reports, b.dataset["send"]); box.scrollIntoView({ behavior: "smooth" }); });
   sendBox(box, data.outbound, data.connectors, list.reports, "");
   document.getElementById("rep-form").onsubmit = guard(async (event) => {
     event.preventDefault();
@@ -503,8 +473,8 @@ async function pageReports() {
 
 async function pageSearch(query) {
   const result = await call("search", { query, limit: 20 });
-  main.innerHTML = `<h1>Search</h1><p class="lead">${result.count} result(s) for “${esc(query)}”</p>
-    ${result.hits.length ? `<ul class="links">${result.hits.map((h) => `<li><a href="#/c/${esc(h.collection)}/${esc(h.id)}">${esc(h.title)}</a> <span class="pill">${esc(h.collection)}</span><div class="muted">${esc(h.description)}</div></li>`).join("")}</ul>` : '<p class="muted">Nothing matched. Try fewer or different words.</p>'}`;
+  main.innerHTML = UI.header({ title: "Search", lead: `${result.count} result(s) for “${query}”` })
+    + (result.hits.length ? `<ul class="links">${result.hits.map((h) => `<li><a href="#/c/${esc(h.collection)}/${esc(h.id)}">${esc(h.title)}</a> ${UI.pill(h.collection)}<div class="muted">${esc(h.description)}</div></li>`).join("")}</ul>` : UI.empty("Nothing matched. Try fewer or different words."));
 }
 
 // -- setup wizard --------------------------------------------------------------------------------------------
@@ -519,29 +489,25 @@ async function pageSetup() {
   if (!info.workspace) return setupFirstRun();
   const s = await api("/api/setup/status");
   const found = (await api("/api/setup/discover")).candidates;
-  const stepClass = (ok) => `step ${ok ? "done" : ""}`;
   const projectsRows = found
-    .map((c) => `<label><input type="checkbox" data-path="${esc(c.path)}" ${c.registered ? "checked disabled" : "checked"}> <code>${esc(c.path)}</code> ${c.stack ? `<span class="muted">${esc(c.stack)}</span>` : ""} ${c.registered ? '<span class="pill ok">registered</span>' : ""}</label>`)
+    .map((c) => `<label><input type="checkbox" data-path="${esc(c.path)}" ${c.registered ? "checked disabled" : "checked"}> <code>${esc(c.path)}</code> ${c.stack ? `<span class="muted">${esc(c.stack)}</span>` : ""} ${c.registered ? UI.pill("registered", "ok") : ""}</label>`)
     .join("");
-  const agentCards = AGENT_STEPS.map((a) => `<div class="card" data-agent="${a.what}">
-      <div class="row"><strong>${esc(a.title)}</strong> ${s.agent[a.key] ? '<span class="pill ok">installed</span>' : ""}<span class="spacer"></span>
-      <button data-preview="${a.what}">Preview</button> <button class="primary" data-apply="${a.what}" ${s.agent[a.key] ? "disabled" : ""}>Install</button></div>
-      <p class="muted">${esc(a.text)}</p><div class="preview"></div></div>`).join("");
+  const agentCards = AGENT_STEPS.map((a) => UI.card({ "data-agent": a.what, html: `
+      <div class="row"><strong>${esc(a.title)}</strong> ${s.agent[a.key] ? UI.pill("installed", "ok") : ""}<span class="spacer"></span>
+      ${UI.button("Preview", { "data-preview": a.what })} ${UI.button("Install", { kind: "primary", "data-apply": a.what, disabled: Boolean(s.agent[a.key]) })}</div>
+      <p class="muted">${esc(a.text)}</p><div class="preview"></div>` })).join("");
   const agentDone = s.agent.skill && s.agent.agents_md && s.agent.hooks;
-  main.innerHTML = `<h1>Setup</h1><p class="lead">Each step is safe to repeat. Nothing is written until you press a button.</p>
-  <ol class="steps">
-    <li class="${stepClass(true)}"><span class="num">1</span><div><h3>Workspace</h3><p>“${esc(info.workspace.name)}” lives in <code>${esc(info.workspace.root)}</code>, which is git-friendly and hidden from your project's own folders.</p></div></li>
-    <li class="${stepClass(s.projects.found && s.projects.registered >= s.projects.found)}"><span class="num">2</span><div><h3>Projects</h3>
-      <p>Folders that look like projects (a git repository or a build file). Registering them lets the briefing show each one.</p>
-      ${found.length ? projectsRows + (found.some((c) => !c.registered) ? '<p><button class="primary" id="register">Register selected</button></p>' : '') : '<p class="muted">No project folders found under this folder.</p>'}</div></li>
-    <li class="${stepClass(agentDone)}"><span class="num">3</span><div><h3>Teach your agent</h3><p>Generated from the tool list, so it always matches.</p>${agentCards}</div></li>
-    <li class="step"><span class="num">4</span><div><h3>Connect your agent</h3><p>Run this once in a terminal so Claude Code can use Keel's tools. Other agents: register the generic command as an MCP server in their settings.</p>
-      <p><strong>Claude Code</strong></p><pre id="cmd-claude">${esc(s.mcp.claude)}</pre><p><button data-copy="cmd-claude">Copy</button></p>
-      <p><strong>Any MCP client</strong></p><pre id="cmd-generic">${esc(s.mcp.generic)}</pre><p><button data-copy="cmd-generic">Copy</button></p></div></li>
-    <li class="step"><span class="num">5</span><div><h3>Connectors</h3><p>Telegram, Cliq and email are set up on the <a href="#/connectors">Connectors</a> page (or with <code>keel connect</code>).</p></div></li>
-    <li class="${stepClass(!s.doctor.errors)}"><span class="num">6</span><div><h3>Health check</h3>
-      <p>${s.doctor.errors ? `${s.doctor.errors} error(s)` : "No errors"}, ${s.doctor.warnings} warning(s). <button id="run-doctor">Run the doctor</button></p><div id="doctor-out"></div></div></li>
-  </ol>`;
+  const allRegistered = s.projects.found && s.projects.registered >= s.projects.found;
+  main.innerHTML = UI.header({ title: "Setup", lead: "Each step is safe to repeat. Nothing is written until you press a button." }) + UI.steps([
+    UI.step(1, "Workspace", `<p>“${esc(info.workspace.name)}” lives in <code>${esc(info.workspace.root)}</code>, which is git-friendly and hidden from your project's own folders.</p>`, true),
+    UI.step(2, "Projects", `<p>Folders that look like projects (a git repository or a build file). Registering them lets the briefing show each one.</p>
+      ${found.length ? projectsRows + (found.some((c) => !c.registered) ? `<p>${UI.button("Register selected", { kind: "primary", id: "register" })}</p>` : "") : '<p class="muted">No project folders found under this folder.</p>'}`, allRegistered),
+    UI.step(3, "Teach your agent", `<p>Generated from the tool list, so it always matches.</p>${agentCards}`, agentDone),
+    UI.step(4, "Connect your agent", `<p>Run this once in a terminal so Claude Code can use Keel's tools. Other agents: register the generic command as an MCP server in their settings.</p>
+      <p><strong>Claude Code</strong></p>${UI.code("cmd-claude", s.mcp.claude)}<p><strong>Any MCP client</strong></p>${UI.code("cmd-generic", s.mcp.generic)}`),
+    UI.step(5, "Connectors", '<p>Telegram, Cliq and email are set up on the <a href="#/connectors">Connectors</a> page (or with <code>keel connect</code>).</p>'),
+    UI.step(6, "Health check", `<p>${s.doctor.errors ? `${s.doctor.errors} error(s)` : "No errors"}, ${s.doctor.warnings} warning(s). ${UI.button("Run the doctor", { id: "run-doctor" })}</p><div id="doctor-out"></div>`, !s.doctor.errors),
+  ]);
   const register = document.getElementById("register");
   if (register) register.onclick = guard(async () => {
     const paths = [...main.querySelectorAll("input[data-path]:not(:disabled):checked")].map((i) => i.dataset.path);
@@ -549,38 +515,37 @@ async function pageSetup() {
     toast(`Registered ${result.created} project(s)`);
     await refreshState(); renderNav("#/setup"); pageSetup();
   });
-  main.querySelectorAll("[data-preview]").forEach((b) => (b.onclick = guard(async () => {
+  on(main, "[data-preview]", guard(async (b) => {
     const preview = await api(`/api/setup/agent?what=${b.dataset.preview}`);
     const box = b.closest(".card").querySelector(".preview");
-    box.innerHTML = preview.files.map((f) => `<p><code>${esc(f.path)}</code> ${f.changed ? "" : '<span class="pill ok">up to date</span>'}</p>${f.changed ? `<pre>${esc(f.diff || f.proposed)}</pre>` : ""}`).join("");
-  })));
-  main.querySelectorAll("[data-apply]").forEach((b) => (b.onclick = guard(async () => {
+    box.innerHTML = preview.files.map((f) => `<p><code>${esc(f.path)}</code> ${f.changed ? "" : UI.pill("up to date", "ok")}</p>${f.changed ? `<pre>${esc(f.diff || f.proposed)}</pre>` : ""}`).join("");
+  }));
+  on(main, "[data-apply]", guard(async (b) => {
     const result = await api("/api/setup/agent", { what: b.dataset.apply });
     toast(result.written.length ? `Wrote ${result.written.join(", ")}` : "Already up to date");
     pageSetup();
-  })));
-  main.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = guard(async () => {
+  }));
+  on(main, "[data-copy]", guard(async (b) => {
     await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);
     toast("Copied");
-  })));
+  }));
   document.getElementById("run-doctor").onclick = guard(async () => {
     const report = await call("doctor");
     document.getElementById("doctor-out").innerHTML = report.findings.length
-      ? `<table><tbody>${report.findings.map((f) => `<tr><td><span class="pill ${f.severity === "error" ? "bad" : "warn"}">${esc(f.severity)}</span></td><td><code>${esc(f.where || "workspace")}</code></td><td>${esc(f.message)}</td></tr>`).join("")}</tbody></table>`
-      : '<p><span class="pill ok">all clear</span></p>';
+      ? UI.table([], report.findings.map((f) => [UI.pill(f.severity, f.severity === "error" ? "bad" : "warn"), `<code>${esc(f.where || "workspace")}</code>`, esc(f.message)]))
+      : `<p>${UI.pill("all clear", "ok")}</p>`;
     renderHealth();
   });
 }
 
 function setupFirstRun() {
   nav.innerHTML = "";
-  main.innerHTML = `<h1>Welcome to Keel</h1>
-    <p class="lead">One place for what your projects track, shared by you and your AI agents. Let's create a workspace.</p>
-    <div class="card"><p>It will live in a hidden <code>.keel</code> folder inside <code>${esc(info.folder)}</code>.</p>
-      <label>Name <br><input type="text" id="ws-name" value="${esc(info.folder.split(/[\\/]/).pop())}"></label>
-      <label><input type="checkbox" id="ws-preset" checked> Start with todos, RCAs, releases, a changelog, projects and docs</label>
-      <label><input type="checkbox" id="ws-dod"> Require a changelog entry before a todo can move to Testing</label>
-      <p><button class="primary" id="ws-create">Create workspace</button></p></div>`;
+  main.innerHTML = UI.header({ title: "Welcome to Keel", lead: "One place for what your projects track, shared by you and your AI agents. Let's create a workspace." })
+    + UI.card({ html: `<p>It will live in a hidden <code>.keel</code> folder inside <code>${esc(info.folder)}</code>.</p>`
+      + UI.field({ id: "ws-name", label: "Name", value: info.folder.split(/[\\/]/).pop() })
+      + UI.field({ id: "ws-preset", label: "Start with todos, RCAs, releases, a changelog, projects and docs", type: "checkbox", value: true })
+      + UI.field({ id: "ws-dod", label: "Require a changelog entry before a todo can move to Testing", type: "checkbox" })
+      + `<p>${UI.button("Create workspace", { kind: "primary", id: "ws-create" })}</p>`, class: "form" });
   document.getElementById("ws-create").onclick = guard(async () => {
     await api("/api/setup/init", { name: document.getElementById("ws-name").value, preset: document.getElementById("ws-preset").checked, dod: document.getElementById("ws-dod").checked });
     await refreshState();
@@ -623,7 +588,7 @@ async function route() {
     else await pageHome(null);
     main.focus({ preventScroll: true });
   } catch (error) {
-    main.innerHTML = `<h1>Something went wrong</h1><p class="muted">${esc(error.message)}</p>`;
+    main.innerHTML = UI.header({ title: "Something went wrong", lead: error.message });
   }
 }
 

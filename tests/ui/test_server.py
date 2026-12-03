@@ -147,6 +147,8 @@ def test_post_bodies_are_checked(empty: Client) -> None:
 def test_static_files_are_an_allowlist(empty: Client) -> None:
     status, body, headers = empty.request("GET", "/static/app.js")
     assert status == 200 and "javascript" in headers["Content-Type"] and b"function" in body
+    status, body, headers = empty.request("GET", "/static/components.js")
+    assert status == 200 and b"const UI" in body
     for path in ("/static/../server.py", "/static/nope.js", "/static/%2e%2e/server.py"):
         assert empty.get(path)[0] == 404, path
 
