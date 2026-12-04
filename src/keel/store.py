@@ -28,6 +28,7 @@ from keel.model import SCHEMA_VERSION, Collection, FieldDef, FieldValue, Item
 from keel.secrets import SecretRef
 from keel.spec import validate
 from keel.upgrade import check_format
+from keel.verification import verification_problem
 from keel.workflow import Move, Workflow
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -430,6 +431,17 @@ class Workspace:
                     related = []
                 if not any(other.fields.get(rule.field) == item.id for other in related):
                     problems.append(rule.describe())
+            elif rule.type == "require_verified":
+                problem = verification_problem(self, item)
+                if problem:
+                    problems.append(rule.message or problem)
+            elif rule.type not in {
+                "require_field",
+                "require_related",
+            }:  # fail closed on a rule from a newer Keel
+                problems.append(
+                    f"rule type {rule.type} is not supported by this Keel: upgrade Keel"
+                )
         return problems
 
     def move(self, collection_id: str, item_id: str, to_state: str) -> Item:

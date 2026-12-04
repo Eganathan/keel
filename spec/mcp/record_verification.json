@@ -1,0 +1,41 @@
+{
+  "name": "record_verification",
+  "description": "Record the outcome of verifying an item (you ran its tests, build or lint yourself): passed or failed, with a short summary. It stores the result and the commit the code is at now on the item. A workflow move that carries the require_verified rule (for example to testing or done) then needs a passing result at the current commit. This only records what you report; it never runs anything, and Keel never runs a command taken from item data through a tool. Refused while someone else holds a claim, unless force is set.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "passed": {
+        "type": "boolean"
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "One line: what ran and what it said."
+      },
+      "force": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "collection",
+      "id",
+      "passed"
+    ]
+  }
+}

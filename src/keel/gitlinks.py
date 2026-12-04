@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from keel.gitinfo import is_repository, run_git
-from keel.model import Item
-from keel.projects import project_dir, project_paths
+from keel.projects import item_folder
 from keel.store import Workspace
 
 STALE_DAYS = 14
@@ -32,13 +31,6 @@ class Activity:
     merged: bool = False
     mentions: int = 0
     last_commit: datetime.date | None = None
-
-
-def item_folder(workspace: Workspace, item: Item) -> Path:
-    """The folder whose repository holds the item's work: its project's folder, else the workspace's own."""
-    base = project_dir(workspace)
-    folder = project_paths(workspace).get(str(item.fields.get("project") or ""))
-    return base / folder if folder else base
 
 
 def _base(folder: Path) -> str | None:

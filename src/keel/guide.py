@@ -88,6 +88,9 @@ def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
         'work, records a branch), `keel note <collection> <id> "what you did, what is next"` (read an item\'s '
         'notes with `show` before continuing), `keel done <collection> <id> --note "..."` (changelog row, final '
         "state with every rule checked, releases the claim). Set `KEEL_ACTOR` to name your session.",
+        "- Verification: an item may have `acceptance` criteria and a `verify` command. A move can require a passing "
+        "verification at the current commit. Run your own tests, then call `record_verification` (passed or "
+        "failed, one line). Only a person runs the item's own command (`keel verify`).",
         "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
         "- Many changes at once (a migration, a planning session): the `batch` tool or `keel batch FILE|-` takes "
         "JSON Lines, all or nothing, and `--dry-run` proves it would work first.",

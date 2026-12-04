@@ -50,6 +50,7 @@ from keel.output import project
 from keel.projects import (
     belongs_to,
     check_project,
+    item_folder,
     project_dir,
     project_of_folder,
     project_paths,
@@ -65,6 +66,7 @@ from keel.store import Workspace
 from keel.toolspec import ToolSpec, load_specs
 
 __all__ = ["Audit", "ToolError", "ToolSpec", "Toolbox", "item_view", "load_specs"]
+from keel.verification import COMMIT, RESULT
 from keel.work import (
     CLAIM_EXPIRES,
     CLAIMED_BY,
@@ -457,6 +459,22 @@ class Toolbox:
             changelog=args.get("changelog", True),
         )
         return item_view(item, collection)
+
+    def _tool_record_verification(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection = self.workspace.get_collection(args["collection"])
+        require_fields(collection, RESULT, COMMIT)
+        self._guard_claim(collection.id, args["id"], args)
+        item = self.workspace.get_item(collection.id, args["id"])
+        outcome = "pass" if args["passed"] else "fail"
+        summary = " ".join(str(args.get("summary", "")).split())
+        result = f"{outcome} {self.clock():%Y-%m-%d}" + (f" {summary}" if summary else "")
+        sha = head(item_folder(self.workspace, item))
+        fields = {**item.fields, RESULT: result}
+        if sha:
+            fields[COMMIT] = sha
+        else:
+            fields.pop(COMMIT, None)
+        return item_view(self.workspace.update_item(replace(item, fields=fields)), collection)
 
     def _tool_update_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])

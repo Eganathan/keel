@@ -22,8 +22,8 @@ class State:
 
 @dataclass(frozen=True)
 class Rule:
-    type: str  # "require_field" or "require_related"
-    field: str
+    type: str  # "require_field", "require_related" or "require_verified"
+    field: str = ""  # not used by require_verified
     collection: str | None = None
     message: str = ""
 
@@ -32,6 +32,11 @@ class Rule:
             return self.message
         if self.type == "require_field":
             return f"field {self.field} must be set"
+        if self.type == "require_verified":
+            return (
+                "a passing verification at the current commit is needed first: run `keel verify`, or "
+                "record the result with record_verification"
+            )
         return f"an item in {self.collection} must have {self.field} pointing at this item"
 
 
@@ -65,7 +70,9 @@ class Workflow:
                     m["from"],
                     m["to"],
                     tuple(
-                        Rule(r["type"], r["field"], r.get("collection"), r.get("message", ""))
+                        Rule(
+                            r["type"], r.get("field", ""), r.get("collection"), r.get("message", "")
+                        )
                         for r in m.get("rules", [])
                     ),
                 )
@@ -75,7 +82,9 @@ class Workflow:
 
     def to_document(self) -> dict[str, Any]:
         def rule_doc(rule: Rule) -> dict[str, Any]:
-            doc: dict[str, Any] = {"type": rule.type, "field": rule.field}
+            doc: dict[str, Any] = {"type": rule.type}
+            if rule.field:
+                doc["field"] = rule.field
             if rule.collection:
                 doc["collection"] = rule.collection
             if rule.message:

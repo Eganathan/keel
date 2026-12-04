@@ -4,25 +4,57 @@
   "title": "Workflow",
   "description": "The states an item of a collection moves through, the allowed moves between them, and the rules a move must satisfy. A team's process (for example a Definition of Done) is data here, not code.",
   "type": "object",
-  "required": ["schema_version", "id", "title", "description", "states"],
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "description",
+    "states"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "const": 0 },
-    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "title": { "type": "string", "minLength": 1 },
-    "description": { "type": "string", "minLength": 1 },
+    "schema_version": {
+      "const": 0
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
     "states": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["id", "title"],
+        "required": [
+          "id",
+          "title"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-          "title": { "type": "string", "minLength": 1 },
-          "initial": { "type": "boolean", "default": false },
-          "final": { "type": "boolean", "default": false }
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "initial": {
+            "type": "boolean",
+            "default": false
+          },
+          "final": {
+            "type": "boolean",
+            "default": false
+          }
         }
       }
     },
@@ -30,7 +62,10 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["from", "to"],
+        "required": [
+          "from",
+          "to"
+        ],
         "additionalProperties": false,
         "properties": {
           "from": {
@@ -38,8 +73,16 @@
             "pattern": "^(\\*|[a-z0-9][a-z0-9-]*)$",
             "description": "A state id, or * for any state."
           },
-          "to": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-          "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } }
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/rule"
+            }
+          }
         }
       }
     }
@@ -50,24 +93,64 @@
         {
           "description": "The item must have this field set (non-empty).",
           "type": "object",
-          "required": ["type", "field"],
+          "required": [
+            "type",
+            "field"
+          ],
           "additionalProperties": false,
           "properties": {
-            "type": { "const": "require_field" },
-            "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-            "message": { "type": "string" }
+            "type": {
+              "const": "require_field"
+            },
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "message": {
+              "type": "string"
+            }
           }
         },
         {
           "description": "An item in another collection must point at this item: its field holds this item's id.",
           "type": "object",
-          "required": ["type", "collection", "field"],
+          "required": [
+            "type",
+            "collection",
+            "field"
+          ],
           "additionalProperties": false,
           "properties": {
-            "type": { "const": "require_related" },
-            "collection": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-            "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-            "message": { "type": "string" }
+            "type": {
+              "const": "require_related"
+            },
+            "collection": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            },
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "The item must carry a passing verification recorded at the commit the code is at now (see record_verification and `keel verify`). With no git repository, a passing result is enough.",
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "require_verified"
+            },
+            "message": {
+              "type": "string"
+            }
           }
         }
       ]

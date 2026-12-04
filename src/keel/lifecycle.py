@@ -17,7 +17,7 @@ from dataclasses import replace
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitinfo import head
 from keel.model import Collection, Item
-from keel.projects import project_dir, project_paths
+from keel.projects import item_folder
 from keel.store import Workspace
 from keel.work import CLAIM_EXPIRES, CLAIMED_BY, claimed, released, require_fields
 from keel.workflow import Workflow
@@ -105,10 +105,8 @@ def last_note(item: Item) -> str | None:
 
 
 def _commit(workspace: Workspace, item: Item) -> str | None:
-    """The short HEAD of the item's project folder when that is a git repository (else of the workspace's own)."""
-    base = project_dir(workspace)
-    folder = project_paths(workspace).get(str(item.fields.get("project") or ""))
-    return head(base / folder) if folder else head(base)
+    """The short HEAD of the repository that holds the item's work, when there is one."""
+    return head(item_folder(workspace, item))
 
 
 def _changelog_row(

@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -48,6 +49,7 @@ from keel.importers import (
 from keel.model import Collection
 from keel.output import FORMATS, group_rows, project, render
 from keel.presets import install_command_center, install_tracker
+from keel.projects import item_folder
 from keel.secrets import SecretRef
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
@@ -155,6 +157,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with the preset: a todo needs a changelog entry to reach testing",
     )
+    init.add_argument(
+        "--verify",
+        action="store_true",
+        help="with the preset: moving to testing needs a passing verification at the current commit",
+    )
 
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
     commands.add_parser("collections", parents=[common, readable], help="list the collections")
@@ -247,6 +254,11 @@ def build_parser() -> argparse.ArgumentParser:
     preset.add_argument("name", choices=["tracker", "command-center"])
     preset.add_argument(
         "--dod", action="store_true", help="tracker: require a changelog entry before testing"
+    )
+    preset.add_argument(
+        "--verify",
+        action="store_true",
+        help="require a passing verification at the current commit before testing",
     )
 
     connect = commands.add_parser(
@@ -425,6 +437,23 @@ def build_parser() -> argparse.ArgumentParser:
     finish.add_argument("--no-changelog", action="store_true", help="do not write a changelog row")
     finish.add_argument("--force", action="store_true", help="although someone else holds a claim")
 
+    check = commands.add_parser(
+        "verify",
+        parents=[common, readable],
+        help="run an item's verify command (people only) and record whether it passed",
+        description="Runs the command in the item's verify field, in the item's project folder, and records the "
+        "result and the commit on the item, so a move that requires verification can go ahead. Only a person at a "
+        "terminal can run it: no tool does, because the command is data an agent could have written. An agent "
+        "that ran its own tests records the outcome with the record_verification tool instead.",
+    )
+    check.add_argument("collection")
+    check.add_argument("id")
+    check.add_argument(
+        "--yes", action="store_true", help="run without asking (required outside a terminal)"
+    )
+    check.add_argument(
+        "--timeout", type=int, default=600, help="seconds before the command is stopped"
+    )
     verified = commands.add_parser(
         "mark-verified",
         parents=[common, readable],
@@ -752,9 +781,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
     name = args.name or folder.name
     workspace = Workspace.init(path, name)
     if args.preset == "tracker":
-        install_tracker(workspace, definition_of_done=args.dod)
+        install_tracker(workspace, definition_of_done=args.dod, require_verification=args.verify)
     elif args.preset == "command-center":
-        install_command_center(workspace, definition_of_done=args.dod)
+        install_command_center(
+            workspace, definition_of_done=args.dod, require_verification=args.verify
+        )
     suffix = f" with the {args.preset} preset" if args.preset else ""
     print(f"created workspace {name!r} in {path}{suffix}")
     return 0
@@ -941,7 +972,7 @@ def _cmd_overflow(args: argparse.Namespace) -> int:
 def _cmd_preset(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     install = install_command_center if args.name == "command-center" else install_tracker
-    install(workspace, definition_of_done=args.dod)
+    install(workspace, definition_of_done=args.dod, require_verification=args.verify)
     print(f"preset {args.name} installed or updated in {workspace.root}")
     return 0
 
@@ -1230,6 +1261,50 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _cmd_verify(args: argparse.Namespace, workspace: Workspace, box: Toolbox) -> int:
+    collection = workspace.get_collection(workspace.resolve_collection(args.collection))
+    item = workspace.get_item(collection.id, args.id)
+    command = str(item.fields.get("verify") or "").strip()
+    if not command:
+        raise ValidationError(
+            f"{collection.id}/{item.id} has no verify command: set one with "
+            f'keel update {collection.id} {item.id} --field verify="..."'
+        )
+    folder = item_folder(workspace, item)
+    print(f"verify {collection.id}/{item.id}: {command}\n  in {folder}")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise ValidationError("verify runs a command, so outside a terminal it needs --yes")
+        if input("run it? type yes: ").strip().lower() != "yes":
+            print("not run")
+            return 1
+    try:
+        done = subprocess.run(  # noqa: S602 - the command is the person's own, shown and confirmed above
+            command,
+            shell=True,
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            timeout=args.timeout,
+            check=False,
+        )
+        code, output = done.returncode, (done.stdout + done.stderr)
+    except subprocess.TimeoutExpired:
+        code, output = 124, f"timed out after {args.timeout} seconds"
+    tail = "\n".join(output.strip().splitlines()[-15:])
+    if tail:
+        print(tail)
+    passed = code == 0
+    box.call(
+        "record_verification",
+        {"collection": collection.id, "id": item.id, "passed": passed, "summary": f"exit {code}"},
+    )
+    print(
+        f"{'passed' if passed else 'failed'} (exit {code}); recorded on {collection.id}/{item.id}"
+    )
+    return 0 if passed else 1
+
+
 def _cmd_update_agent(args: argparse.Namespace) -> int:
     results = update_assets(_agent_project(args), force=args.force, dry_run=args.dry_run)
     project = _agent_project(args)
@@ -1416,6 +1491,8 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         if args.command == "claim" and args.minutes:
             params["minutes"] = args.minutes
         _emit(box.call(f"{args.command}_item", params), args.json, _item_lines)
+    elif args.command == "verify":
+        return _cmd_verify(args, workspace, box)
     elif args.command == "mark-verified":
         data = box.call("mark_verified", {"collection": args.collection, "id": args.id})
         _emit(data, args.json, _item_lines)

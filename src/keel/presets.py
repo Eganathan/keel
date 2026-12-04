@@ -10,7 +10,11 @@ from keel.work import WORK_FIELDS
 from keel.workflow import ANY, Move, Rule, State, Workflow
 
 
-def _todo_workflow(definition_of_done: bool) -> Workflow:
+def _verified_rule(require_verification: bool) -> tuple[Rule, ...]:
+    return (Rule("require_verified"),) if require_verification else ()
+
+
+def _todo_workflow(definition_of_done: bool, require_verification: bool = False) -> Workflow:
     to_testing_rules = (
         (
             Rule(
@@ -22,7 +26,7 @@ def _todo_workflow(definition_of_done: bool) -> Workflow:
         )
         if definition_of_done
         else ()
-    )
+    ) + _verified_rule(require_verification)
     return Workflow(
         id="todo",
         title="Todo",
@@ -78,16 +82,19 @@ RELEASE_WORKFLOW = Workflow(
 )
 
 
-def install_tracker(workspace: Workspace, *, definition_of_done: bool = False) -> None:
+def install_tracker(
+    workspace: Workspace, *, definition_of_done: bool = False, require_verification: bool = False
+) -> None:
     """Todos, RCAs, releases and a changelog, each with a workflow, plus projects and docs.
 
     With `definition_of_done`, moving a todo to testing needs a changelog entry whose `todo` field names it.
+    With `require_verification`, it also needs a passing verification at the current commit.
     Running it again is safe: existing workflows and collections are kept, and a collection only gains the
     preset's fields it does not have yet (nothing is changed or removed).
     """
     _install(
         workspace,
-        (_todo_workflow(definition_of_done), RCA_WORKFLOW, RELEASE_WORKFLOW),
+        (_todo_workflow(definition_of_done, require_verification), RCA_WORKFLOW, RELEASE_WORKFLOW),
         _tracker_collections(),
     )
 
@@ -192,7 +199,7 @@ WORK_STATES = (
 _OPEN = ("planning", "ready-for-implementation", "implementation", "testing", "ready")
 
 
-def _work_workflow(definition_of_done: bool) -> Workflow:
+def _work_workflow(definition_of_done: bool, require_verification: bool = False) -> Workflow:
     to_testing_rules = (
         (
             Rule(
@@ -204,7 +211,7 @@ def _work_workflow(definition_of_done: bool) -> Workflow:
         )
         if definition_of_done
         else ()
-    )
+    ) + _verified_rule(require_verification)
     moves = [
         Move("planning", "ready-for-implementation"),
         Move("ready-for-implementation", "implementation"),
@@ -301,7 +308,9 @@ def _command_center_collections() -> tuple[Collection, ...]:
     return (now, todos, changelog, *(base[i] for i in ordered if i not in {"todos"}))
 
 
-def install_command_center(workspace: Workspace, *, definition_of_done: bool = False) -> None:
+def install_command_center(
+    workspace: Workspace, *, definition_of_done: bool = False, require_verification: bool = False
+) -> None:
     """Backlog, Now (work by stage), a changelog with statuses, RCAs, releases, projects and docs.
 
     With `definition_of_done`, work cannot move to testing before a changelog row names it in `entry`.
@@ -311,7 +320,7 @@ def install_command_center(workspace: Workspace, *, definition_of_done: bool = F
     _install(
         workspace,
         (
-            _work_workflow(definition_of_done),
+            _work_workflow(definition_of_done, require_verification),
             _changelog_workflow(),
             _todo_workflow(False),
             RCA_WORKFLOW,

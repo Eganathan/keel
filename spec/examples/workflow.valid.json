@@ -4,13 +4,30 @@
   "title": "Todo",
   "description": "open, in progress, testing, done. Moving to testing needs a changelog entry that points at the todo.",
   "states": [
-    { "id": "open", "title": "Open", "initial": true },
-    { "id": "in-progress", "title": "In progress" },
-    { "id": "testing", "title": "Testing" },
-    { "id": "done", "title": "Done", "final": true }
+    {
+      "id": "open",
+      "title": "Open",
+      "initial": true
+    },
+    {
+      "id": "in-progress",
+      "title": "In progress"
+    },
+    {
+      "id": "testing",
+      "title": "Testing"
+    },
+    {
+      "id": "done",
+      "title": "Done",
+      "final": true
+    }
   ],
   "moves": [
-    { "from": "open", "to": "in-progress" },
+    {
+      "from": "open",
+      "to": "in-progress"
+    },
     {
       "from": "in-progress",
       "to": "testing",
@@ -23,8 +40,23 @@
         }
       ]
     },
-    { "from": "testing", "to": "done" },
-    { "from": "testing", "to": "in-progress" },
-    { "from": "done", "to": "open" }
+    {
+      "from": "testing",
+      "to": "done"
+    },
+    {
+      "from": "testing",
+      "to": "done",
+      "rules": [
+        {
+          "type": "require_verified",
+          "message": "verify the work first: keel verify, or record_verification"
+        }
+      ]
+    },
+    {
+      "from": "done",
+      "to": "open"
+    }
   ]
 }

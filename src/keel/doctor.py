@@ -162,6 +162,19 @@ def _check_workflow_rules(
 ) -> None:
     for workflow in workflows.values():
         path = run.root / "workflows" / f"{workflow.id}.json"
+        if any(r.type == "require_verified" for m in workflow.moves for r in m.rules):
+            for collection in collections.values():
+                names = {f.name for f in collection.fields}
+                if (
+                    collection.workflow == workflow.id
+                    and not {"verify_result", "verified_commit"} <= names
+                ):
+                    run.error(
+                        "inconsistent",
+                        path,
+                        f"the workflow requires verification, but collection {collection.id} does not define "
+                        "verify_result and verified_commit (keel upgrade adds them to the work collections)",
+                    )
         for move in workflow.moves:
             for rule in move.rules:
                 if rule.type != "require_related" or rule.collection is None:

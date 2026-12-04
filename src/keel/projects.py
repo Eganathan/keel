@@ -8,10 +8,15 @@ inside the project's folder (so a doc under `android/` belongs to the android pr
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from keel.errors import NotFoundError
 from keel.model import Item
-from keel.store import Workspace
+
+if (
+    TYPE_CHECKING
+):  # the store uses this module, so it is only named here, never imported at run time
+    from keel.store import Workspace
 
 PROJECTS = "projects"
 
@@ -82,3 +87,10 @@ def is_assigned(item: Item, paths: dict[str, str]) -> bool:
     if item.collection == PROJECTS or item.fields.get("project"):
         return True
     return bool(item.path and any(_under(item.path, folder) for folder in paths.values()))
+
+
+def item_folder(workspace: Workspace, item: Item) -> Path:
+    """The folder whose repository holds an item's work: its project's folder, else the workspace's own."""
+    base = project_dir(workspace)
+    folder = project_paths(workspace).get(str(item.fields.get("project") or ""))
+    return base / folder if folder else base

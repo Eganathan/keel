@@ -16,10 +16,17 @@ from keel.errors import NotFoundError
 from keel.flow import overflow
 from keel.freshness import DOCS, stale_docs
 from keel.gitinfo import git_state
-from keel.gitlinks import activity, describe, item_folder
+from keel.gitlinks import activity, describe
 from keel.lifecycle import last_note
 from keel.model import Collection, Item
-from keel.projects import belongs_to, is_assigned, project_dir, project_ids, project_paths
+from keel.projects import (
+    belongs_to,
+    is_assigned,
+    item_folder,
+    project_dir,
+    project_ids,
+    project_paths,
+)
 from keel.store import Workspace
 from keel.work import live_claim
 from keel.workflow import Workflow
