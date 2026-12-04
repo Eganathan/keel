@@ -6,6 +6,16 @@ Keel keeps the todos, bugs, releases, docs and rules of all your projects in one
 
 > **Status: alpha (0.1.0a2), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is an early alpha: data formats may still change between alphas (`keel upgrade` brings a workspace forward and backs it up first), and some features are missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
 
+## A look at it
+
+The web page (`keel ui`) runs on your machine and shows the same data your agent works with. These screens use made-up data.
+
+![The Keel home page: pinned quick links, projects and collections in the sidebar, and what is in flight across four projects](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/home.png)
+
+| Board | Connectors | Modes |
+|---|---|---|
+| ![A board of the backlog: open, in progress, testing and done](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/board.png) | ![A verified Telegram bot and a guided setup for each kind of connector](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/connectors.png) | ![Built-in ways of working for your agents: plan, review, audit and more](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/modes.png) |
+
 ## Why
 
 - **The agent starts from zero.** Every session it re-reads files to guess what is going on, or asks you to explain again. Keel gives it a short briefing instead: what is in flight, what is blocked, what waits on you, which docs went stale.

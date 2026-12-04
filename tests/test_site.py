@@ -55,3 +55,22 @@ def test_the_page_names_no_employer_or_private_project() -> None:
     for path in [*SITE.glob("src/*.html"), *SITE.glob("src/partials/*.html"), SITE / "README.md"]:
         text = path.read_text(encoding="utf-8").lower()
         assert "zoho" not in text and "ammasamrith" not in text, path.name
+
+
+def test_every_screenshot_the_site_and_the_readme_show_exists() -> None:
+    """A moved or missing image would leave a broken picture on the landing page and on PyPI."""
+    page = (SITE / "src" / "index.html").read_text(encoding="utf-8")
+    used = set(re.findall(r'src="(img/[^"]+)"', page))
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    prefix = "https://raw.githubusercontent.com/Eganathan/keel/main/"
+    used |= {
+        f"img/{Path(u).name}"
+        for u in re.findall(rf"\(({re.escape(prefix)}site/src/img/[^)]+)\)", readme)
+    }
+    assert used, "the page shows no screenshots"
+    missing = sorted(name for name in used if not (SITE / "src" / name).is_file())
+    assert not missing, f"missing screenshots: {missing} (run scripts/screenshots.py)"
+    page_alts = re.findall(r"<img [^>]*>", page)
+    assert page_alts and all('alt="' in tag and 'alt=""' not in tag for tag in page_alts), (
+        "every picture needs a description"
+    )
