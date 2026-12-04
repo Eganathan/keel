@@ -47,6 +47,7 @@ function renderNav(key) {
     `<h4>Keel</h4>` +
     link("#/import", "Import", "", key === "import") +
     link("#/connectors", "Connectors", "", key === "connectors") +
+    link("#/modes", "Modes", "", key === "modes") +
     link("#/reports", "Reports", "", key === "reports") +
     link("#/setup", "Setup", "", key === "setup") +
     link("#/help", "Help", "", key === "help");
@@ -1028,6 +1029,7 @@ async function route() {
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();
     else if (parts[0] === "reports") await pageReports();
+    else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
     else if (parts[0] === "help") await pageHelp(parts[1]);

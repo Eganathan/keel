@@ -54,6 +54,7 @@ from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
+from keel.ui import modes_api
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
@@ -791,6 +792,9 @@ POST_ROUTES = {
     "/api/projects/track": api_projects_track,
     "/api/projects/untrack": api_projects_untrack,
 }
+
+GET_ROUTES.update(modes_api.GET)
+POST_ROUTES.update(modes_api.POST)
 
 
 NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>

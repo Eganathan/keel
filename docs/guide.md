@@ -216,7 +216,34 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The thirty-three tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `get_history`, `setup_status`, `init_workspace`, `apply_setup`, `draft_feedback`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`.
+The thirty-six tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `get_history`, `setup_status`, `init_workspace`, `apply_setup`, `draft_feedback`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`, `list_modes`, `get_mode`, `draft_mode`.
+
+## Modes (ways of working)
+
+A **mode** is a named way of working an agent follows: plan, design, dev, review, audit, release, debug. It is a Markdown file with a short frontmatter and the instructions as the body:
+
+```
+---
+title: Review
+description: Review a change for correctness, tests, security, readability and scope
+tier: read            # optional: the most an agent may do (read or write)
+tools: briefing, search   # optional: or name the Keel tools it may use
+context: docs         # optional: a collection, or collection/id, to load with the mode
+rules:                # optional
+  - Do not edit files; report findings with where and why.
+---
+1. Correctness: ...
+```
+
+**Your file wins, and Keel only rewrites what it generated.**
+
+- The built-in modes live in Keel itself, so a new release improves them with nothing to overwrite. They are common-practice starting points (for example review checks correctness, tests, security, readability and scope; audit is read-only; plan analyses, asks only what is really yours to decide, writes a brief plan and waits for approval), not a certified standard. Nothing is copied into your project until you ask.
+- Your modes are files in `.keel/modes/<id>.md`. Keel never rewrites or deletes them, and a file with a built-in's id replaces that built-in. `keel modes new standup` starts one; `keel modes fork review` copies a built-in and records what it was based on, so `keel modes diff review` can show what the built-in changed since. Keep yours or adopt the new one (on the Modes page); adopting keeps your old file in `.keel/modes/.history/`.
+- A mode can only **narrow** what an agent does. `tier: read` allows only the read tools (and, in the Claude Code command, removes the editing tools); `tools:` names exactly which Keel tools. It never grants anything.
+- **One definition, three outputs.** `keel modes sync` previews and `--write` generates: Claude Code commands in `.claude/commands/<id>.md` (type `/review`), a short list of the modes in `AGENTS.md` (between its own markers), and, with no files at all, one MCP prompt per mode (`mode-review`) from `keel mcp`. Generated files are stamped like the other agent files: `keel upgrade` and `keel update-agent` refresh the ones Keel wrote, keep one you edited by hand (edit the mode instead), and skip a file you wrote yourself under the same name. Nothing is ever deleted.
+- **Agents can propose, not decide.** The `list_modes` and `get_mode` tools read modes (`get_mode` resolves the mode's context to a token budget). `draft_mode` stores a proposal in `.keel/modes/.drafts/`, inactive; you approve, edit or reject it on the **Modes** page of `keel ui` (or `keel modes approve ID`). Approving over a file of yours keeps the old one in `.history/`. A declined or approved draft is moved aside, not deleted.
+
+Honest limits: Claude Code's command frontmatter only has `disallowed-tools` to restrict (its `allowed-tools` pre-approves, which would widen, so Keel never writes it); the other outputs state the limits in words, which an agent follows but nothing enforces. Keel does not yet enforce a mode on the server.
 
 ## Work by stage, and the changelog (the command-center preset)
 
@@ -264,6 +291,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel claim <collection> <id> [--minutes N] [--force]` / `keel release <collection> <id>` | claim an item so no one else works on it (default four hours); someone else's update or move is refused, naming the holder, unless `--force`. Set `KEEL_ACTOR` to name a session |
 | `keel upgrade [--dry-run] [--undo] [--force]` | after installing a newer Keel: back up the workspace, apply data migrations (all or nothing), refresh the agent files, run the doctor. `--undo` restores the backup |
 | `keel update-agent [--dry-run] [--force]` | refresh the skills and AGENTS.md block Keel wrote when they are out of date; a file you edited is kept unless `--force` |
+| `keel modes [new ID \| fork ID \| diff ID \| sync [--write] \| approve ID \| reject ID \| none]` | ways of working (plan, review, audit ...): list them, make or fork one, see what a built-in changed since you forked it, preview and generate the Claude Code commands and AGENTS.md section. See [Modes](#modes-ways-of-working) |
 | `keel agent-guide` | read: a one-page guide for an AI agent (collections, states, commands, JSON shapes, common tasks), generated from the workspace |
 | `keel schema [collection]` | read: fields, states, allowed moves and an `add` example for a collection |
 | `keel add` / `keel update <collection> <id> [--title T] [--description D] [--field N=V] [--tag T] [--parent P \| --clear-parent]` / `keel move <collection> <id> <state> [--through]` / `keel mark-verified <collection> <id>` | write; the same checks as the agent's tools. `update` changes only what you give (`--tag` replaces all tags); the state changes only through `move` |
