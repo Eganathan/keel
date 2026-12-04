@@ -50,4 +50,6 @@ The script renders the header and footer the way Command Center's own sync does 
 
 ## Publishing
 
-The domain and hosting are handled outside this repository. Serve the contents of `dist/` from any static host at `keel.eknath.dev`; the pages use relative links and need no server rules. After a release, update the "Where it stands" lists in `src/index.html` and run `npm run docs`.
+`.github/workflows/site.yml` builds `site/` and deploys `site/dist` to GitHub Pages on every push to `main` that touches `site/` (and by hand with "Run workflow"). In the repository settings set **Pages > Source** to "GitHub Actions", and set the custom domain there (`keel.eknath.dev`); the same way the other sites are configured. Nothing in this repository names the domain except the page's canonical links.
+
+After a release, update the "Where it stands" lists in `src/index.html` and run `npm run docs`.
