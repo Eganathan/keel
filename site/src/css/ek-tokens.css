@@ -1,0 +1,93 @@
+/* Generated from Command Center shared/site-theme. Run npm run theme:sync there. */
+/* Self-hosted variable fonts (latin). One file per family covers every weight, so there are no third-party font requests. */
+@font-face { font-family: "DM Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("../fonts/dmsans-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Manrope"; font-style: normal; font-weight: 400 800; font-display: swap; src: url("../fonts/manrope-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+:root {
+  color-scheme: light;
+  --ek-page-background: linear-gradient(var(--ek-bg), var(--ek-bg));
+  --ek-font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ek-font-display: Manrope, "DM Sans", sans-serif;
+  /* Type scale shared by every eknath.dev site. Values mirror ek-theme.css; use these instead of ad-hoc pixel sizes. */
+  --ek-fs-micro: 10px;
+  --ek-fs-label: 11px;
+  --ek-fs-meta: 12px;
+  --ek-fs-small: 13px;
+  --ek-fs-body: 15px;
+  --ek-fs-h4: 16px;
+  --ek-fs-h3: 18px;
+  --ek-fs-h2-section: 20px;
+  --ek-fs-h2: 24px;
+  --ek-fs-h1-prose: 30px;
+  --ek-fs-h1-article: clamp(29px, 3.5vw, 44px);
+  --ek-lh-body: 1.7;
+  --ek-lh-prose: 1.9;
+  --ek-bg: #f5f7fa;
+  --ek-bg-end: #eef2f8;
+  --ek-panel: #ffffff;
+  --ek-panel-solid: #ffffff;
+  --ek-text: #172033;
+  --ek-muted: #667085;
+  --ek-accent: #315efb;
+  --ek-primary: #315efb;
+  --ek-button-fill: #315efb;
+  --ek-button-text: #ffffff;
+  --ek-secondary: #2447bd;
+  --ek-border: #dde3ec;
+  --ek-soft: #eef2f8;
+  --ek-code: #101827;
+  --ek-shadow: 0 10px 30px rgba(23, 32, 51, .04);
+  --ek-green: #4f6650;
+  --ek-amber: #90601d;
+  --ek-purple: #725d78;
+  /* Compatibility aliases for the shared shell and existing PHP site. */
+  --font-body: var(--ek-font-body);
+  --bg: var(--ek-bg);
+  --bg-end: var(--ek-bg-end);
+  --panel: var(--ek-panel);
+  --panel-solid: var(--ek-panel-solid);
+  --text: var(--ek-text);
+  --muted: var(--ek-muted);
+  --accent: var(--ek-accent);
+  --primary: var(--ek-primary);
+  --border: var(--ek-border);
+  --soft: var(--ek-soft);
+  --code: var(--ek-code);
+  --shadow: var(--ek-shadow);
+  --green: var(--ek-green);
+  --amber: var(--ek-amber);
+  --purple: var(--ek-purple);
+  --primary-color: var(--ek-primary);
+  --primary-2: var(--ek-panel-solid);
+  --secondary-color: var(--ek-secondary);
+  --background-color: var(--ek-bg);
+  --text-color: var(--ek-text);
+  --accent-color: var(--ek-accent);
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --ek-bg: #0d1422;
+  --ek-bg-end: #0d1422;
+  --ek-panel: #151f30;
+  --ek-panel-solid: #151f30;
+  --ek-text: #edf2fa;
+  --ek-muted: #a5b2c7;
+  --ek-accent: #9db8ff;
+  --ek-primary: #9db8ff;
+  --ek-button-fill: #3b5cdb;
+  --ek-button-text: #ffffff;
+  --ek-secondary: #b6caff;
+  --ek-border: #2c3a50;
+  --ek-soft: #1d2a3e;
+  --ek-code: #0b111d;
+  --ek-shadow: none;
+  --ek-green: #b1caa8;
+  --ek-amber: #dfc18b;
+  --ek-purple: #c3b2ca;
+}
+@media (max-width: 600px) {
+  :root {
+    --ek-fs-body: 14px;
+    --ek-fs-h3: 17px;
+    --ek-fs-h2: 21px;
+  }
+}

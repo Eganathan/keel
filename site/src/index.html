@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keel HQ · a shared memory and rulebook for you and your AI agents · Eknath</title>
+  <meta name="description" content="Keel keeps the todos, bugs, releases, docs and rules of all your projects in one hidden folder that you and your AI agents both use. Open source, local first, alpha.">
+  <link rel="canonical" href="https://keel.eknath.dev/">
+  <meta property="og:title" content="Keel HQ: a shared memory and rulebook for you and your AI agents">
+  <meta property="og:description" content="Your agent starts every session knowing what is in flight, and follows the rules you set. Open source, local first.">
+  <meta property="og:url" content="https://keel.eknath.dev/">
+<!--@head-->
+</head>
+<body>
+<!--@header-->
+<main id="main" class="shell keel">
+<!--@subnav-->
+
+  <!-- Hero -->
+  <section class="hero" id="top">
+    <p class="eyebrow">Keel HQ · open source · alpha</p>
+    <h1>A shared memory and rulebook for <span class="gradient-text">you and your AI agents</span>.</h1>
+    <p class="hero-description">Keep the todos, bugs, releases, docs and rules of all your projects in one hidden folder. Your agent starts every session already knowing what is in flight, follows the rules you set, and cannot do the risky things you have not allowed.</p>
+    <div class="actions">
+      <a class="cta" href="#start">Get started</a>
+      <a class="cta ghost" href="guide.html">Read the guide</a>
+      <a class="cta ghost" href="https://github.com/Eganathan/keel">View on GitHub ↗</a>
+    </div>
+    <div class="install" data-copy-source>
+      <code>uv tool install --prerelease allow "keelhq[mcp]"</code>
+      <button type="button" data-copy aria-label="Copy the install command">Copy</button>
+    </div>
+    <p class="hero-meta"><span>MIT licensed</span><span>Python 3.11+</span><span>Runs on your machine</span><span>Claude Code first, any MCP agent works</span></p>
+  </section>
+
+  <!-- The problem -->
+  <section id="problem" aria-labelledby="problem-h">
+    <div class="section-heading"><h2 id="problem-h">The problem</h2></div>
+    <p class="lead">AI agents are good at doing a task and bad at remembering your project. People are good at deciding and bad at keeping five tools in sync. Keel sits between them.</p>
+    <div class="grid three">
+      <article class="panel card">
+        <h3>The agent starts from zero</h3>
+        <p>Every session it re-reads files to guess what is going on, or asks you to explain again. What was half done yesterday, what is blocked, which doc went stale: it knows none of it.</p>
+      </article>
+      <article class="panel card">
+        <h3>Work is scattered</h3>
+        <p>Todos in one app, bugs in another, notes in Markdown, release steps in your head. Nothing is shared between you and the agent, so each keeps its own picture.</p>
+      </article>
+      <article class="panel card">
+        <h3>Nothing enforces how you work</h3>
+        <p>"Add a changelog entry before testing" lives in a wiki nobody reads. An agent can skip it, and often will, because nothing stopped it.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- The harness idea -->
+  <section id="harness" aria-labelledby="harness-h">
+    <div class="section-heading"><h2 id="harness-h">The idea: a small harness around your agent</h2></div>
+    <div class="split">
+      <div>
+        <p>A <strong>harness</strong> is everything around a model that turns it into a dependable worker: what it remembers, which tools it may use, which rules it follows, what it must ask you first, and how its work is recorded.</p>
+        <p>Keel is a small, open harness for project work. It is not an agent and it does not call a model. It is the place the agent <em>reads from</em>, <em>writes to</em> and <em>is held to</em>, and the same place you look at yourself.</p>
+        <ul class="ticks">
+          <li><strong>Memory</strong>: items, docs and notes in plain files you can read and commit.</li>
+          <li><strong>Tools</strong>: 33 MCP tools, split into read, write and outbound.</li>
+          <li><strong>Rules</strong>: workflows that refuse a move until its conditions hold.</li>
+          <li><strong>Permissions</strong>: no delete for agents, secrets only as references, previews before anything is sent.</li>
+          <li><strong>Record</strong>: every write is logged with who did it.</li>
+        </ul>
+      </div>
+      <figure class="panel diagram" id="how">
+        <svg viewBox="0 0 560 330" role="img" aria-labelledby="diagram-t diagram-d">
+          <title id="diagram-t">How Keel fits together</title>
+          <desc id="diagram-d">You, through the web page or terminal, and your agent, through MCP and a session hook, both go through Keel's core, which applies rules, checks, secret masking and an audit log, over a hidden folder of small JSON files.</desc>
+          <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="currentColor"/></marker></defs>
+          <g class="box"><rect x="10" y="20" width="170" height="70" rx="10"/><text x="95" y="50" class="t1">You</text><text x="95" y="70" class="t2">web page · terminal</text></g>
+          <g class="box"><rect x="380" y="20" width="170" height="70" rx="10"/><text x="465" y="50" class="t1">Your agent</text><text x="465" y="70" class="t2">Claude Code · MCP clients</text></g>
+          <g class="box core"><rect x="70" y="130" width="420" height="90" rx="12"/><text x="280" y="160" class="t1">Keel core</text><text x="280" y="184" class="t2">workflows and rules · checks · secret masking · audit</text><text x="280" y="204" class="t2">same code for the page, the terminal and the agent</text></g>
+          <g class="box"><rect x="70" y="260" width="420" height="56" rx="12"/><text x="280" y="284" class="t1">.keel/ · small files you commit</text><text x="280" y="304" class="t2">items · collections · workflows · docs · audit log (local only)</text></g>
+          <path class="line" d="M95 90 L95 130" marker-end="url(#arrow)"/>
+          <path class="line" d="M465 90 L465 130" marker-end="url(#arrow)"/>
+          <path class="line" d="M280 220 L280 260" marker-end="url(#arrow)"/>
+          <text x="108" y="116" class="t3">reads and writes</text>
+          <text x="452" y="116" class="t3" style="text-anchor:end">tools · briefing</text>
+        </svg>
+        <figcaption>Everything goes through one core, so the page, the terminal and the agent obey the same rules and leave the same trail.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- How it helps -->
+  <section id="helps" aria-labelledby="helps-h">
+    <div class="section-heading"><h2 id="helps-h">How it helps you</h2></div>
+    <p class="lead">Keel is for a person who works on several projects with an AI agent and is tired of being the glue between them. It takes over the remembering and the enforcing, and leaves the deciding to you.</p>
+    <div class="panel table-wrap">
+      <table class="compare">
+        <thead><tr><th scope="col">Without Keel</th><th scope="col">With Keel</th></tr></thead>
+        <tbody>
+          <tr><td>Every session you re-explain what is going on.</td><td>The agent opens with a briefing: what is in flight, what is blocked, what waits on you.</td></tr>
+          <tr><td>Half-done work is lost between sessions.</td><td><code>start</code>, <code>note</code> and <code>done</code> leave notes the next session resumes from.</td></tr>
+          <tr><td>You remind the agent of your rules, again.</td><td>A rule refuses the move until it holds, for example a changelog entry before testing.</td></tr>
+          <tr><td>Two sessions edit the same thing.</td><td>A claim on the item refuses the second one, and names who holds it.</td></tr>
+          <tr><td>Docs rot without anyone noticing.</td><td>The briefing flags a doc when the code it watches has changed.</td></tr>
+          <tr><td>Context is lost when you switch projects.</td><td>One workspace for every project, filtered to the one you are in.</td></tr>
+          <tr><td>You worry what the agent might delete or leak.</td><td>No delete tool, secrets only as references, a preview before anything is sent.</td></tr>
+          <tr><td>You cannot tell what the agent actually did.</td><td>Every write is logged with who did it, and <code>git diff .keel</code> shows the change.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">You decide what matters and approve what is risky. Keel remembers the state of every project, enforces the rules you wrote down, and records what happened.</p>
+  </section>
+
+  <!-- A day with Keel -->
+  <section id="day" aria-labelledby="day-h">
+    <div class="section-heading"><h2 id="day-h">A day with Keel</h2></div>
+    <ol class="timeline">
+      <li><h3>Morning: the session starts informed</h3><p>You open Claude Code in the folder that holds your projects. A session-start hook has already loaded a short briefing: two todos in progress on <code>android</code>, one doc gone stale on <code>server</code>, one item waiting on you. The agent did not have to look.</p></li>
+      <li><h3>You ask, it picks up the work</h3><p>"Take the login retry bug." It finds the item, claims it so another session does not collide, moves it to in progress and leaves a branch name. As it works it adds short notes, so tomorrow's session can resume without guessing.</p></li>
+      <li><h3>A rule stops a shortcut</h3><p>It tries to move the todo to testing. Keel refuses: <em>"add a changelog entry for this todo first."</em> The error says which rule failed and which moves are allowed, as data the agent can act on. It adds the entry and the move goes through.</p></li>
+      <li><h3>Docs stay true</h3><p>Code changed under a doc's watched paths, so the next briefing says the architecture doc is stale. The agent reads the git history, updates the Markdown and marks it verified at the current commit.</p></li>
+      <li><h3>Friday: a report, with you in control</h3><p>"Make a weekly status PDF and send it to the team channel." It renders the PDF, shows you a preview of the message, and sends only after you agree.</p></li>
+    </ol>
+  </section>
+
+  <!-- What is inside -->
+  <section id="inside" aria-labelledby="inside-h">
+    <div class="section-heading"><h2 id="inside-h">What is inside</h2></div>
+    <div class="grid three">
+      <article class="panel card"><h3>A workspace of small files</h3><p>One JSON file per item in a hidden <code>.keel/</code> folder, checked against published JSON Schemas. Review it like code, commit it, merge it. Todos, root-cause analyses, releases, a changelog, docs, links, projects, or any collection you define.</p></article>
+      <article class="panel card"><h3>Workflows with rules</h3><p>Each collection can have states and allowed moves. A move can require a field, a related changelog row, or a passing verification at the current commit. The rule lives in data, so you change it without touching code.</p></article>
+      <article class="panel card"><h3>Projects are folders</h3><p>Point Keel at a <code>projects/</code> folder and its subfolders become suggestions. You choose which to track, or switch on auto and a new folder is a project the moment it exists. Filters, the briefing and the agent all use the same list.</p></article>
+      <article class="panel card"><h3>A briefing that stays small</h3><p>Per project: what is in flight, what is open, what waits on you, who holds a claim, how far a branch is ahead. It fits a token budget, and a "changed since last session" mode shows only the difference.</p></article>
+      <article class="panel card"><h3>Setup an agent can drive</h3><p>One checklist feeds the agent, the terminal and the web page. Mode <strong>ask</strong>: the agent puts each decision to you. Mode <strong>auto</strong>: you said "just do it", so it applies the defaults and reports. Even from an empty folder, the agent can preview and create the workspace.</p></article>
+      <article class="panel card"><h3>A web page for looking around</h3><p>Run <code>keel ui</code>: a projects sidebar that filters everything, lists you can search, sort and bulk-move, a board with drag and drop, notes, Markdown docs, import, reports and connectors. It runs only on your machine.</p></article>
+      <article class="panel card"><h3>Work you can hand over</h3><p>Start, note and finish work in a way the next session can resume. Claims keep two agents off the same item. Verification records what passed at which commit, and only a person ever runs an item's own command.</p></article>
+      <article class="panel card"><h3>A doctor</h3><p>Checks every file, probes every read tool, warns about work that names an untracked project, a branch that merged while its item stayed open, or a stale agent file. Safe repairs come with an undo.</p></article>
+      <article class="panel card"><h3>Reports and messages</h3><p>PDF reports from Markdown using a browser you already have, and messages to Telegram, Cliq or email, with the secret kept as a reference and a preview before every send.</p></article>
+    </div>
+  </section>
+
+  <!-- Safety -->
+  <section id="safety" aria-labelledby="safety-h">
+    <div class="section-heading"><h2 id="safety-h">Safe by construction</h2></div>
+    <p class="lead">An agent with write access to your projects deserves boundaries you can state in one breath.</p>
+    <div class="grid two">
+      <article class="panel card"><h3>What an agent cannot do</h3>
+        <ul class="plain">
+          <li>Delete anything. There is no delete tool; retiring an item means moving it to a final state.</li>
+          <li>See a secret. Fields hold references like <code>env:NAME</code>; values are masked and scrubbed from every result and error.</li>
+          <li>Run commands from your data. A verification command only ever runs when a person types it.</li>
+          <li>Send a message without a preview, or write outside the hidden folder.</li>
+          <li>Quietly overwrite a claim. Another actor's claim is refused unless you force it.</li>
+        </ul></article>
+      <article class="panel card"><h3>What you get in return</h3>
+        <ul class="plain">
+          <li>Every write is logged with the actor, never with a value.</li>
+          <li><code>dry_run</code> on writes: find out if a change would pass, without making it.</li>
+          <li>Git is the undo. The workspace is plain files you commit, so <code>git diff .keel</code> shows what changed.</li>
+          <li>A workspace written by a newer Keel is refused, never written to.</li>
+          <li>Everything is local. Nothing leaves your machine except messages you approve.</li>
+        </ul></article>
+    </div>
+  </section>
+
+  <!-- Get started -->
+  <section id="start" aria-labelledby="start-h">
+    <div class="section-heading"><h2 id="start-h">Get started</h2></div>
+    <div class="grid two">
+      <article class="panel card">
+        <h3>Let your agent set it up</h3>
+        <p>In the folder that holds your projects:</p>
+        <div class="prose"><pre><code>uv tool install --prerelease allow "keelhq[mcp]"
+keel init-agent --write mcp</code></pre></div>
+        <p>Start Claude Code there and say <em>"set up Keel here"</em>. It shows you what it would create (the collections, the project folders it found) and creates the workspace only when you agree. Then it asks which folders to track. Say "just do it" and it decides and reports, never moving your folders.</p>
+      </article>
+      <article class="panel card">
+        <h3>Or do it from a terminal</h3>
+        <p>The same steps, by hand:</p>
+        <div class="prose"><pre><code>cd ~/work
+keel init --preset command-center
+keel projects --root projects
+keel projects --track android ios
+keel init-agent --write all
+keel ui</code></pre></div>
+        <p>Then ask your agent: <em>"What is open in this project?"</em> The first time it offers to read each project and write short docs (structure, architecture, conventions, commands). After that every session starts with the briefing.</p>
+      </article>
+    </div>
+    <p class="note">Requirements: Python 3.11+ and <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>. Optional: <code>git</code> for stale-doc checks, a Chromium-based browser for PDF reports, Claude Code or any MCP-capable agent.</p>
+  </section>
+
+  <!-- Upgrades -->
+  <section id="upgrades" aria-labelledby="upgrades-h">
+    <div class="section-heading"><h2 id="upgrades-h">Upgrades stay smooth</h2></div>
+    <div class="split">
+      <div>
+        <p>You will keep a workspace for years, so a release may never strand it. After installing a newer Keel, one command does the rest:</p>
+        <div class="prose"><pre><code>keel upgrade</code></pre></div>
+        <p>It backs up the workspace, applies any data migration all-or-nothing, refreshes the agent files Keel wrote (and keeps any you edited), and runs the doctor. <code>--dry-run</code> previews it and <code>--undo</code> restores it.</p>
+      </div>
+      <ul class="ticks">
+        <li>Generated files carry a version stamp, so Keel tells its own text from your edits.</li>
+        <li>Every release ships a fixture workspace that the tests open, upgrade and probe.</li>
+        <li>The briefing tells you once what changed (<code>keel whats-new</code> any time).</li>
+        <li>New optional settings are written only when you ask, so older versions keep reading your workspace.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- Status -->
+  <section id="status" aria-labelledby="status-h">
+    <div class="section-heading"><h2 id="status-h">Where it stands</h2></div>
+    <p class="lead">Keel is an <strong>alpha</strong>. It is tested and I use it on my own projects, but data formats may still change between alphas (the upgrade command exists for exactly that). Good for trying on a real project; not yet for depending on.</p>
+    <div class="grid two">
+      <article class="panel card"><h3>Built</h3>
+        <ul class="plain">
+          <li>The data layer, workflows and rules, projects as folders</li>
+          <li>A 33-tool MCP server, the CLI and the local web page</li>
+          <li>Session-start briefing with a token budget and a delta mode</li>
+          <li>Claims, hand-over notes, git links and verification</li>
+          <li>Agent-led setup, upgrades, a doctor, reports and messages</li>
+          <li><code>keel feedback</code> to report a problem on the repository</li>
+        </ul></article>
+      <article class="panel card"><h3>Not yet</h3>
+        <ul class="plain">
+          <li>Inbound messages (replying in Telegram to drive a session)</li>
+          <li>Plugins, and sprints with carry-over</li>
+          <li>Editing a collection's fields from the web page</li>
+          <li>A session hook for agents other than Claude Code (they are told to call the briefing first)</li>
+          <li>A hosted, multi-user version with a full audit trail</li>
+        </ul></article>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" aria-labelledby="faq-h">
+    <div class="section-heading"><h2 id="faq-h">Questions</h2></div>
+    <div class="faq">
+      <details><summary>Is it a service? Where does my data live?</summary><p>No service. Everything is files in a hidden <code>.keel/</code> folder next to your projects, on your machine. Per-machine state (the audit log, connector settings, reports) lives in <code>.keel/local/</code>, which is git-ignored.</p></details>
+      <details><summary>Does it call an AI model?</summary><p>No. Keel has no model and no API key. It serves tools and files to the agent you already use; the agent does the thinking.</p></details>
+      <details><summary>Which agents work with it?</summary><p>Claude Code first: it gets the session-start hook, skills and MCP registration. Any agent that speaks MCP can use the tools, and Codex and others read the generated <code>AGENTS.md</code> block.</p></details>
+      <details><summary>What does "HQ" mean?</summary><p>The name of the control room: one place to see all your projects and what your agents are doing in them.</p></details>
+      <details><summary>How is this different from a todo app or an issue tracker?</summary><p>It is built for an agent as much as for you: a briefing sized for a model's context, tools with machine-readable errors, rules that refuse a bad move, and a record of who did what. It is also just files, so you keep it in git.</p></details>
+      <details><summary>What happens when I upgrade?</summary><p>Run <code>keel upgrade</code>. It backs up first, migrates if needed, refreshes the files Keel generated and keeps your edits. If something is wrong, <code>keel upgrade --undo</code> puts it back.</p></details>
+      <details><summary>Can I report a problem or an idea?</summary><p>Yes: <code>keel feedback add</code> checks for similar issues, shows exactly what would be sent, and files it only with <code>--submit</code>. It refuses text with secrets, emails or paths.</p></details>
+    </div>
+  </section>
+
+  <!-- Where to go next -->
+  <section id="next" aria-labelledby="next-h">
+    <div class="section-heading"><h2 id="next-h">Where to go next</h2></div>
+    <div class="grid three">
+      <article class="panel card"><h3><a href="guide.html">The guide</a></h3><p>Setup in ten minutes, one command center for many projects, onboarding, messages and reports, importing, your own categories, what an agent can and cannot do, every command, and working in parallel.</p></article>
+      <article class="panel card"><h3><a href="specs.html">The specs</a></h3><p>The schemas and the 33 tool definitions that <em>are</em> the product: the contract code is written against and tests enforce. The full tool catalogue is searchable.</p></article>
+      <article class="panel card"><h3><a href="https://github.com/Eganathan/keel">Source and changelog ↗</a></h3><p>The code, the issues, the <a href="https://github.com/Eganathan/keel/blob/main/CHANGELOG.md">changelog</a> of every release, and the design notes on why it is built the way it is.</p></article>
+    </div>
+  </section>
+
+  <section class="closing" aria-labelledby="closing-h">
+    <h2 id="closing-h">Try it on one project.</h2>
+    <p>It takes a few minutes, and everything it writes is a plain file you can read, commit or delete.</p>
+    <div class="actions">
+      <a class="cta" href="#start">Get started</a>
+      <a class="cta ghost" href="https://github.com/Eganathan/keel">Source and issues ↗</a>
+      <a class="cta ghost" href="https://pypi.org/project/keelhq/">PyPI ↗</a>
+    </div>
+  </section>
+</main>
+<!--@footer-->
+</body>
+</html>

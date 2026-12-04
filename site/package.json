@@ -1,0 +1,19 @@
+{
+  "name": "keel-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Keel landing page (keel.eknath.dev): a static site on the shared Eknath theme.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/build.mjs && python3 -m http.server 4320 --directory dist",
+    "sync": "node scripts/sync-theme.mjs",
+    "sync:check": "node scripts/sync-theme.mjs --check",
+    "check": "node --check scripts/build.mjs && node --check scripts/sync-theme.mjs && node --check src/js/app.js && node scripts/sync-theme.mjs --check && uv run python scripts/docs.py --check",
+    "docs": "uv run python scripts/docs.py",
+    "docs:check": "uv run python scripts/docs.py --check"
+  }
+}

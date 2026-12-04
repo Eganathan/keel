@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- A landing page for the project in `site/`: what Keel is, the harness idea, how it helps you, a day with Keel, the safety model, getting started, upgrades and an honest status, plus a Guide page generated from `docs/guide.md` and a Specs page generated from the schemas and tool definitions (every tool by tier, searchable). It builds with Node, reuses the shared Eknath theme through a sync script (`site/scripts/sync-theme.mjs`), and a test keeps the generated pages and the quoted tool count in step with the repository. The README now says how Keel helps you and points to the guide and the spec.
 ## [0.1.0a2] - 2026-12-04
 
 - An agent can set Keel up from nothing: `keel init-agent --write mcp` and `keel setup` now work in a folder with no workspace, and `keel mcp` started there serves the first-run tools instead of failing. `setup_status` says there is no workspace and what it found; `init_workspace` previews what it would create (the preset's collections, the project folders found, an optional `projects_root`) and creates it only when called again with identical arguments, writing nothing but the hidden `.keel` folder. The full tool set then appears in the same session. The previews and the creation are the user's to approve, the same pattern as `send_message`.

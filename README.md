@@ -32,6 +32,21 @@ A *harness* is everything around a model that turns it into a dependable worker:
 
 The web page, the terminal and the agent all go through the same core, so the same rules, secret masking and audit log apply to all three.
 
+## How it helps you
+
+Keel is for a person who works on several projects with an AI agent and is tired of being the glue between them. It takes over the remembering and the enforcing, and leaves the deciding to you.
+
+| Without Keel | With Keel |
+|---|---|
+| Every session you re-explain what is going on. | The agent opens with a briefing: what is in flight, what is blocked, what waits on you. |
+| Half-done work is lost between sessions. | `start`, `note` and `done` leave notes the next session resumes from. |
+| You remind the agent of your rules, again. | A rule refuses the move until it holds, for example a changelog entry before testing. |
+| Two sessions edit the same thing. | A claim on the item refuses the second one, and names who holds it. |
+| Docs rot without anyone noticing. | The briefing flags a doc when the code it watches has changed. |
+| Context is lost when you switch projects. | One workspace for every project, filtered to the one you are in. |
+| You worry what the agent might delete or leak. | No delete tool, secrets only as references, a preview before anything is sent. |
+| You cannot tell what the agent actually did. | Every write is logged with who did it, and `git diff .keel` shows the change. |
+
 ## What you get
 
 - **A workspace of small files.** One JSON file per item in a hidden `.keel/` folder, checked against published JSON Schemas. Review it like code, commit it, merge it. Todos, root-cause analyses, releases, a changelog, docs, links, projects, or any collection you define.
@@ -169,9 +184,10 @@ Everything, with options and examples, is in the [full guide](https://github.com
 
 ## Learn more
 
-- [Full guide and reference](https://github.com/Eganathan/keel/blob/main/docs/guide.md)
+- [**The guide**](https://github.com/Eganathan/keel/blob/main/docs/guide.md): setup in ten minutes, many projects from one place, onboarding, messages and reports, importing, your own categories, what an agent can and cannot do, every command.
+- [**The specification**](https://github.com/Eganathan/keel/blob/main/spec/README.md): Keel is written spec first. The JSON Schemas in [`spec/schemas/`](https://github.com/Eganathan/keel/tree/main/spec/schemas) define every document in a workspace, and the 33 tool definitions in [`spec/mcp/`](https://github.com/Eganathan/keel/tree/main/spec/mcp) are the files the MCP server registers its tools from. Contract tests check that code, examples and specs agree.
 - [Design, including parts not built yet](https://github.com/Eganathan/keel/blob/main/docs/design.md)
-- [The specification (schemas and tool definitions)](https://github.com/Eganathan/keel/blob/main/spec/README.md)
+- The [`site/`](https://github.com/Eganathan/keel/tree/main/site) folder builds the project's landing page, with the guide and a searchable tool catalogue.
 - [Contributing](https://github.com/Eganathan/keel/blob/main/CONTRIBUTING.md) and [security](https://github.com/Eganathan/keel/blob/main/SECURITY.md)
 - Found a problem or have an idea? `keel feedback add`, or [open an issue](https://github.com/Eganathan/keel/issues).
 
