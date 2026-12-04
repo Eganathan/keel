@@ -23,6 +23,7 @@ READ_TOOLS = {
     "get_item",
     "get_history",
     "setup_status",
+    "draft_feedback",
     "search",
     "doctor",
     "briefing",

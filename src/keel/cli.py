@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from keel import __version__
+from keel import __version__, feedback
 from keel.agents import (
     agents_md_block,
     plan_agent_files,
@@ -218,6 +218,37 @@ def build_parser() -> argparse.ArgumentParser:
         "whats-new", parents=[common, readable], help="what changed in Keel since a version"
     )
     news.add_argument("--since", help="a version (default: the one this machine last saw)")
+
+    feedback_cmd = commands.add_parser(
+        "feedback",
+        help="report a problem or an idea on the Keel repository, with a duplicate check (shows a dry run first)",
+    )
+    fb = feedback_cmd.add_subparsers(dest="feedback_command", required=True)
+    fb_search = fb.add_parser(
+        "search", parents=[common], help="look for issues like this one (open and closed)"
+    )
+    fb_search.add_argument("text", nargs="+")
+    fb_add = fb.add_parser(
+        "add",
+        parents=[common],
+        help="file an issue; shows what would be sent, and sends only with --submit",
+    )
+    fb_add.add_argument("--title", required=True)
+    body = fb_add.add_mutually_exclusive_group(required=True)
+    body.add_argument("--body")
+    body.add_argument("--body-file", help="read the body from a file, or - for standard input")
+    fb_add.add_argument("--label", choices=feedback.LABELS)
+    fb_add.add_argument(
+        "--comment", type=int, metavar="NUMBER", help="add this to an existing issue instead"
+    )
+    fb_add.add_argument("--force", action="store_true", help="file it even if similar issues exist")
+    fb_add.add_argument(
+        "--submit", action="store_true", help="actually send it (the default is a dry run)"
+    )
+    fb_repo = fb.add_parser(
+        "repo", parents=[common], help="show or set the repository reports go to"
+    )
+    fb_repo.add_argument("name", nargs="?", help="owner/name; 'default' clears it")
 
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
     commands.add_parser("collections", parents=[common, readable], help="list the collections")
@@ -1078,6 +1109,102 @@ def _cmd_whats_new(args: argparse.Namespace) -> int:
     return 0
 
 
+def _maybe_workspace(path: str | None) -> Workspace | None:
+    try:
+        return _resolve_workspace(path)
+    except KeelError:
+        return None  # feedback also works outside a workspace
+
+
+def _cmd_feedback(args: argparse.Namespace) -> int:
+    workspace = _maybe_workspace(args.workspace)
+    repo = feedback.repository(workspace.feedback_repo if workspace else None)
+    if args.feedback_command == "repo":
+        if args.name:
+            if workspace is None:
+                raise ValidationError("setting the repository needs a workspace")
+            workspace.set_feedback_repo(None if args.name == "default" else args.name)
+            repo = feedback.repository(workspace.feedback_repo)
+        print(f"reports go to {repo}")
+        return 0
+    if args.feedback_command == "search":
+        found = feedback.search(repo, " ".join(args.text))
+        if found is None:
+            print(
+                "could not search: install gh and sign in (gh auth login), or look at the issues in a browser"
+            )
+            print(f"https://github.com/{repo}/issues")
+            return 1
+        for match in found:
+            print(f"#{match.number}  [{match.state}]  {match.title}  {match.url}")
+        if not found:
+            print("no similar issues")
+        return 0
+    return _feedback_add(args, workspace, repo)
+
+
+def _feedback_add(args: argparse.Namespace, workspace: Workspace | None, repo: str) -> int:
+    body = (
+        sys.stdin.read()
+        if args.body_file == "-"
+        else (Path(args.body_file).read_text(encoding="utf-8") if args.body_file else args.body)
+    )
+    wrong = feedback.problems(
+        args.title, body, workspace_name=workspace.config["name"] if workspace else None
+    )
+    if wrong:
+        print("not sent. This report goes to a public repository, so:")
+        for reason in wrong:
+            print(f"  - {reason}")
+        return 1
+    if args.comment is None and not args.force:
+        similar = feedback.search(repo, args.title)
+        if similar:
+            print(
+                "similar issues exist; add to one with --comment NUMBER, or file anyway with --force:"
+            )
+            for match in similar:
+                print(f"  #{match.number}  [{match.state}]  {match.title}  {match.url}")
+            return 2
+        if similar is None:
+            print("(could not check for similar issues: gh is not available or not signed in)")
+    target = f"issue #{args.comment}" if args.comment else "a new issue"
+    print(f"{'Sending' if args.submit else 'Would send'} to {repo} as {target}:")
+    if not args.comment:
+        print(f"  title: {args.title}" + (f"   label: {args.label}" if args.label else ""))
+    print("\n".join(f"  | {line}" for line in body.splitlines()))
+    if not args.submit:
+        print("Nothing was sent. Add --submit to send it.")
+        return 0
+    if feedback.gh_ready():
+        url = (
+            feedback.comment(repo, args.comment, body)
+            if args.comment
+            else feedback.create(repo, args.title, body, args.label)
+        )
+        if workspace:
+            Audit(workspace.root / "local" / "audit.jsonl").record(
+                "feedback_filed", True, None, None, "cli"
+            )
+        print(url or "sent")
+        return 0
+    if args.comment:
+        print("gh is not available or not signed in; comment on the issue in a browser instead.")
+        return 1
+    link = feedback.prefilled_link(repo, args.title, body, args.label)
+    if workspace:
+        drafts = workspace.root / "local" / "feedback"
+        drafts.mkdir(parents=True, exist_ok=True)
+        saved = drafts / f"{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}.md"
+        saved.write_text(f"# {args.title}\n\n{body}\n", encoding="utf-8")
+        print(
+            f"gh is not available or not signed in; the draft is saved in {saved.relative_to(workspace.root.parent)}"
+        )
+    print("Open this link to file it yourself:")
+    print(link)
+    return 0
+
+
 def _cmd_retention(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     if args.days is not None:
@@ -1685,6 +1812,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "projects": _cmd_projects,
     "setup": _cmd_setup,
     "whats-new": _cmd_whats_new,
+    "feedback": _cmd_feedback,
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
     "update-agent": _cmd_update_agent,

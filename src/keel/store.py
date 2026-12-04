@@ -160,6 +160,21 @@ class Workspace:
         self.config = config
 
     @property
+    def feedback_repo(self) -> str | None:
+        repo = self.config.get("feedback_repo")
+        return str(repo) if repo else None
+
+    def set_feedback_repo(self, repo: str | None) -> None:
+        config = dict(self.config)
+        if repo is None:
+            config.pop("feedback_repo", None)
+        else:
+            config["feedback_repo"] = repo
+        validate("config", config)
+        _write_json(self.root / self.CONFIG, config)
+        self.config = config
+
+    @property
     def agent_setup(self) -> str:
         """`ask` (default): an agent asks the person before a setup decision; `auto`: it decides and reports."""
         return "auto" if self.config.get("agent_setup") == "auto" else "ask"

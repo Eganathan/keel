@@ -14,6 +14,7 @@ import datetime
 import hashlib
 import json
 import os
+import shlex
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -23,6 +24,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from keel import feedback
 from keel.batch import run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -370,6 +372,27 @@ class Toolbox:
             collection, item, actor=args.get("actor"), limit=args.get("limit", 20)
         )
         return {"entries": entries, "total": total, "truncated": total > len(entries)}
+
+    def _tool_draft_feedback(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Offline on purpose: only outbound tools leave the machine, so the duplicate search and the filing
+        belong to the command a person runs."""
+        title, body = args["title"], args["body"]
+        wrong = feedback.problems(title, body, workspace_name=self.workspace.config["name"])
+        command = f"keel feedback add --title {shlex.quote(title)} --body-file -" + (
+            f" --label {args['label']}" if args.get("label") else ""
+        )
+        return {
+            "repo": feedback.repository(self.workspace.feedback_repo),
+            "title": title,
+            "body": body,
+            "problems": wrong,
+            "next": "fix the problems first"
+            if wrong
+            else "show the draft to the user; only if they agree, they run the command with the body on standard "
+            "input (it looks for similar issues, shows a dry run, and sends only with --submit; "
+            "--comment NUMBER adds to an existing issue)",
+            "command": None if wrong else command,
+        }
 
     def _tool_setup_status(self, _: dict[str, Any]) -> dict[str, Any]:
         return setup_status(self.workspace)

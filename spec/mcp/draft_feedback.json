@@ -1,0 +1,38 @@
+{
+  "name": "draft_feedback",
+  "description": "Prepare a report about a Keel problem or idea for the Keel repository and check it, entirely on this machine. It refuses text with a secret, an email address, a path from this machine or the workspace's name. It never searches or files anything: show the draft to the user, and only if they agree, give them the command it returns; that command looks for similar issues first, shows a dry run, and sends only with --submit. Describe the problem in general terms; never include project data.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8000
+      },
+      "label": {
+        "enum": [
+          "bug",
+          "idea",
+          "docs"
+        ]
+      }
+    },
+    "required": [
+      "title",
+      "body"
+    ]
+  }
+}

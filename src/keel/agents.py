@@ -78,6 +78,9 @@ Rules:
 - If write tools are missing, the server runs read-only. Say so instead of editing files another way.
 - Send a message (`send_message`) only when the user asks. The first call returns a preview: show it to the
   user, and only if they agree call again with identical arguments. Never put a secret in a message.
+- To report a problem or an idea about Keel itself, call `draft_feedback` (describe it in general terms, never with
+  project data), show the user the draft, and give them the command it returns. Never file it for them: the
+  command looks for similar issues and sends only with `--submit`.
 - To send a report, make it with `render_report` (Markdown in, PDF out) and pass its name as `attachment`;
   only reports made that way can be attached.
 

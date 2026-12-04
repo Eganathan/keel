@@ -78,6 +78,11 @@
         "auto"
       ],
       "description": "How an agent should treat setup steps that need a decision (which folders to track, ...): ask the person first (default), or decide and apply the defaults, then report. Set by a person, or by an agent only when the person asked for it."
+    },
+    "feedback_repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "The GitHub repository `keel feedback` files issues on, as owner/name. Default: the upstream Keel repository. Point it at an internal fork to keep reports private."
     }
   }
 }

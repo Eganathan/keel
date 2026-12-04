@@ -25,7 +25,16 @@ _PATTERNS = (
     re.compile(r"zapikey=[A-Za-z0-9]{8,}"),
     re.compile(r"bot[0-9]{6,}:[A-Za-z0-9_-]{20,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}"),
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
 )
+
+
+def looks_like_secret(text: str) -> bool:
+    """Whether `text` holds something shaped like a token or a private key."""
+    return any(pattern.search(text) for pattern in _PATTERNS)
 
 
 def _connector_env_names(root: Path) -> set[str]:
