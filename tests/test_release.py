@@ -53,3 +53,10 @@ def test_the_security_policy_names_a_way_to_report_privately() -> None:
     text = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
     assert "Report a vulnerability" in text
     assert "to be added" not in text
+
+
+def test_the_lockfile_records_this_version() -> None:
+    """CI installs with `--locked`, which refuses a lockfile that names another version of this package."""
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    recorded = next(p["version"] for p in lock["package"] if p["name"] == project()["name"])
+    assert recorded == __version__, "run `uv lock` and commit uv.lock after changing the version"
