@@ -701,6 +701,7 @@ const AGENT_STEPS = [
 async function pageSetup() {
   if (!info.workspace) return setupFirstRun();
   const s = await api("/api/setup/status");
+  const checklist = await api("/api/setup/checklist");
   const found = (await api("/api/setup/discover")).candidates;
   const projectsRows = found
     .map((c) => `<label><input type="checkbox" data-path="${esc(c.path)}" ${c.registered ? "checked disabled" : "checked"}> <code>${esc(c.path)}</code> ${c.stack ? `<span class="muted">${esc(c.stack)}</span>` : ""} ${c.registered ? UI.pill("registered", "ok") : ""}</label>`)
@@ -711,7 +712,12 @@ async function pageSetup() {
       <p class="muted">${esc(a.text)}</p><div class="preview"></div>` })).join("");
   const agentDone = s.agent.skill && s.agent.agents_md && s.agent.hooks && s.agent.mcp;
   const allRegistered = s.projects.found && s.projects.registered >= s.projects.found;
-  main.innerHTML = UI.header({ title: "Setup", lead: "Each step is safe to repeat. Nothing is written until you press a button." }) + UI.steps([
+  const tone = { done: "ok", pending: "warn", decide: "warn" };
+  const modeCard = UI.card({ html: `<div class="row"><strong>How your agent handles setup</strong><span class="spacer"></span>
+      <select id="setup-mode" aria-label="Agent setup mode">${UI.options([["ask", "Ask me first"], ["auto", "Decide and report"]], checklist.mode)}</select></div>
+    <p class="muted">${esc(checklist.summary)}. In <em>ask</em> mode an agent puts each decision to you; in <em>auto</em> it applies the defaults and tells you what it did. It never moves your folders or writes secrets.</p>
+    <ul class="checklist">${checklist.steps.map((step) => `<li>${UI.pill(step.state, tone[step.state] || "")} <strong>${esc(step.title)}</strong> <span class="muted">${esc(step.detail)}</span></li>`).join("")}</ul>` });
+  main.innerHTML = UI.header({ title: "Setup", lead: "Each step is safe to repeat. Nothing is written until you press a button." }) + modeCard + UI.steps([
     UI.step(1, "Workspace", `<p>“${esc(info.workspace.name)}” lives in <code>${esc(info.workspace.root)}</code>, which is git-friendly and hidden from your project's own folders.</p>`, true),
     UI.step(2, "Projects", `<p>Folders that look like projects (a git repository or a build file). Registering them lets the briefing show each one.</p>
       ${found.length ? projectsRows + (found.some((c) => !c.registered) ? `<p>${UI.button("Register selected", { kind: "primary", id: "register" })}</p>` : "") : '<p class="muted">No project folders found under this folder.</p>'}`, allRegistered),
@@ -721,6 +727,11 @@ async function pageSetup() {
     UI.step(5, "Connectors", '<p>Telegram, Cliq and email are set up on the <a href="#/connectors">Connectors</a> page (or with <code>keel connect</code>).</p>'),
     UI.step(6, "Health check", `<p>${s.doctor.errors ? `${s.doctor.errors} error(s)` : "No errors"}, ${s.doctor.warnings} warning(s). ${UI.button("Run the doctor", { id: "run-doctor" })}</p><div id="doctor-out"></div>`, !s.doctor.errors),
   ]);
+  document.getElementById("setup-mode").onchange = guard(async (event) => {
+    await api("/api/setup/mode", { mode: event.target.value });
+    toast(event.target.value === "auto" ? "Agents will decide and report" : "Agents will ask you first");
+    pageSetup();
+  });
   const register = document.getElementById("register");
   if (register) register.onclick = guard(async () => {
     const paths = [...main.querySelectorAll("input[data-path]:not(:disabled):checked")].map((i) => i.dataset.path);

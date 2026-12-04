@@ -179,6 +179,14 @@ def run(url: str) -> None:
             .replace("projects", ""),
             "stopping tracking removes it from the sidebar",
         )
+        page.goto(base + "#/setup")
+        page.wait_for_selector("#setup-mode")
+        page.select_option("#setup-mode", "auto")
+        page.wait_for_timeout(700)
+        check(
+            page.input_value("#setup-mode") == "auto",
+            "the agent setup mode can be switched",
+        )
         page.goto(base + "#/c/todos")
         page.wait_for_selector("h1:has-text('Backlog')")
         page.click("text=New item")
