@@ -197,6 +197,11 @@ class Audit:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+FIRST_RUN_ONLY = {
+    "init_workspace"
+}  # offered by `keel.bootstrap` before a workspace exists, never after
+
+
 class Toolbox:
     MAX_SENDS_PER_HOUR = 20
     CONFIRM_SECONDS = 300
@@ -246,7 +251,9 @@ class Toolbox:
         return [
             s
             for s in self.specs.values()
-            if not (self.read_only and s.tier != "read") and (s.tier != "outbound" or can_send)
+            if not (self.read_only and s.tier != "read")
+            and (s.tier != "outbound" or can_send)
+            and s.name not in FIRST_RUN_ONLY
         ]
 
     def call(self, name: str, arguments: Mapping[str, Any] | None = None) -> Any:
@@ -428,6 +435,9 @@ class Toolbox:
             "--comment NUMBER adds to an existing issue)",
             "command": None if wrong else command,
         }
+
+    def _tool_init_workspace(self, _: dict[str, Any]) -> dict[str, Any]:
+        raise ConflictError("a workspace already exists here: call setup_status for what is left")
 
     def _tool_setup_status(self, _: dict[str, Any]) -> dict[str, Any]:
         return setup_status(self.workspace)

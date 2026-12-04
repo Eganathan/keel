@@ -113,3 +113,18 @@ def test_setup_command_shows_the_checklist_and_sets_the_mode(
 
 def test_every_step_is_data_a_new_feature_adds_one_function() -> None:
     assert len(STEPS) == 7 and all(callable(s) for s in STEPS)
+
+
+def test_setup_and_the_mcp_registration_work_before_a_workspace_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "projects" / "app").mkdir(parents=True)
+    (tmp_path / "projects" / "app" / "package.json").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KEEL_WORKSPACE", raising=False)
+    assert main(["setup"]) == 0
+    out = capsys.readouterr().out
+    assert "no Keel workspace" in out and "projects/app" in out and "init_workspace" in out
+    assert main(["init-agent", "--write", "mcp"]) == 0
+    assert '"mcp"' in (tmp_path / ".mcp.json").read_text() and not (tmp_path / ".keel").exists()
+    assert main(["setup", "--mode", "auto"]) == 1  # a mode needs a workspace

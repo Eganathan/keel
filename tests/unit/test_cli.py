@@ -200,12 +200,14 @@ def test_import_json_and_docs(project: Path, capsys: pytest.CaptureFixture[str])
     assert "path: notes/plan.md" in shown
 
 
-def test_mcp_without_a_workspace_is_an_error(
+def test_mcp_for_a_workspace_that_was_asked_for_by_name_but_is_missing_is_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """With no workspace and none named, `keel mcp` serves the first-run tools instead (see
+    tests/integration/test_first_run.py); a workspace named but missing is still an error."""
     monkeypatch.chdir(tmp_path)
-    code, _, err = run(capsys, "mcp")
-    assert code == 1 and "no Keel workspace" in err
+    code, _, err = run(capsys, "mcp", "--workspace", str(tmp_path / "nope"))
+    assert code == 1 and "not a Keel workspace" in err
 
 
 def test_doctor_deep_runs_the_probes_and_reports_a_broken_item(

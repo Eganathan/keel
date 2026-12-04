@@ -51,6 +51,8 @@ keel --version
 
 The first time, the agent offers to read your projects and write short docs about each (structure, architecture, conventions, commands). After that, every session starts with a briefing, and docs refresh themselves when the code they describe changes.
 
+**Let your agent set it up.** In the folder that holds your projects, run `keel init-agent --write mcp`, start Claude Code there and say *"set up Keel here"*. It shows you what it would create (the collections and the project folders it found), creates the workspace only when you agree, then asks which folders to track. Tell it to "just do it" and it decides and reports, never moving your folders.
+
 Prefer a terminal? Everything in the UI works there too: `keel init --preset tracker`, `keel discover --apply`, `keel init-agent --write all`, `keel briefing`.
 
 ## A typical use case

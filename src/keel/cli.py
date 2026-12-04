@@ -21,6 +21,7 @@ from keel.agents import (
     write_plans,
 )
 from keel.assets import update_assets
+from keel.bootstrap import Bootstrap
 from keel.briefing_text import render as render_briefing
 from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.delta import since_last
@@ -1086,7 +1087,20 @@ def _setup_lines(data: dict[str, Any]) -> list[str]:
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
-    workspace = _resolve_workspace(args.workspace)
+    try:
+        workspace = _resolve_workspace(args.workspace)
+    except NotFoundError:
+        if args.workspace or os.environ.get("KEEL_WORKSPACE") or args.mode:
+            raise
+        _emit(Bootstrap(Path.cwd())._status(), args.json, _setup_lines)
+        if not args.json:
+            print(
+                "Create it: keel init --preset command-center  (or let your agent call init_workspace)"
+            )
+            print(
+                "Let your agent do it: keel init-agent --write mcp, then ask it to set up Keel here."
+            )
+        return 0
     if args.mode:
         workspace.set_agent_setup(args.mode)
         Audit(workspace.root / "local" / "audit.jsonl").record(
@@ -1495,7 +1509,14 @@ def _agent_project(args: argparse.Namespace) -> Path:
     """The project folder the agent files live in: --dir, or the folder the workspace serves."""
     if getattr(args, "dir", None):
         return Path(args.dir)
-    folder = _workspace_folder(args.workspace)
+    try:
+        folder = _workspace_folder(args.workspace)
+    except NotFoundError:
+        if args.workspace or os.environ.get("KEEL_WORKSPACE"):
+            raise
+        return (
+            Path.cwd()
+        )  # no workspace yet: the agent files (the MCP registration first) can come first
     return folder.parent if folder.name == ".keel" else folder
 
 
@@ -1624,7 +1645,13 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     except ImportError:
         print("keel mcp needs the MCP library: pip install 'keelhq[mcp]'", file=sys.stderr)
         return 2
-    run(_resolve_workspace(args.workspace).root, read_only=args.read_only)
+    try:
+        root: Path | None = _resolve_workspace(args.workspace).root
+    except NotFoundError:
+        if args.workspace or os.environ.get("KEEL_WORKSPACE"):
+            raise  # a workspace was asked for by name: say it is missing
+        root = None  # none here: serve the first-run tools, so an agent can offer to create one
+    run(root, read_only=args.read_only)
     return 0
 
 

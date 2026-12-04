@@ -151,6 +151,14 @@ def _walk(folder: Path, depth: int, skipped: set[str], out: list[Path]) -> None:
             _walk(entry, depth + 1, skipped, out)
 
 
+def project_folders(base: Path, ignore: set[str] | None = None) -> list[Path]:
+    """The folders under `base` that look like projects (a git repository or a build file), before any workspace
+    exists to register them in."""
+    found: list[Path] = []
+    _walk(base, 1, SKIP | (ignore or set()), found)
+    return found
+
+
 def discover(workspace: Workspace) -> list[Candidate]:
     """The project folders under the workspace's project folder, each marked registered or not."""
     base = project_dir(workspace).resolve()

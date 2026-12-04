@@ -15,6 +15,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from keel import __version__
+from keel.bootstrap import Bootstrap
 from keel.guide import agent_guide
 from keel.store import Workspace
 from keel.tools import Toolbox, ToolError
@@ -27,7 +28,24 @@ INSTRUCTIONS = (
 )
 
 
-def build_server(toolbox: Toolbox) -> Server[Any]:
+class _Live:
+    """What the server currently serves: the full toolbox, or (before a workspace exists) the bootstrap."""
+
+    def __init__(
+        self, toolbox: Toolbox | None, bootstrap: Bootstrap | None, read_only: bool
+    ) -> None:
+        self.toolbox = toolbox
+        self.bootstrap = bootstrap
+        self.read_only = read_only
+
+
+def build_server(
+    toolbox: Toolbox | None, *, bootstrap: Bootstrap | None = None, read_only: bool = False
+) -> Server[Any]:
+    """The MCP server. With no `toolbox`, `bootstrap` serves the two first-run tools until `init_workspace`
+    creates a workspace; then the full toolbox takes over and clients are told the tool list changed."""
+    live = _Live(toolbox, bootstrap, read_only)
+
     async def on_list_tools(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
@@ -41,14 +59,23 @@ def build_server(toolbox: Toolbox) -> Server[Any]:
                         "inputSchema": dict(spec.input_schema),
                         "annotations": dict(spec.annotations),
                     }
-                    for spec in toolbox.tools()
+                    for spec in (live.toolbox.tools() if live.toolbox else live.bootstrap.tools())  # type: ignore[union-attr]
                 ]
             }
         )
 
     async def on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         try:
-            result = toolbox.call(params.name, params.arguments or {})
+            if live.toolbox is None:
+                assert live.bootstrap is not None
+                result = _first_run(live, params)
+                if live.bootstrap.created is not None:
+                    live.toolbox = Toolbox(
+                        live.bootstrap.created, read_only=live.read_only, client="mcp"
+                    )
+                    await ctx.session.send_tool_list_changed()
+            else:
+                result = live.toolbox.call(params.name, params.arguments or {})
         except ToolError as error:
             return types.CallToolResult.model_validate(
                 {
@@ -95,7 +122,7 @@ def build_server(toolbox: Toolbox) -> Server[Any]:
                     {
                         "uri": guide_uri,
                         "mimeType": "text/markdown",
-                        "text": agent_guide(toolbox.workspace),
+                        "text": _guide(live),
                     }
                 ]
             }
@@ -126,7 +153,7 @@ def build_server(toolbox: Toolbox) -> Server[Any]:
             "Start a session on this project's Keel workspace. First read the guide below, then call the "
             "briefing tool and tell me in a few lines what is in flight and anything that needs a decision "
             "(if the briefing has a setup line, call setup_status and follow its mode).\n\n"
-            + agent_guide(toolbox.workspace)
+            + _guide(live)
         )
         return types.GetPromptResult.model_validate(
             {
@@ -148,12 +175,37 @@ def build_server(toolbox: Toolbox) -> Server[Any]:
     )
 
 
-async def serve(toolbox: Toolbox) -> None:
-    server = build_server(toolbox)
+def _guide(live: _Live) -> str:
+    if live.toolbox is None:
+        return "There is no Keel workspace here yet: call setup_status, then init_workspace.\n"
+    return agent_guide(live.toolbox.workspace)
+
+
+def _first_run(live: _Live, params: types.CallToolRequestParams) -> dict[str, Any]:
+    from keel.errors import KeelError
+
+    assert live.bootstrap is not None
+    try:
+        return live.bootstrap.call(params.name, params.arguments or {})
+    except KeelError as error:
+        raise ToolError(str(error), code=error.code, detail=error.detail) from error
+
+
+async def serve(
+    toolbox: Toolbox | None, bootstrap: Bootstrap | None = None, read_only: bool = False
+) -> None:
+    server = build_server(toolbox, bootstrap=bootstrap, read_only=read_only)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
-def run(workspace_path: str | Path, *, read_only: bool = False) -> None:
+def run(
+    workspace_path: str | Path | None, *, read_only: bool = False, folder: Path | None = None
+) -> None:
+    """Serve the workspace at `workspace_path`; with None, serve the first-run tools for `folder` (the folder
+    the server was started in) until a workspace is created there."""
+    if workspace_path is None:
+        anyio.run(serve, None, Bootstrap(folder or Path.cwd(), read_only=read_only), read_only)
+        return
     toolbox = Toolbox(Workspace.open(workspace_path), read_only=read_only, client="mcp")
     anyio.run(serve, toolbox)

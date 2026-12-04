@@ -214,7 +214,7 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The thirty-two tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `get_history`, `setup_status`, `apply_setup`, `draft_feedback`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`.
+The thirty-three tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `get_history`, `setup_status`, `init_workspace`, `apply_setup`, `draft_feedback`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`.
 
 ## Work by stage, and the changelog (the command-center preset)
 
