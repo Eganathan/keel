@@ -310,6 +310,10 @@ bash scripts/check_secrets.sh
 
 Read [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) first: the specification changes together with its example and its contract test. Licence: MIT (see `LICENSE`).
 
+## Work and git
+
+An item that records a `branch` (`keel start` does) is compared with its repository: the briefing shows how far the branch is ahead of `main` (or `master`) and how many commits name the item id, and the doctor warns when the branch was merged but the item is still open, or when the item has been in work for two weeks with no commit. The repository is the item's project folder, or the workspace's folder when it has none. Nothing is written to git, and with no repository nothing is shown.
+
 ## Working in parallel (several agents, or people and agents)
 
 - **Claim what you start.** `keel claim todos fix-login` (or the `claim_item` tool) records who holds an item and until when. Anyone else's edit or move is refused with the holder's name and the time, so two sessions do not quietly do the same work. A claim runs out after four hours (`--minutes` changes it) and is released with `keel release`. `--force` takes over a claim that is stale.

@@ -7,6 +7,7 @@ initial state is open; one in a final state is done. Titles of items in a `sensi
 from __future__ import annotations
 
 import datetime
+from collections.abc import Callable
 from typing import Any
 
 from keel.discover import discover
@@ -15,6 +16,7 @@ from keel.errors import NotFoundError
 from keel.flow import overflow
 from keel.freshness import DOCS, stale_docs
 from keel.gitinfo import git_state
+from keel.gitlinks import activity, describe, item_folder
 from keel.lifecycle import last_note
 from keel.model import Collection, Item
 from keel.projects import belongs_to, is_assigned, project_dir, project_ids, project_paths
@@ -35,7 +37,13 @@ def _kind(workflow: Workflow, state: str) -> str:
     return "in-flight"
 
 
-def _listed(item: Item, now: datetime.datetime) -> dict[str, str]:
+def _no_git(_: Item) -> str | None:
+    return None
+
+
+def _listed(
+    item: Item, now: datetime.datetime, git: Callable[[Item], str | None]
+) -> dict[str, str]:
     row = {"id": item.id, "title": item.title}
     held = live_claim(item, now)
     if held is not None:
@@ -43,6 +51,9 @@ def _listed(item: Item, now: datetime.datetime) -> dict[str, str]:
     note = last_note(item)
     if note:
         row["note"] = note[:100]
+    linked = git(item)
+    if linked:
+        row["git"] = linked
     return row
 
 
@@ -52,6 +63,7 @@ def _collection_section(
     items: list[Item],
     unassigned: int | None,
     now: datetime.datetime,
+    git: Callable[[Item], str | None],
 ) -> dict[str, Any]:
     states: list[dict[str, Any]] = []
     for state in workflow.states:
@@ -67,7 +79,10 @@ def _collection_section(
         }
         cap = {"in-flight": IN_FLIGHT_CAP, "open": OPEN_CAP, "done": 0}[kind]
         if cap and not collection.sensitive:
-            entry["items"] = [_listed(i, now) for i in here[:cap]]
+            entry["items"] = [
+                _listed(i, now, git) if kind == "in-flight" else _listed(i, now, _no_git)
+                for i in here[:cap]
+            ]
         states.append(entry)
     section: dict[str, Any] = {
         "collection": collection.id,
@@ -148,6 +163,15 @@ def briefing(
     paths = project_paths(workspace)
     workflows = {w.id: w for w in workspace.list_workflows()}
     sections: list[dict[str, Any]] = []
+
+    def git_of(item: Item) -> str | None:
+        """What git says about an in-flight item's branch, when it records one."""
+        branch = item.fields.get("branch")
+        if not isinstance(branch, str) or not branch:
+            return None
+        found = activity(item_folder(workspace, item), branch, item.id)
+        return describe(found, item.state or "", item.id) if found else None
+
     summary: dict[str, dict[str, int]] = {
         pid: {"in_flight": 0, "open": 0} for pid in project_ids(workspace)
     }
@@ -170,7 +194,7 @@ def briefing(
             scoped = [i for i in items if belongs_to(i, project, paths)]
             if any(f.name == "project" for f in collection.fields):
                 unassigned = sum(1 for i in items if not is_assigned(i, paths))
-        sections.append(_collection_section(collection, workflow, scoped, unassigned, now))
+        sections.append(_collection_section(collection, workflow, scoped, unassigned, now, git_of))
     pending = _onboarding(workspace, project, paths)
     waiting = _waiting(workspace, project, paths, workflows)
     report = diagnose(workspace.root)

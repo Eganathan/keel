@@ -9,6 +9,7 @@ worth a look that does not break anything (an unset secret variable, a missing l
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import shutil
@@ -19,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from keel.assets import asset_problems
-from keel.errors import ConflictError, ValidationError
+from keel.errors import ConflictError, KeelError, ValidationError
+from keel.gitlinks import link_problems
 from keel.model import Collection, Item
 from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
@@ -32,7 +34,7 @@ from keel.workflow import ANY, Workflow
 @dataclass(frozen=True)
 class Finding:
     severity: str  # "error" or "warning"
-    code: str  # missing, invalid-json, schema, mismatch, inconsistent, unreachable, secret, path, stray, wiring, format
+    code: str  # missing, invalid-json, schema, mismatch, inconsistent, unreachable, secret, path, stray, wiring, format, git
     where: str  # a path inside the workspace, or "" for the workspace as a whole
     message: str
 
@@ -362,4 +364,9 @@ def diagnose(
             if item is not None:
                 found[item.id] = (item_path, item)
         _check_parents(run, collection, found)
+    try:  # git links need a workspace the store can open; a damaged one is already reported above
+        for problem in link_problems(Workspace.open(path), datetime.datetime.now(datetime.UTC)):
+            run.warn("git", None, problem)
+    except KeelError:
+        pass
     return run.report

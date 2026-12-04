@@ -69,6 +69,7 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
             for item in shown:
                 held = f" (claimed by {item['claimed_by']})" if item.get("claimed_by") else ""
                 last = f" | last note: {item['note']}" if item.get("note") else ""
+                last += f" | {item['git']}" if item.get("git") else ""
                 block.lines.append(
                     _Line(f"    {item['id']}: {_clip(item['title'])}{held}{last}", priority)
                 )
