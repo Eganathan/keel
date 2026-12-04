@@ -92,7 +92,9 @@ def claim_conflict(item: Item, actor: str, now: datetime.datetime) -> ConflictEr
     holder, until = held
     return ConflictError(
         f"{item.collection}/{item.id} is claimed by {holder} until {until:%Y-%m-%d %H:%M} UTC: ask them, wait, "
-        "or pass force to take it over"
+        "or pass force to take it over",
+        code="claimed",
+        detail={"claimed_by": holder, "until": until.isoformat(timespec="minutes")},
     )
 
 

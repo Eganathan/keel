@@ -81,6 +81,10 @@ class State:
         return Workspace.open(self.folder)
 
 
+def _code_of(error: Exception) -> str:
+    return str(getattr(error, "code", "error"))
+
+
 def _status_of(error: Exception) -> int:
     cause: BaseException = error
     if isinstance(error, ToolError) and error.__cause__ is not None:
@@ -818,7 +822,7 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as error:
             self._json(error.status, {"error": str(error)})
         except KeelError as error:
-            self._json(_status_of(error), {"error": str(error)})
+            self._json(_status_of(error), {"error": str(error), "code": _code_of(error)})
         except Exception as error:  # a bug: say so, without details
             self._json(500, {"error": f"unexpected error ({type(error).__name__})"})
 

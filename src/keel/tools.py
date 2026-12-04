@@ -25,7 +25,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from keel import feedback
-from keel.batch import run_batch
+from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
     MAX_ATTACHMENT,
@@ -88,7 +88,8 @@ SEARCH_LIMIT = 50
 
 
 class ToolError(KeelError):
-    """A tool call failed. The message is safe to show to a model: scrubbed and value-free."""
+    """A tool call failed. The message is safe to show to a model: scrubbed and value-free. `code` and `detail`
+    (see `KeelError`) say what a program can do about it."""
 
 
 def item_view(item: Item, collection: Collection) -> dict[str, Any]:
@@ -213,6 +214,7 @@ class Toolbox:
         self._handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
             name: getattr(self, f"_tool_{name}") for name in self.specs
         }
+        self._dry = False
         self.clock: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(datetime.UTC)
         self._sent: deque[float] = deque()
         self._pending: dict[str, float] = {}
@@ -250,18 +252,22 @@ class Toolbox:
     def call(self, name: str, arguments: Mapping[str, Any] | None = None) -> Any:
         spec = self.specs.get(name)
         if spec is None:
-            raise ToolError(f"unknown tool: {self._scrubber.text(name)}")
+            raise ToolError(f"unknown tool: {self._scrubber.text(name)}", code="unknown_tool")
         if spec.tier != "read" and self.read_only:
-            raise ToolError(f"{name} is not available: this server is read-only")
+            raise ToolError(f"{name} is not available: this server is read-only", code="read_only")
         args = dict(arguments or {})
+        if name in BATCHABLE and args.get("dry_run"):
+            return self._dry_run(name, args)
         try:
             result = self._invoke(name, args)
         except KeelError as error:
             self._record(spec, args, ok=False)
-            raise ToolError(self._scrubber.text(str(error))) from error
+            raise self._scrubbed_error(error) from error
         except Exception as error:  # a bug, not a user mistake: say so without exposing details
             self._record(spec, args, ok=False)
-            raise ToolError(f"{name} failed unexpectedly ({type(error).__name__})") from error
+            raise ToolError(
+                f"{name} failed unexpectedly ({type(error).__name__})", code="internal"
+            ) from error
         note = (
             result.get("status") if spec.tier == "outbound" and isinstance(result, dict) else None
         )
@@ -269,6 +275,31 @@ class Toolbox:
         if spec.tier != "read":
             self._scrubber.refresh()
         return self._scrubber.scrub(result)
+
+    def _scrubbed_error(self, error: KeelError) -> ToolError:
+        """The error an agent sees: scrubbed message, plus the code and detail the error carries."""
+        return ToolError(
+            self._scrubber.text(str(error)),
+            code=error.code,
+            detail=self._scrubber.scrub(error.detail),
+        )
+
+    def _dry_run(self, name: str, args: dict[str, Any]) -> Any:
+        """Run a write exactly as it would run (schema, rules, claims), then put everything back. Not audited:
+        nothing was written. A refusal is the real refusal, so the agent learns what to fix."""
+        args = {key: value for key, value in args.items() if key != "dry_run"}
+        undo = Undo(self.workspace)
+        try:
+            if isinstance(args.get("collection"), str) and isinstance(args.get("id"), str):
+                undo.remember(self.workspace.resolve_collection(args["collection"]), args["id"])
+            self._dry = True
+            shown = self._invoke(name, args)
+        except KeelError as error:
+            raise self._scrubbed_error(error) from error
+        finally:
+            self._dry = False
+            undo.restore()
+        return self._scrubber.scrub({"dry_run": True, "would_succeed": True, "result": shown})
 
     def _invoke(self, name: str, args: dict[str, Any]) -> Any:
         """Check `args` against the tool's schema and run it, with no audit and no scrubbing: the caller does those.
@@ -356,9 +387,13 @@ class Toolbox:
         return schema_of(self.workspace, args.get("collection"))
 
     def _tool_batch(self, args: dict[str, Any]) -> dict[str, Any]:
-        return run_batch(
-            self.workspace, args["operations"], self._invoke, dry_run=args.get("dry_run", False)
-        )
+        self._dry = bool(args.get("dry_run"))
+        try:
+            return run_batch(
+                self.workspace, args["operations"], self._invoke, dry_run=args.get("dry_run", False)
+            )
+        finally:
+            self._dry = False
 
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
@@ -510,7 +545,10 @@ class Toolbox:
         return item_view(stored, collection)
 
     def _track_project(self, args: dict[str, Any]) -> None:
-        """With automatic tracking, the first item filed against a project folder registers the project."""
+        """With automatic tracking, the first item filed against a project folder registers the project (never
+        during a dry run, which must leave nothing behind)."""
+        if self._dry:
+            return
         project = (args.get("fields") or {}).get("project")
         if isinstance(project, str):
             ensure_registered(self.workspace, project)

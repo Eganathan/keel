@@ -161,7 +161,13 @@ def _rules(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "- Secrets are references like `env:NAME` (`--secret name=env:NAME`). Never ask for, print or write a "
         "secret value.",
         "- Sending a message or report needs the user's go-ahead; show the preview first.",
-        "- If a command fails, read its message: it names what is wrong and what is allowed.",
+        "- If a command fails, read its message: it names what is wrong and what is allowed. Through MCP an error "
+        "also carries a `code` (`move_not_allowed`, `rule_failed`, `claimed`, `unknown_state`, `not_found`, "
+        "`invalid`, ...) and the fix as data (`allowed`, `unmet`, `claimed_by`, `valid`): branch on those.",
+        "- Not sure a change will be accepted? Add `dry_run: true` to `add_item`, `update_item` or `move_item`: it "
+        "runs every check and returns what would happen, and writes nothing.",
+        "- Found a problem with Keel itself? Call `draft_feedback`, show the user the draft, and give them the "
+        "command it returns; never file it for them.",
     ]
 
 

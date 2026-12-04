@@ -99,3 +99,44 @@ def test_stdio_subprocess(tmp_path: Path) -> None:
     names, workspace_name = anyio.run(scenario)
     assert names > READ_TOOLS
     assert workspace_name == "MCP test"
+
+
+def test_the_guide_is_a_resource_and_a_prompt_and_errors_carry_a_code(tmp_path: Path) -> None:
+    toolbox = Toolbox(make_workspace(tmp_path), client="mcp-test")
+
+    async def scenario() -> dict[str, Any]:
+        async with Client(build_server(toolbox)) as client:
+            resources = await client.list_resources()
+            guide = await client.read_resource("keel://guide")
+            prompts = await client.list_prompts()
+            prompt = await client.get_prompt("keel-start")
+            await client.call_tool(
+                "add_item",
+                {"collection": "todos", "id": "x", "title": "X", "description": "d"},
+            )
+            refused = await client.call_tool(
+                "move_item", {"collection": "todos", "id": "x", "to_state": "done"}
+            )
+            return {
+                "uris": [str(r.uri) for r in resources.resources],
+                "guide": guide.contents[0].text,  # type: ignore[union-attr]
+                "prompts": [p.name for p in prompts.prompts],
+                "prompt": prompt.messages[0].content.text,  # type: ignore[union-attr]
+                "error": refused.structured_content,
+                "is_error": refused.is_error,
+            }
+
+    out = anyio.run(scenario)
+    assert out["uris"] == ["keel://guide"] and "# Using Keel" in out["guide"]
+    assert (
+        out["prompts"] == ["keel-start"]
+        and "briefing" in out["prompt"]
+        and "# Using Keel" in out["prompt"]
+    )
+    assert out["is_error"] is True
+    error = out["error"]["error"]
+    assert (
+        error["code"] == "move_not_allowed"
+        and error["allowed"] == ["in-progress"]
+        and "does not allow" in error["message"]
+    )

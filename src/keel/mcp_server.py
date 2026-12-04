@@ -15,6 +15,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from keel import __version__
+from keel.guide import agent_guide
 from keel.store import Workspace
 from keel.tools import Toolbox, ToolError
 
@@ -50,7 +51,13 @@ def build_server(toolbox: Toolbox) -> Server[Any]:
             result = toolbox.call(params.name, params.arguments or {})
         except ToolError as error:
             return types.CallToolResult.model_validate(
-                {"content": [{"type": "text", "text": str(error)}], "isError": True}
+                {
+                    "content": [{"type": "text", "text": str(error)}],
+                    "structuredContent": {
+                        "error": {"code": error.code, "message": str(error), **error.detail}
+                    },
+                    "isError": True,
+                }
             )
         text = json.dumps(result, indent=2, ensure_ascii=False)
         payload: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
@@ -58,12 +65,86 @@ def build_server(toolbox: Toolbox) -> Server[Any]:
             payload["structuredContent"] = result
         return types.CallToolResult.model_validate(payload)
 
+    guide_uri = "keel://guide"
+
+    async def on_list_resources(
+        ctx: Any, params: types.PaginatedRequestParams | None
+    ) -> types.ListResourcesResult:
+        return types.ListResourcesResult.model_validate(
+            {
+                "resources": [
+                    {
+                        "uri": guide_uri,
+                        "name": "Keel guide for this workspace",
+                        "description": "The collections, fields, states and allowed moves of this workspace, "
+                        "how to read and change it, and the common tasks. Holds no item data and no secrets.",
+                        "mimeType": "text/markdown",
+                    }
+                ]
+            }
+        )
+
+    async def on_read_resource(
+        ctx: Any, params: types.ReadResourceRequestParams
+    ) -> types.ReadResourceResult:
+        if str(params.uri) != guide_uri:
+            raise ValueError("unknown resource")
+        return types.ReadResourceResult.model_validate(
+            {
+                "contents": [
+                    {
+                        "uri": guide_uri,
+                        "mimeType": "text/markdown",
+                        "text": agent_guide(toolbox.workspace),
+                    }
+                ]
+            }
+        )
+
+    start_prompt = "keel-start"
+
+    async def on_list_prompts(
+        ctx: Any, params: types.PaginatedRequestParams | None
+    ) -> types.ListPromptsResult:
+        return types.ListPromptsResult.model_validate(
+            {
+                "prompts": [
+                    {
+                        "name": start_prompt,
+                        "description": "Start a session on this project: the Keel guide, then the briefing.",
+                    }
+                ]
+            }
+        )
+
+    async def on_get_prompt(
+        ctx: Any, params: types.GetPromptRequestParams
+    ) -> types.GetPromptResult:
+        if params.name != start_prompt:
+            raise ValueError("unknown prompt")
+        text = (
+            "Start a session on this project's Keel workspace. First read the guide below, then call the "
+            "briefing tool and tell me in a few lines what is in flight and anything that needs a decision "
+            "(if the briefing has a setup line, call setup_status and follow its mode).\n\n"
+            + agent_guide(toolbox.workspace)
+        )
+        return types.GetPromptResult.model_validate(
+            {
+                "description": "Start a session with Keel",
+                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+            }
+        )
+
     return Server(
         "keel",
         version=__version__,
         instructions=INSTRUCTIONS,
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
+        on_list_resources=on_list_resources,
+        on_read_resource=on_read_resource,
+        on_list_prompts=on_list_prompts,
+        on_get_prompt=on_get_prompt,
     )
 
 

@@ -311,7 +311,11 @@ class Workspace:
             return titled[0].id
         ids = ", ".join(c.id for c in known) or "none yet"
         shown = name if _ID.match(name) else "with that name"  # never echo arbitrary text back
-        raise NotFoundError(f"collection {shown} does not exist (known collections: {ids})")
+        raise NotFoundError(
+            f"collection {shown} does not exist (known collections: {ids})",
+            code="unknown_collection",
+            detail={"valid": [c.id for c in known]},
+        )
 
     def get_collection(self, collection_id: str) -> Collection:
         path = self._collection_dir(collection_id) / "collection.json"
@@ -528,18 +532,29 @@ class Workspace:
         if workflow is None:
             raise ConflictError(f"collection {collection_id} has no workflow")
         if to_state not in {s.id for s in workflow.states}:
-            raise ValidationError("unknown state", [f"{to_state} is not a state of {workflow.id}"])
+            raise ValidationError(
+                "unknown state",
+                [f"{to_state} is not a state of {workflow.id}"],
+                code="unknown_state",
+                detail={"valid": [s.id for s in workflow.states]},
+            )
         current = item.state or workflow.initial.id
         move = workflow.find_move(current, to_state)
         if move is None:
-            options = ", ".join(workflow.next_states(current)) or "none"
+            allowed = workflow.next_states(current)
             raise ConflictError(
                 f"workflow {workflow.id} does not allow moving from {current} to {to_state} "
-                f"(from {current} you can move to: {options})"
+                f"(from {current} you can move to: {', '.join(allowed) or 'none'})",
+                code="move_not_allowed",
+                detail={"from": current, "to": to_state, "allowed": list(allowed)},
             )
         problems = self._rule_problems(item, move)
         if problems:
-            raise ConflictError(f"cannot move {item_id} to {to_state}: " + "; ".join(problems))
+            raise ConflictError(
+                f"cannot move {item_id} to {to_state}: " + "; ".join(problems),
+                code="rule_failed",
+                detail={"to": to_state, "unmet": problems},
+            )
         moved = replace(item, state=to_state, state_since=_today())
         _write_json(self._item_path(collection_id, item_id), moved.to_document())
         return moved

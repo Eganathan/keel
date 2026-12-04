@@ -25,7 +25,7 @@ MAX_OPERATIONS = 200
 Invoke = Callable[[str, dict[str, Any]], Any]
 
 
-class _Undo:
+class Undo:
     """The stored form of every item a batch touches, taken before the first touch, to put it all back."""
 
     def __init__(self, workspace: Workspace) -> None:
@@ -52,7 +52,7 @@ class _Undo:
                 continue  # an item that was never written, or already gone
 
 
-def _target(workspace: Workspace, arguments: Mapping[str, Any]) -> tuple[str, str] | None:
+def target_of(workspace: Workspace, arguments: Mapping[str, Any]) -> tuple[str, str] | None:
     collection, item_id = arguments.get("collection"), arguments.get("id")
     if isinstance(collection, str) and isinstance(item_id, str):
         return workspace.resolve_collection(collection), item_id
@@ -70,7 +70,7 @@ def run_batch(
     putting everything back if one fails."""
     if not operations or len(operations) > MAX_OPERATIONS:
         raise ValidationError(f"a batch needs between 1 and {MAX_OPERATIONS} operations")
-    undo = _Undo(workspace)
+    undo = Undo(workspace)
     results: list[dict[str, Any]] = []
     try:
         for number, operation in enumerate(operations, start=1):
@@ -81,7 +81,7 @@ def run_batch(
                     f"operation {number}: needs an op ({', '.join(BATCHABLE)}) and an arguments object"
                 )
             try:
-                target = _target(workspace, arguments)
+                target = target_of(workspace, arguments)
                 if target:
                     undo.remember(*target)
                 shown = invoke(name, dict(arguments))

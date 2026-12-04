@@ -1,6 +1,6 @@
 {
   "name": "add_item",
-  "description": "Add an item to a collection. In a collection with a workflow the item starts in the workflow's initial state. Fields must match the collection's field list. A secret field is given as {\"secret_ref\": \"env:NAME\"}, never as a value. Fails if the id already exists.",
+  "description": "Add an item to a collection. In a collection with a workflow the item starts in the workflow's initial state. Fields must match the collection's field list. A secret field is given as {\"secret_ref\": \"env:NAME\"}, never as a value. Fails if the id already exists. Pass dry_run=true to find out whether it would succeed, and what it would produce, without writing.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -60,6 +60,10 @@
       "fields": {
         "type": "object",
         "description": "Values for the fields the collection defines. A secret field is given as {\"secret_ref\": \"env:NAME\"}, never as a value."
+      },
+      "dry_run": {
+        "type": "boolean",
+        "description": "Check the call exactly as it would run (schema, rules, claims) and report the result, without writing anything."
       }
     },
     "required": [
