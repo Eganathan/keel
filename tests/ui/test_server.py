@@ -937,3 +937,36 @@ def test_a_secret_is_reported_found_or_not_never_shown(
     assert FAKE_TOKEN not in json.dumps([found, missing])
     assert live.get("/api/secrets/status?source=env&name=bad%20name")[0] == 400
     assert live.get("/api/secrets/status?source=files&name=X")[0] == 400
+
+
+def test_the_secrets_page_lists_references_with_their_status_and_never_a_value(
+    live: Client, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.helpers import ACCOUNTS, make_item
+
+    from keel.secrets import SecretRef
+
+    monkeypatch.setenv("KEEL_UI_SECRETS_SET", FAKE_TOKEN)
+    monkeypatch.delenv("KEEL_UI_SECRETS_GONE", raising=False)
+    ws = Workspace.open(project / ".keel")
+    ws.create_collection(ACCOUNTS)
+    ws.add_item(
+        make_item(
+            "a",
+            fields={"email": "a@example.com", "password": SecretRef("env", "KEEL_UI_SECRETS_SET")},
+        )
+    )
+    ws.add_item(
+        make_item(
+            "b",
+            fields={"email": "b@example.com", "password": SecretRef("env", "KEEL_UI_SECRETS_GONE")},
+        )
+    )
+    status, body = live.get("/api/secrets")
+    assert status == 200 and [s["name"] for s in body["secrets"]] == [
+        "KEEL_UI_SECRETS_GONE",
+        "KEEL_UI_SECRETS_SET",
+    ]
+    assert [s["found"] for s in body["secrets"]] == [False, True]
+    assert body["secrets"][0]["used_by"] == ["test-accounts/b: password"]
+    assert FAKE_TOKEN not in json.dumps(body) and "platform" in body and "keychain" in body

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__
+from keel import __version__, secret_status
 from keel.agents import plan_agent_files, write_plans
 from keel.connector_checks import (
     last_checks,
@@ -671,6 +671,15 @@ def api_connector_targets(state: State, _q: dict[str, list[str]], body: Any) -> 
     return {"ok": True, "targets": sorted(connector[key])}
 
 
+def api_secrets(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """Every secret the workspace refers to and whether this page can find it; never a value."""
+    return {
+        "secrets": secret_status.secrets(state.workspace()),
+        "platform": sys.platform,
+        "keychain": keychain_supported(),
+    }
+
+
 def api_secret_status(_s: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
     """Whether a secret is available to this page: `found` or not, never the value. Note it reflects the
     environment this page runs in, which an agent's tools may not share."""
@@ -769,6 +778,7 @@ GET_ROUTES = {
     "/api/help": api_help_list,
     "/api/doc": api_doc,
     "/api/connectors": api_connectors,
+    "/api/secrets": api_secrets,
     "/api/secrets/status": api_secret_status,
     "/api/reports": api_reports,
 }

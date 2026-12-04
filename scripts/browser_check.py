@@ -51,7 +51,18 @@ def build(hub: Path) -> None:
     install_command_center(ws)
     ws.set_projects("projects")
     box = Toolbox(ws, client="cli")
+    from tests.helpers import ACCOUNTS, make_item
+
     from keel.discover import track
+    from keel.secrets import SecretRef
+
+    ws.create_collection(ACCOUNTS)  # one secret reference that is not set, for the Secrets page
+    ws.add_item(
+        make_item(
+            "probe",
+            fields={"email": "a@example.com", "password": SecretRef("env", "KEEL_BROWSER_MISSING")},
+        )
+    )
 
     track(ws, ["android", "ios"])
     for i in (1, 2, 3):
@@ -322,6 +333,18 @@ def run(url: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
             .lower()
             .replace("projects", ""),
             "stopping tracking removes it from the sidebar",
+        )
+        page.goto(base + "#/secrets")
+        page.wait_for_selector("h1:has-text('Secrets')")
+        page.wait_for_timeout(300)
+        text = page.inner_text("main")
+        check(
+            "KEEL_BROWSER_MISSING" in text and "missing" in text.lower(),
+            "the Secrets page lists a secret that is not set",
+        )
+        check(
+            "export KEEL_BROWSER_MISSING" in text and "test-accounts/probe: password" in text,
+            "it shows the command to save it and where it is used",
         )
         connectors(page, base, fake, fake_base)
         page.goto(base + "#/setup")

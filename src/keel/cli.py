@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from keel import __version__, feedback
+from keel import __version__, feedback, secret_status
 from keel.agents import (
     agents_md_block,
     plan_agent_files,
@@ -401,6 +401,11 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--title")
     rep.add_argument("--name", help="the PDF's name, without .pdf")
 
+    commands.add_parser(
+        "secrets",
+        parents=[common, readable],
+        help="every secret the workspace refers to, and whether it is set (never the value)",
+    )
     conns = commands.add_parser(
         "connectors",
         parents=[common, readable],
@@ -1237,6 +1242,24 @@ def _feedback_add(args: argparse.Namespace, workspace: Workspace | None, repo: s
     return 0
 
 
+def _cmd_secrets(args: argparse.Namespace) -> int:
+    found = secret_status.secrets(_resolve_workspace(args.workspace))
+
+    def render(data: dict[str, Any]) -> list[str]:
+        lines = [
+            f"{'found  ' if s['found'] else 'missing'}  {s['scheme']}:{s['name']}  ({'; '.join(s['used_by'])})"
+            for s in data["secrets"]
+        ]
+        if any(not s["found"] for s in data["secrets"]):
+            lines.append(
+                "save a missing one: the Secrets page in `keel ui` shows the exact command for this machine"
+            )
+        return lines or ["no secrets are referenced"]
+
+    _emit({"secrets": found}, args.json, render)
+    return 1 if any(not s["found"] for s in found) else 0
+
+
 def _connector_secret_value(connector: dict[str, Any]) -> str | None:
     reference = connector.get("secret_ref")
     return resolve(SecretRef.parse(str(reference))) if reference else None
@@ -1913,6 +1936,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "overflow": _cmd_overflow,
     "retention": _cmd_retention,
     "connectors": _cmd_connectors,
+    "secrets": _cmd_secrets,
     "projects": _cmd_projects,
     "setup": _cmd_setup,
     "whats-new": _cmd_whats_new,

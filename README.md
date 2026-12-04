@@ -156,7 +156,8 @@ work/                  <- run your agent here
 | `keel doctor [--deep] [--fix] [--undo]` | check every file; `--deep` also runs probes; `--fix` makes the safe repairs, `--undo` reverses them |
 | `keel init-agent --write all\|hooks\|mcp` | teach an agent how to use Keel |
 | `keel upgrade` / `update-agent` / `whats-new` | upgrade smoothly, refresh agent files, see what changed |
-| `keel connect telegram\|cliq\|email`, `keel send`, `keel report` | messages and PDF reports |
+| `keel connect telegram\|cliq\|email`, `keel connectors check`, `keel send`, `keel report` | messages and PDF reports; check that a connector works |
+| `keel secrets` | every secret the workspace refers to, and whether it is set (never the value) |
 | `keel feedback search\|add` | report a problem or an idea (shows a dry run first) |
 | `keel mcp [--read-only]` | the MCP server |
 

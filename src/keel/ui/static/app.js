@@ -47,6 +47,7 @@ function renderNav(key) {
     `<h4>Keel</h4>` +
     link("#/import", "Import", "", key === "import") +
     link("#/connectors", "Connectors", "", key === "connectors") +
+    link("#/secrets", "Secrets", "", key === "secrets") +
     link("#/reports", "Reports", "", key === "reports") +
     link("#/setup", "Setup", "", key === "setup") +
     link("#/help", "Help", "", key === "help");
@@ -872,6 +873,24 @@ async function pageConnectors() {
   sendBox(document.getElementById("send-box"), data.outbound, data.connectors, reportList.reports, "");
 }
 
+// Every secret the workspace refers to: where it is used, whether this page finds it, and how to save a missing one
+async function pageSecrets() {
+  const data = await api("/api/secrets");
+  const info = { platform: data.platform, keychain: data.keychain };
+  const missing = data.secrets.filter((s) => !s.found);
+  const row = (s) => {
+    const how = secretHowTo(s.scheme, s.name, info);
+    return UI.card({ html: `<div class="row"><code>${esc(s.scheme)}:${esc(s.name)}</code> ${s.found ? UI.pill("found", "ok") : UI.pill("missing", "warn")}<span class="spacer"></span>${UI.button("Check again", { "data-recheck": true })}</div>
+      <p class="muted">Used by ${s.used_by.map((u) => `<code>${esc(u)}</code>`).join(", ")}</p>
+      ${s.found ? "" : `<p class="muted">${esc(how.text)}</p>${how.code ? UI.code(`sec-${esc(s.name)}`, how.code) : ""}`}` });
+  };
+  main.innerHTML = UI.header({ title: "Secrets", lead: "Every password, token and key your workspace refers to. Keel never stores a value: it keeps only where to find it, and this page tells you which ones are set. A value is never shown." })
+    + UI.tiles([[data.secrets.length, "Referenced", "accent"], [data.secrets.length - missing.length, "Found", "ok"], [missing.length, "Missing", missing.length ? "warn" : "ok"]])
+    + `<p class="muted">“Found” means this page can see it. Your agent runs in its own environment, which may differ: after saving a secret, restart your agent, then ask it whether the secret is available to it. An environment variable is only seen by programs started after it was set; the keychain is seen at once.</p>`
+    + (data.secrets.length ? data.secrets.map(row).join("") : UI.empty("Nothing refers to a secret yet. A secret field on an item, or a connector, will appear here."));
+  on(main, "[data-recheck]", () => pageSecrets());
+}
+
 async function pageReports() {
   const [list, data] = await Promise.all([api("/api/reports"), api("/api/connectors")]);
   const rows = list.reports.map((r) => [`<a href="/report/${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>`, `${Math.max(1, Math.round(r.bytes / 1024))} KB`, esc(new Date(r.modified * 1000).toLocaleString()), UI.button("Send…", { "data-send": r.name })]);
@@ -1027,6 +1046,7 @@ async function route() {
     else if (parts[0] === "edit") await pageForm(parts[1], parts[2]);
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();
+    else if (parts[0] === "secrets") await pageSecrets();
     else if (parts[0] === "reports") await pageReports();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
