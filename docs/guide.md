@@ -105,7 +105,9 @@ The first session in a folder is for teaching Keel what is there, so later sessi
 ```sh
 keel discover            # a dry run: lists the project folders (git repositories or folders with a build file)
 keel discover --apply    # registers them in the projects collection
-keel projects --root projects --ignore docs   # or: every folder under projects/ is a project, nothing to register
+keel projects --root projects --ignore docs   # folders under projects/ are suggested
+keel projects --track android ios             # you choose which ones Keel tracks (--untrack to stop)
+keel projects --auto                          # or: every folder there is a project at once, nothing to choose
 ```
 
 `discover` is a plain scan, with no AI: it reads the git branch and remote (credentials are stripped), guesses the stack from files such as `build.gradle`, `package.json` or `pyproject.toml`, and takes the description from the README. It looks two folders down and skips hidden and dependency folders.
@@ -245,7 +247,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel context` / `collections` | what the workspace holds |
 | `keel briefing [--project P \| --all]` | what is in flight, for a project or the whole workspace, and what onboarding is pending |
 | `keel discover [--apply]` | find the project folders and register them |
-| `keel projects [--root DIR] [--ignore A,B]` | list the projects; with `--root`, every visible folder under DIR is a project (a new folder needs no step) |
+| `keel projects [--root DIR] [--track IDS] [--untrack IDS] [--ignore A,B] [--auto]` | list the projects and found folders; choose which folders are tracked (`--auto`: all of them, with no step) |
 | `keel preset tracker` | install or update the tracker preset in an existing workspace |
 | `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
 | `keel list ... [--fields a,b] [--format tsv\|compact] [--count] [--group-by F]` / `search` / `show --fields` | read, in less space: only the fields you name, one line per row, counts, groups |

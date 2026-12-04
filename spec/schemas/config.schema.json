@@ -58,7 +58,7 @@
     },
     "projects_root": {
       "type": "string",
-      "description": "A folder, relative to the folder that holds .keel, whose visible subfolders are all projects (for example `projects`). Unset: projects are the folders that look like projects (a git repository or a build file) and any registered in the projects collection."
+      "description": "A folder, relative to the folder that holds .keel, whose visible subfolders are looked at as projects (for example `projects`). Folders there are suggested, and tracked once a person (or an agent they asked) registers them, or automatically when projects_auto is true. Unset: projects are the folders that look like projects (a git repository or a build file)."
     },
     "projects_ignore": {
       "type": "array",
@@ -67,6 +67,10 @@
       },
       "uniqueItems": true,
       "description": "Folder names under projects_root that are not projects."
+    },
+    "projects_auto": {
+      "type": "boolean",
+      "description": "With projects_root: every folder there that is not ignored counts as a project the moment it exists, with no registration. Default false: folders are suggested and a person chooses."
     }
   }
 }

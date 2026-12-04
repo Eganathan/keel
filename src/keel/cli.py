@@ -24,7 +24,7 @@ from keel.assets import update_assets
 from keel.briefing_text import render as render_briefing
 from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.delta import since_last
-from keel.discover import discover
+from keel.discover import discover, overview, track, untrack
 from keel.doctor import diagnose
 from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.flow import overflow
@@ -176,14 +176,29 @@ def build_parser() -> argparse.ArgumentParser:
     projects = commands.add_parser(
         "projects",
         parents=[common, readable],
-        help="list the projects, or set the folder whose subfolders are all projects",
+        help="list the projects and found folders; choose which folders are tracked",
     )
     projects.add_argument(
         "--root",
-        help="the folder (inside the project folder) that holds the projects; '' clears it",
+        help="the folder (inside the project folder) whose subfolders are looked at as projects",
     )
     projects.add_argument(
-        "--ignore", help="folder names under the root that are not projects, comma-separated"
+        "--auto",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="with a root: every folder there counts as a project at once, with nothing to register",
+    )
+    projects.add_argument(
+        "--ignore", help="folder names under the root that are never suggested, comma-separated"
+    )
+    projects.add_argument(
+        "--track", nargs="+", metavar="ID", help="track these found folders as projects"
+    )
+    projects.add_argument(
+        "--untrack",
+        nargs="+",
+        metavar="ID",
+        help="stop tracking these projects (a person's action)",
     )
 
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
@@ -974,27 +989,35 @@ def _cmd_discover(args: argparse.Namespace) -> int:
 
 def _cmd_projects(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
-    if args.root is not None or args.ignore is not None:
+    audit = Audit(workspace.root / "local" / "audit.jsonl")
+    if args.root is not None or args.ignore is not None or args.auto is not None:
+        root = (args.root or None) if args.root is not None else workspace.projects_root
         workspace.set_projects(
-            args.root if args.root is not None else workspace.projects_root,
-            args.ignore.split(",") if args.ignore is not None else None,
+            root, args.ignore.split(",") if args.ignore is not None else None, args.auto
         )
-        if args.root == "":
-            workspace.set_projects(None)
-    found = discover(workspace)
+        audit.record("set_projects", True, None, None, "cli")
+    for name in args.untrack or []:
+        untrack(workspace, name)
+        audit.record("untrack_project", True, "projects", name, "cli")
+    for name in track(workspace, args.track) if args.track else []:
+        audit.record("track_project", True, "projects", name, "cli")
+    rows = overview(workspace)
 
     def render(data: dict[str, Any]) -> list[str]:
-        where = data["root"] or "(not set: folders that look like projects are found)"
-        lines = [f"projects root: {where}"]
-        for c in data["projects"]:
-            mark = "registered" if c["registered"] else "folder"
-            lines.append(f"  {c['id']:<20} {mark:<11} {c['path']}")
+        if data["root"]:
+            how = "tracked automatically" if data["auto"] else "suggested; choose with --track"
+            lines = [f"projects root: {data['root']} (folders there are {how})"]
+        else:
+            lines = ["projects root: not set (folders that look like projects are suggested)"]
+        for r in data["projects"]:
+            note = "" if r["folder"] else "  (folder missing)"
+            lines.append(f"  {r['id']:<20} {r['state']:<8} {r['path']}{note}")
         if not data["projects"]:
             lines.append("  none yet")
         return lines
 
     _emit(
-        {"root": workspace.projects_root, "projects": [c.to_document() for c in found]},
+        {"root": workspace.projects_root, "auto": workspace.projects_auto, "projects": rows},
         args.json,
         render,
     )

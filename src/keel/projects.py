@@ -32,11 +32,11 @@ def _clean(path: str) -> str:
     return PurePosixPath(path.strip().strip("/")).as_posix().removeprefix("./")
 
 
-def folder_projects(workspace: Workspace) -> dict[str, str]:
-    """Project id -> folder, for the folders under the workspace's projects root (none when no root is set).
+def folder_candidates(workspace: Workspace) -> dict[str, str]:
+    """Project id -> folder, for every folder under the workspace's projects root (none when no root is set).
 
-    Every visible folder counts, except hidden ones, dependency folders and those the workspace ignores, so a
-    new folder is a project the moment it exists."""
+    Hidden folders, dependency folders and those the workspace ignores are left out. Ids come from the folder
+    name; two names that make the same id get `-2`, `-3`, so no folder is dropped."""
     root = workspace.projects_root
     if not root:
         return {}
@@ -47,8 +47,18 @@ def folder_projects(workspace: Workspace) -> dict[str, str]:
     found: dict[str, str] = {}
     for entry in sorted(folder.iterdir()):
         if entry.is_dir() and not entry.name.startswith(".") and entry.name not in skipped:
-            found.setdefault(slug(entry.name), f"{_clean(root)}/{entry.name}")
+            base, number = slug(entry.name), 2
+            project = base
+            while project in found:
+                project, number = f"{base}-{number}", number + 1
+            found[project] = f"{_clean(root)}/{entry.name}"
     return found
+
+
+def folder_projects(workspace: Workspace) -> dict[str, str]:
+    """The folders that count as projects with no registration: all of `folder_candidates` when the workspace
+    tracks its root automatically, else none."""
+    return folder_candidates(workspace) if workspace.projects_auto else {}
 
 
 def registered_projects(workspace: Workspace) -> list[Item]:
@@ -77,8 +87,36 @@ def project_ids(workspace: Workspace) -> list[str]:
 def check_project(workspace: Workspace, project: str) -> None:
     known = project_ids(workspace)
     if project not in known:
+        if project in folder_candidates(workspace):
+            raise NotFoundError(
+                f"project {project} is a folder that is not tracked yet; "
+                f"track it with: keel projects --track {project}"
+            )
         listing = ", ".join(known) if known else "none defined"
         raise NotFoundError(f"project {project} does not exist (known projects: {listing})")
+
+
+def project_problems(workspace: Workspace) -> list[str]:
+    """Items that name a project which is not tracked, one line per project, each ending with the fix."""
+    known = set(project_ids(workspace))
+    suggested = folder_candidates(workspace)
+    count: dict[str, int] = {}
+    for collection in workspace.list_collections(skip_invalid=True):
+        if collection.id == PROJECTS:
+            continue
+        for item in workspace.list_items(collection.id, skip_invalid=True):
+            name = item.fields.get("project")
+            if isinstance(name, str) and name and name not in known:
+                count[name] = count.get(name, 0) + 1
+    problems = []
+    for name, n in sorted(count.items()):
+        fix = (
+            f"it is a folder that is not tracked yet; track it with: keel projects --track {name}"
+            if name in suggested
+            else "no such project or folder; fix the name or track the project"
+        )
+        problems.append(f"{n} item(s) name the project {name}, which is not tracked: {fix}")
+    return problems
 
 
 def project_of_folder(workspace: Workspace, folder: Path) -> str | None:

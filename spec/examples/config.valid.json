@@ -23,5 +23,6 @@
   "projects_root": "projects",
   "projects_ignore": [
     "docs"
-  ]
+  ],
+  "projects_auto": true
 }

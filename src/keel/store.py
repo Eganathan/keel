@@ -169,13 +169,22 @@ class Workspace:
     def projects_ignore(self) -> list[str]:
         return [str(name) for name in self.config.get("projects_ignore", [])]
 
-    def set_projects(self, root: str | None, ignore: Sequence[str] | None = None) -> None:
-        """Set where projects live: every visible folder under `root` is a project, except those in `ignore`.
-        `root` must be an existing folder inside the project folder; None clears it. `ignore` is kept as it is
+    @property
+    def projects_auto(self) -> bool:
+        """Whether every folder under the projects root counts as a project without being registered."""
+        return bool(self.config.get("projects_root")) and bool(self.config.get("projects_auto"))
+
+    def set_projects(
+        self, root: str | None, ignore: Sequence[str] | None = None, auto: bool | None = None
+    ) -> None:
+        """Set where projects live. `root` must be an existing folder inside the project folder (None clears it
+        and the auto switch); the folders under it are suggested as projects, except those in `ignore`, and
+        counted as projects without registration when `auto` is true. `ignore` and `auto` are kept as they are
         when not given."""
         config = dict(self.config)
         if root is None:
             config.pop("projects_root", None)
+            config.pop("projects_auto", None)
         else:
             base = (self.root.parent if self.root.name == ".keel" else self.root).resolve()
             relative = root.strip().strip("/")
@@ -189,6 +198,12 @@ class Workspace:
             config["projects_root"] = target.relative_to(base).as_posix()
         if ignore is not None:
             config["projects_ignore"] = sorted({name.strip() for name in ignore if name.strip()})
+        if auto:
+            if not config.get("projects_root"):
+                raise ValidationError("set a projects root before turning automatic tracking on")
+            config["projects_auto"] = True
+        elif auto is False:
+            config.pop("projects_auto", None)
         validate("config", config)
         _write_json(self.root / self.CONFIG, config)
         self.config = config

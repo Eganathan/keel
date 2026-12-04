@@ -449,11 +449,15 @@ class Toolbox:
         document = {"schema_version": 0, **args}
         validate("item", document)
         collection = self.workspace.get_collection(args["collection"])
-        project = args.get("fields", {}).get("project")
-        if isinstance(project, str):
-            ensure_registered(self.workspace, project)
+        self._track_project(args)
         stored = self.workspace.add_item(Item.from_document(document))
         return item_view(stored, collection)
+
+    def _track_project(self, args: dict[str, Any]) -> None:
+        """With automatic tracking, the first item filed against a project folder registers the project."""
+        project = (args.get("fields") or {}).get("project")
+        if isinstance(project, str):
+            ensure_registered(self.workspace, project)
 
     def _tool_claim_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
@@ -541,6 +545,7 @@ class Toolbox:
         if "fields" in args:
             document["fields"] = {**document.get("fields", {}), **args["fields"]}
         validate("item", document)
+        self._track_project(args)
         return item_view(self.workspace.update_item(Item.from_document(document)), collection)
 
     def _tool_send_message(self, args: dict[str, Any]) -> dict[str, Any]:

@@ -23,6 +23,7 @@ from keel.assets import asset_problems
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
 from keel.model import Collection, Item
+from keel.projects import project_problems
 from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
 from keel.store import _TMP_PREFIX, Workspace, _is_date, _is_url, check_fields
@@ -377,8 +378,11 @@ def diagnose(
             if item is not None:
                 found[item.id] = (item_path, item)
         _check_parents(run, collection, found)
-    try:  # git links need a workspace the store can open; a damaged one is already reported above
-        for problem in link_problems(Workspace.open(path), datetime.datetime.now(datetime.UTC)):
+    try:  # these need a workspace the store can open; a damaged one is already reported above
+        opened = Workspace.open(path)
+        for problem in project_problems(opened):
+            run.warn("project", None, problem)
+        for problem in link_problems(opened, datetime.datetime.now(datetime.UTC)):
             run.warn("git", None, problem)
     except KeelError:
         pass

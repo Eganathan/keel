@@ -10,11 +10,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from keel.errors import NotFoundError
 from keel.gitinfo import is_repository, run_git
 from keel.ids import slug
 from keel.importers import DESCRIPTION_CAP, describe_markdown
 from keel.model import FieldValue, Item
-from keel.projects import PROJECTS, SKIP, folder_projects, project_dir, registered_projects
+from keel.projects import (
+    PROJECTS,
+    SKIP,
+    folder_candidates,
+    folder_projects,
+    project_dir,
+    registered_projects,
+)
 from keel.store import Workspace
 
 MAX_DEPTH = 2
@@ -148,7 +156,7 @@ def discover(workspace: Workspace) -> list[Candidate]:
     base = project_dir(workspace).resolve()
     folders: list[Path] = []
     if workspace.projects_root:  # every folder under the root is a project
-        folders = [base / path for path in folder_projects(workspace).values()]
+        folders = [base / path for path in folder_candidates(workspace).values()]
     else:
         _walk(base, base, 1, folders)
     registered = {
@@ -193,13 +201,68 @@ def _has_projects(workspace: Workspace) -> bool:
 
 
 def ensure_registered(workspace: Workspace, project: str) -> bool:
-    """Give a project that exists only as a folder its record in `projects`, the first time work is filed
-    against it. Returns whether a record was created; a project that is already registered, or is not a folder
-    of the workspace, is left alone."""
+    """With automatic tracking, give a project that exists only as a folder its record in `projects`, the first
+    time work is filed against it. Returns whether a record was created; without automatic tracking, or for a
+    project that is registered or not a folder of the workspace, nothing happens."""
+    if not workspace.projects_auto or project not in folder_projects(workspace):
+        return False
     if not _has_projects(workspace) or project in {i.id for i in workspace.list_items(PROJECTS)}:
         return False
+    return track(workspace, [project]) == [project]
+
+
+def track(workspace: Workspace, ids: list[str]) -> list[str]:
+    """Register the found folders `ids` as projects. Returns the ids registered now; one already registered is
+    skipped, one that is no folder of the workspace raises NotFoundError (and nothing is registered)."""
+    found = {c.id: c for c in discover(workspace)}
+    unknown = [i for i in ids if i not in found]
+    if unknown:
+        raise NotFoundError(
+            f"no folder to track as {', '.join(unknown)} (found: {', '.join(found) or 'none'})"
+        )
+    done = []
+    for project in ids:
+        if not found[project].registered:
+            workspace.add_item(found[project].to_item())
+            done.append(project)
+    return done
+
+
+def untrack(workspace: Workspace, project: str) -> None:
+    """Stop tracking a project: remove its record and, when its folder is under the projects root, ignore the
+    folder so it is not suggested again. Its todos and docs stay where they are."""
+    record = next((i for i in registered_projects(workspace) if i.id == project), None)
+    if record is None:
+        raise NotFoundError(f"project {project} is not tracked")
+    workspace.delete_item(PROJECTS, project)
+    root = workspace.projects_root
+    if root and record.path and record.path.strip("/").startswith(root.strip("/") + "/"):
+        name = record.path.strip("/").split("/")[-1]
+        workspace.set_projects(root, [*workspace.projects_ignore, name])
+
+
+def overview(workspace: Workspace) -> list[dict[str, object]]:
+    """Every project and folder the workspace knows, for listing: tracked (registered, or counted because the
+    root is tracked automatically) or found (only suggested), and whether its folder exists."""
+    automatic = set(folder_projects(workspace))
+    rows: list[dict[str, object]] = []
+    seen: set[str] = set()
     for candidate in discover(workspace):
-        if candidate.id == project and not candidate.registered:
-            workspace.add_item(candidate.to_item())
-            return True
-    return False
+        seen.add(candidate.id)
+        tracked = candidate.registered or candidate.id in automatic
+        rows.append(
+            {
+                "id": candidate.id,
+                "path": candidate.path,
+                "state": "tracked" if tracked else "found",
+                "folder": True,
+            }
+        )
+    base = project_dir(workspace)
+    for item in registered_projects(workspace):
+        if item.id not in seen:
+            exists = item.path is not None and (base / item.path).is_dir()
+            rows.append(
+                {"id": item.id, "path": item.path or "", "state": "tracked", "folder": exists}
+            )
+    return rows
