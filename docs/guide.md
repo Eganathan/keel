@@ -210,7 +210,7 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The twenty-four tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `mark_verified`.
+The twenty-seven tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `mark_verified`.
 
 ## Work by stage, and the changelog (the command-center preset)
 
@@ -249,6 +249,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel batch FILE\|- [--dry-run]` | write: many add/update/move operations from JSON Lines, all or nothing; a dry run proves it would work |
 | `keel list ... --where FIELD=VALUE` | only items whose field has the value (repeatable; `*` set, `!` not set), e.g. `--where assignee=human` |
 | `keel briefing [--budget TOKENS] [--since-last]` | what is in flight; `--budget` leaves out the least important lines to fit, `--since-last` shows first what changed since the last time. The session-start hook uses a default budget of about 1,200 tokens; to also get the changes there, change its command in `.claude/settings.json` to `keel briefing --hook --since-last` |
+| `keel start <collection> <id> [--branch B] [--to STATE]` / `keel note <collection> <id> TEXT` / `keel done <collection> <id> [--note T] [--no-changelog]` | the work lifecycle: start claims, moves into work and records a branch; note appends a dated line the next session reads first; done writes the changelog row (with the commit), walks to the final state with every rule checked and releases the claim. All or nothing |
 | `keel claim <collection> <id> [--minutes N] [--force]` / `keel release <collection> <id>` | claim an item so no one else works on it (default four hours); someone else's update or move is refused, naming the holder, unless `--force`. Set `KEEL_ACTOR` to name a session |
 | `keel upgrade [--dry-run] [--undo] [--force]` | after installing a newer Keel: back up the workspace, apply data migrations (all or nothing), refresh the agent files, run the doctor. `--undo` restores the backup |
 | `keel update-agent [--dry-run] [--force]` | refresh the skills and AGENTS.md block Keel wrote when they are out of date; a file you edited is kept unless `--force` |

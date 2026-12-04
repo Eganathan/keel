@@ -395,6 +395,36 @@ def build_parser() -> argparse.ArgumentParser:
     release.add_argument("id")
     release.add_argument("--force", action="store_true", help="release a claim someone else holds")
 
+    begin = commands.add_parser(
+        "start",
+        parents=[common, readable],
+        help="start work: claim the item, move it into work, record a branch (resume-safe)",
+    )
+    begin.add_argument("collection")
+    begin.add_argument("id")
+    begin.add_argument("--branch", help="the branch to record (default: keel/<collection>-<id>)")
+    begin.add_argument("--to", dest="to_state", help="a working state to start in")
+    begin.add_argument("--minutes", type=int, help="claim length (default 240)")
+    begin.add_argument("--force", action="store_true", help="take over a claim someone else holds")
+    note = commands.add_parser(
+        "note",
+        parents=[common, readable],
+        help="add a dated progress or next-step note to an item, for the next session",
+    )
+    note.add_argument("collection")
+    note.add_argument("id")
+    note.add_argument("text", nargs="+")
+    finish = commands.add_parser(
+        "done",
+        parents=[common, readable],
+        help="finish work: changelog row, final state (all rules checked), release the claim",
+    )
+    finish.add_argument("collection")
+    finish.add_argument("id")
+    finish.add_argument("--note", help="what was done (for the changelog row and the notes)")
+    finish.add_argument("--no-changelog", action="store_true", help="do not write a changelog row")
+    finish.add_argument("--force", action="store_true", help="although someone else holds a claim")
+
     verified = commands.add_parser(
         "mark-verified",
         parents=[common, readable],
@@ -1354,6 +1384,31 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
                 "nothing to change: give at least one of --title, --description, --field ..."
             )
         _emit(box.call("update_item", params), args.json, _item_lines)
+    elif args.command == "start":
+        params = {"collection": args.collection, "id": args.id}
+        for key in ("branch", "to_state", "minutes"):
+            if getattr(args, key):
+                params[key] = getattr(args, key)
+        if args.force:
+            params["force"] = True
+        data = box.call("start_item", params)
+        _emit(
+            data,
+            args.json,
+            lambda d: [*_item_lines(d), f"  suggested branch: {d['suggested_branch']}"],
+        )
+    elif args.command == "note":
+        params = {"collection": args.collection, "id": args.id, "text": " ".join(args.text)}
+        _emit(box.call("add_note", params), args.json, _item_lines)
+    elif args.command == "done":
+        params = {"collection": args.collection, "id": args.id}
+        if args.note:
+            params["note"] = args.note
+        if args.no_changelog:
+            params["changelog"] = False
+        if args.force:
+            params["force"] = True
+        _emit(box.call("finish_item", params), args.json, _item_lines)
     elif args.command in {"claim", "release"}:
         params = {"collection": args.collection, "id": args.id}
         if args.force:

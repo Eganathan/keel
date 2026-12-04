@@ -1,0 +1,35 @@
+{
+  "name": "add_note",
+  "description": "Append a dated, signed progress or next-step line to an item (for example what you tried, or what to do next), so a later session resumes from it instead of re-deriving the state from git and chat. Notes are kept newest-last and the oldest fall off after about 4,000 characters. Not blocked by someone else's claim.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      }
+    },
+    "required": [
+      "collection",
+      "id",
+      "text"
+    ]
+  }
+}

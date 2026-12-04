@@ -15,6 +15,7 @@ from keel.errors import NotFoundError
 from keel.flow import overflow
 from keel.freshness import DOCS, stale_docs
 from keel.gitinfo import git_state
+from keel.lifecycle import last_note
 from keel.model import Collection, Item
 from keel.projects import belongs_to, is_assigned, project_dir, project_ids, project_paths
 from keel.store import Workspace
@@ -39,6 +40,9 @@ def _listed(item: Item, now: datetime.datetime) -> dict[str, str]:
     held = live_claim(item, now)
     if held is not None:
         row["claimed_by"] = held[0]
+    note = last_note(item)
+    if note:
+        row["note"] = note[:100]
     return row
 
 

@@ -43,6 +43,7 @@ from keel.flow import overflow
 from keel.freshness import project_of_item
 from keel.gitinfo import head
 from keel.importers import slug
+from keel.lifecycle import add_note, finish, start
 from keel.minimd import to_html
 from keel.model import Collection, Item
 from keel.output import project
@@ -415,6 +416,47 @@ class Toolbox:
         self._guard_claim(collection.id, args["id"], args)
         item = self.workspace.get_item(collection.id, args["id"])
         return item_view(self.workspace.update_item(released(item)), collection)
+
+    def _tool_start_item(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection = self.workspace.get_collection(args["collection"])
+        self._guard_claim(collection.id, args["id"], args)
+        item, suggestion = start(
+            self.workspace,
+            collection,
+            args["id"],
+            actor=self.actor,
+            now=self.clock(),
+            minutes=args.get("minutes", DEFAULT_CLAIM_MINUTES),
+            branch=args.get("branch"),
+            to_state=args.get("to_state"),
+        )
+        return item_view(item, collection) | {"suggested_branch": suggestion}
+
+    def _tool_add_note(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection = self.workspace.get_collection(args["collection"])
+        item = add_note(
+            self.workspace,
+            collection,
+            args["id"],
+            actor=self.actor,
+            now=self.clock(),
+            text=args["text"],
+        )
+        return item_view(item, collection)
+
+    def _tool_finish_item(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection = self.workspace.get_collection(args["collection"])
+        self._guard_claim(collection.id, args["id"], args)
+        item = finish(
+            self.workspace,
+            collection,
+            args["id"],
+            actor=self.actor,
+            now=self.clock(),
+            note=args.get("note"),
+            changelog=args.get("changelog", True),
+        )
+        return item_view(item, collection)
 
     def _tool_update_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])

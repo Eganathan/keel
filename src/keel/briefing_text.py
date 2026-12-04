@@ -68,8 +68,9 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
             block.lines.append(_Line(f"  {state['title']} ({state['count']})", priority))
             for item in shown:
                 held = f" (claimed by {item['claimed_by']})" if item.get("claimed_by") else ""
+                last = f" | last note: {item['note']}" if item.get("note") else ""
                 block.lines.append(
-                    _Line(f"    {item['id']}: {_clip(item['title'])}{held}", priority)
+                    _Line(f"    {item['id']}: {_clip(item['title'])}{held}{last}", priority)
                 )
             if state["count"] > len(shown):
                 block.lines.append(_Line(f"    ... {state['count'] - len(shown)} more", priority))

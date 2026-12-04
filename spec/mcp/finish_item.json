@@ -1,0 +1,43 @@
+{
+  "name": "finish_item",
+  "description": "Finish an item: write its changelog row (linked to the item, with the project, the date and the commit), walk it to its final state with every rule checked, release your claim and note the commit. All or nothing: if a step is refused the changelog row is removed and the item is left as it was. Repeating it on finished work changes nothing.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "note": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "What was done, for the changelog row and the notes."
+      },
+      "changelog": {
+        "type": "boolean",
+        "description": "Set false to skip the changelog row."
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Finish although someone else holds a claim."
+      }
+    },
+    "required": [
+      "collection",
+      "id"
+    ]
+  }
+}

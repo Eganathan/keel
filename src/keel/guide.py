@@ -84,6 +84,10 @@ def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "- `keel move <collection> <id> <state>`: change the state. A refused move lists the states it can go to "
         "and any rule that blocked it. "
         "`--through` walks several states at once to record work already done (all or nothing).",
+        "- Work lifecycle, so the next session can resume: `keel start <collection> <id>` (claims it, moves it into "
+        'work, records a branch), `keel note <collection> <id> "what you did, what is next"` (read an item\'s '
+        'notes with `show` before continuing), `keel done <collection> <id> --note "..."` (changelog row, final '
+        "state with every rule checked, releases the claim). Set `KEEL_ACTOR` to name your session.",
         "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
         "- Many changes at once (a migration, a planning session): the `batch` tool or `keel batch FILE|-` takes "
         "JSON Lines, all or nothing, and `--dry-run` proves it would work first.",

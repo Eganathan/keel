@@ -1,0 +1,48 @@
+{
+  "name": "start_item",
+  "description": "Start work on an item so the next session can resume it: claim it (see claim_item), move it into its first working state, and record a branch name (suggested as keel/<collection>-<id>, or the one you give). Starting work already in progress only refreshes your claim. Read the item's notes first: they say where the last session stopped. Returns the item and the suggested branch.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "branch": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "to_state": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "A working (non-final) state to start in, instead of the first one after the initial state."
+      },
+      "minutes": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1440
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Take over a claim someone else holds."
+      }
+    },
+    "required": [
+      "collection",
+      "id"
+    ]
+  }
+}
