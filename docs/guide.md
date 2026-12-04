@@ -331,6 +331,8 @@ An item can carry `acceptance` (what done means) and `verify` (the command that 
 
 Pin the places you go to all the time (store listings, internal docs, build and log tools) in the sidebar. Add the collection once, from the sidebar's "+ Add quick links" or with `keel preset quick-links`. A **group** is an entry with no address (Stores); the **links** inside it point at it as their parent (App Store, Play Store, Windows site). **Pin** a group or a lone link to put it in the sidebar, where a group expands in place and every link opens in a new tab; the Quick links page lets you pin, unpin and reorder (drag, or the arrows) and add links and groups. Each entry has a short title and a one-line description of what it is and when to use it.
 
+To fill it in one step, export your browser's bookmarks as an HTML file and run `keel import bookmarks bookmarks.html --collection links` (add `--apply` to write; it previews first), or use the Import page. Folders become groups, bookmarks become links inside them, scripts and local files are left out, and importing again changes nothing; nothing is pinned for you.
+
 The same entries help your agent: the briefing names the pinned ones (titles and descriptions, never addresses) so a task that mentions "the store" or "the build tool" starts informed, and `keel search` and `keel list links` give the addresses on request. Keel never opens or fetches a link. Do not put a key or token in a link's address or text: the doctor warns when something looks like one, and a secret belongs in a reference such as `env:NAME`.
 
 ## Where `.keel` lives (and keeping it private)

@@ -254,3 +254,17 @@ def test_docs_whose_files_cannot_be_found_warn_about_the_root(ws: Workspace) -> 
     assert import_warnings(ws, "docs", right, kind="docs", project=None) == []
     [warning] = import_warnings(ws, "docs", wrong, kind="docs", project=None)
     assert "1 of 1" in warning and "--root" in warning and ".keel" in warning
+
+
+def test_a_dry_run_lets_a_child_name_a_parent_from_the_same_run(tmp_path: Path) -> None:
+    """A preview must not report a problem for a good import: the parent is not written yet, but it is accepted."""
+    from tests.helpers import make_item
+
+    workspace = Workspace.init(tmp_path / ".keel", "Tree")
+    install_tracker(workspace)
+    parent = make_item("group", collection="docs", title="Group", fields={})
+    child = make_item("leaf", collection="docs", title="Leaf", parent="group", fields={})
+    preview = run_import(workspace, "docs", [parent, child], apply=False)
+    assert preview.problems == [] and preview.created == ["group", "leaf"]
+    assert workspace.list_items("docs") == []  # nothing was written
+    assert run_import(workspace, "docs", [parent, child], apply=True).problems == []

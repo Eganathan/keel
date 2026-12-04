@@ -577,14 +577,18 @@ async function pageImport() {
   const options = UI.options(info.collections.map((c) => [c.id, c.title]));
   main.innerHTML = UI.header({ title: "Import", lead: "Bring in what you already have. Nothing is written until you have seen the preview and press Import." })
     + `<form class="card form" id="import-form" autocomplete="off">`
-    + UI.field({ id: "imp-kind", label: "What are you importing?", type: "select", optionsHtml: UI.options([["checklist", "A Markdown checklist (- [ ] and - [x] lines), one item per line"], ["docs", "A folder of Markdown files, one item per file"]]) })
+    + UI.field({ id: "imp-kind", label: "What are you importing?", type: "select", optionsHtml: UI.options([["checklist", "A Markdown checklist (- [ ] and - [x] lines), one item per line"], ["docs", "A folder of Markdown files, one item per file"], ["bookmarks", "Your browser's exported bookmarks (an HTML file): folders become groups, bookmarks become links"]]) })
     + UI.field({ id: "imp-path", star: false, label: "Path inside your project folder", required: true, placeholder: "notes/backlog.md", hintHtml: `<span class="hint">Relative to <code>${esc(info.workspace.project_dir)}</code>. Files outside it are refused. A folder of Markdown files is linked, not copied: each item points at its file, so keep the files where they are.</span>` })
     + UI.field({ id: "imp-collection", label: "Into which collection", type: "select", optionsHtml: options })
     + UI.field({ id: "imp-project", label: "Project name (optional)", placeholder: "android", wrapId: "imp-project-row" })
     + UI.field({ id: "imp-overwrite", label: "Replace items that already exist and differ", type: "checkbox" })
     + `<div class="row">${UI.submit("Preview")}</div></form><div id="imp-out"></div>`;
   const kind = document.getElementById("imp-kind");
-  const sync = () => (document.getElementById("imp-project-row").hidden = kind.value !== "checklist");
+  const sync = () => {
+    document.getElementById("imp-project-row").hidden = kind.value !== "checklist";
+    document.getElementById("imp-path").placeholder = { checklist: "notes/backlog.md", docs: "notes", bookmarks: "bookmarks.html" }[kind.value];
+    if (kind.value === "bookmarks" && [...document.getElementById("imp-collection").options].some((o) => o.value === "links")) document.getElementById("imp-collection").value = "links";
+  };
   kind.onchange = sync; sync();
   const run = async (apply) => {
     const body = { kind: kind.value, path: document.getElementById("imp-path").value.trim(), collection: document.getElementById("imp-collection").value, project: document.getElementById("imp-project").value.trim(), overwrite: document.getElementById("imp-overwrite").checked, apply };

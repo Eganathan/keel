@@ -470,9 +470,12 @@ class Workspace:
             raise ConflictError("a new item starts in the initial state; change it with move()")
         return replace(item, state=workflow.initial.id, state_since=_today())
 
-    def check_item(self, item: Item, *, keep_state: bool = False) -> Item:
-        """Run every check `add_item` or `update_item` would run, without writing. Returns the prepared item."""
-        others = {i.id: i for i in self.list_items(item.collection)}
+    def check_item(
+        self, item: Item, *, keep_state: bool = False, pending: Mapping[str, Item] | None = None
+    ) -> Item:
+        """Run every check `add_item` or `update_item` would run, without writing. Returns the prepared item.
+        `pending` are items a dry run has accepted but not written, so a child can name a parent from the same run."""
+        others = {**(pending or {}), **{i.id: i for i in self.list_items(item.collection)}}
         prepared = self._prepare(item, keep_state)
         self._validate_item(
             prepared, {**others, prepared.id: prepared} if prepared.id in others else others

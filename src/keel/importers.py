@@ -14,8 +14,10 @@ import re
 import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from keel.errors import KeelError, ValidationError
 from keel.ids import slug
@@ -68,6 +70,9 @@ def run_import(
     report = ImportReport(applied=apply, warnings=list(warnings))
     existing = {i.id: i for i in workspace.list_items(collection_id)}
     seen: set[str] = set()
+    pending: dict[
+        str, Item
+    ] = {}  # accepted by a dry run and not written: a later item may name one as its parent
     for item in candidates:
         if item.id in seen:
             report.problems.append(f"{item.id}: appears twice in this import")
@@ -83,14 +88,18 @@ def run_import(
                 elif not overwrite:
                     report.skipped.append(item.id)
                 else:
-                    workspace.check_item(item, keep_state=True)
+                    workspace.check_item(item, keep_state=True, pending=pending)
                     if apply:
                         workspace.update_item(item, keep_state=True)
+                    else:
+                        pending[item.id] = item
                     report.updated.append(item.id)
             else:
-                workspace.check_item(item, keep_state=True)
+                workspace.check_item(item, keep_state=True, pending=pending)
                 if apply:
                     workspace.add_item(item, keep_state=True)
+                else:
+                    pending[item.id] = item
                 report.created.append(item.id)
         except KeelError as error:
             report.problems.append(f"{item.id}: {error}")
@@ -322,6 +331,113 @@ def json_items(
                 url=str(row[url_key]) if url_key and row.get(url_key) else None,
                 path=str(row[path_key]) if path_key and row.get(path_key) else None,
                 fields=fields,
+            )
+        )
+    return items
+
+
+# -- a browser's exported bookmarks (the Netscape bookmark file every browser can export) ----------------------
+
+MAX_BOOKMARKS = 2000
+
+
+@dataclass(frozen=True)
+class Bookmark:
+    folder: str  # the folder path, "Stores / Beta" for a nested one; empty at the top
+    title: str
+    url: str
+
+
+class _BookmarkParser(HTMLParser):
+    """Walks `<DL>` lists: a `<H3>` names the folder opened by the next `<DL>`; an `<A HREF>` is a bookmark."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str | None] = []
+        self.pending: str | None = None
+        self.found: list[Bookmark] = []
+        self._tag: str | None = None
+        self._text = ""
+        self._href = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"h3", "a"}:
+            self._tag, self._text = tag, ""
+            self._href = dict(attrs).get("href") or "" if tag == "a" else ""
+        elif tag == "dl":
+            self.stack.append(self.pending)
+            self.pending = None
+
+    def handle_data(self, data: str) -> None:
+        if self._tag:
+            self._text += data
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "dl" and self.stack:
+            self.stack.pop()
+        elif tag == self._tag:
+            text = " ".join(self._text.split())
+            if tag == "h3":
+                self.pending = text
+            elif self._href:
+                folder = " / ".join(name for name in self.stack if name)
+                self.found.append(Bookmark(folder, text, self._href.strip()))
+            self._tag = None
+
+
+def parse_bookmarks(path: Path) -> list[Bookmark]:
+    parser = _BookmarkParser()
+    parser.feed(path.read_text(encoding="utf-8", errors="replace"))
+    if not parser.found:
+        raise ValueError("no bookmarks found: export them from your browser as an HTML file")
+    return parser.found[:MAX_BOOKMARKS]
+
+
+def _web(url: str) -> bool:
+    return urlparse(url).scheme in {"http", "https"} and bool(urlparse(url).hostname)
+
+
+def bookmark_warnings(path: Path) -> list[str]:
+    skipped = sum(1 for b in parse_bookmarks(path) if not _web(b.url))
+    if not skipped:
+        return []
+    noun = "bookmark is not a web address" if skipped == 1 else "bookmarks are not web addresses"
+    return [
+        f"{skipped} {noun} (a script or a local file) and {'was' if skipped == 1 else 'were'} left out"
+    ]
+
+
+def bookmarks_items(path: Path, collection_id: str) -> list[Item]:
+    """Folders become groups (items with no address) and bookmarks become links inside them; a nested folder is
+    flattened into one group named by its path. Ids come from the title and address, so importing again changes
+    nothing. Only http and https addresses are imported."""
+    items: list[Item] = []
+    groups: dict[str, str] = {}
+    for mark in parse_bookmarks(path):
+        if not _web(mark.url):
+            continue
+        parent = None
+        if mark.folder:
+            if mark.folder not in groups:
+                groups[mark.folder] = slug(mark.folder, 40) + "-" + _hash(mark.folder)
+                items.append(
+                    Item(
+                        id=groups[mark.folder],
+                        collection=collection_id,
+                        title=make_title(mark.folder),
+                        description=f"Imported from your bookmarks: {mark.folder}",
+                    )
+                )
+            parent = groups[mark.folder]
+        host = urlparse(mark.url).hostname or mark.url
+        items.append(
+            Item(
+                id=slug(mark.title or host, 32) + "-" + _hash(f"{mark.folder}\0{mark.url}"),
+                collection=collection_id,
+                title=make_title(mark.title or host),
+                description=f"Bookmark: {host}",
+                url=mark.url,
+                parent=parent,
             )
         )
     return items

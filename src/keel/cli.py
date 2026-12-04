@@ -42,6 +42,8 @@ from keel.health import (
 from keel.importers import (
     ImportReport,
     apply_defaults,
+    bookmark_warnings,
+    bookmarks_items,
     checklist_items,
     docs_items,
     import_warnings,
@@ -612,6 +614,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME=VALUE",
         help="give every imported item this field (repeatable), e.g. --set type=release",
     )
+    bmk = kinds.add_parser(
+        "bookmarks",
+        parents=[common, shared],
+        help="a browser's exported bookmarks (HTML): folders become groups, bookmarks become links",
+    )
+    bmk.add_argument("file")
     chk = kinds.add_parser(
         "checklist", parents=[common, shared], help="a Markdown file of - [ ] / - [x] bullets"
     )
@@ -927,7 +935,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def _cmd_import(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     args.collection = workspace.resolve_collection(args.collection)
-    if args.kind == "checklist":
+    if args.kind == "bookmarks":
+        candidates = bookmarks_items(Path(args.file), args.collection)
+    elif args.kind == "checklist":
         candidates = checklist_items(
             workspace, Path(args.file), args.collection, project=args.project
         )
@@ -959,6 +969,8 @@ def _cmd_import(args: argparse.Namespace) -> int:
     warnings = import_warnings(
         workspace, args.collection, candidates, kind=args.kind, project=project_name
     )
+    if args.kind == "bookmarks":
+        warnings = [*bookmark_warnings(Path(args.file)), *warnings]
     report: ImportReport = run_import(
         workspace,
         args.collection,

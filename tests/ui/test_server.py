@@ -1005,3 +1005,24 @@ def test_quick_links_are_offered_added_pinned_and_reordered(live: Client) -> Non
     )  # a link inside a group is not pinned on its own
     assert live.post("/api/pins/order", {"ids": "tools"})[0] == 400
     assert [p["id"] for p in live.get("/api/pins")[1]["pinned"]] == ["tools", "stores"]
+
+
+def test_bookmarks_are_previewed_then_imported_into_quick_links(
+    live: Client, project: Path
+) -> None:
+    live.post("/api/preset/quick-links", {})
+    (project / "bm.html").write_text(
+        '<DL><p><DT><H3>Tools</H3><DL><p><DT><A HREF="https://build.example.com">Build</A></DL><p><DT><A HREF="file:///etc/hosts">Local</A></DL><p>',
+        encoding="utf-8",
+    )
+    body = {"kind": "bookmarks", "path": "bm.html", "collection": "links"}
+    status, preview = live.post("/api/import", body)
+    assert status == 200 and len(preview["created"]) == 2 and not preview["problems"]
+    assert any("not a web address" in w for w in preview["warnings"])
+    assert live.get("/api/pins?all=1")[1]["entries"] == []  # a preview wrote nothing
+    assert live.post("/api/import", {**body, "apply": True})[1]["applied"] is True
+    entries = live.get("/api/pins?all=1")[1]["entries"]
+    assert [e["title"] for e in entries] == ["Tools"] and entries[0]["children"][0][
+        "url"
+    ] == "https://build.example.com"
+    assert live.post("/api/import", {**body, "path": "../outside.html"})[0] == 400

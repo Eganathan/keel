@@ -45,7 +45,14 @@ from keel.connectors import (
 from keel.discover import discover, overview, track_folder, untrack
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError
-from keel.importers import checklist_items, docs_items, import_warnings, run_import
+from keel.importers import (
+    bookmark_warnings,
+    bookmarks_items,
+    checklist_items,
+    docs_items,
+    import_warnings,
+    run_import,
+)
 from keel.minimd import to_html
 from keel.presets import install_tracker
 from keel.projects import PROJECTS, SKIP, belongs_to, project_dir, project_paths
@@ -460,8 +467,12 @@ def api_import(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, A
             if not target.is_dir():
                 raise ApiError(400, "docs are imported from a folder")
             candidates = docs_items(target, collection, root=project_dir(workspace).resolve())
+        elif kind == "bookmarks":
+            if not target.is_file():
+                raise ApiError(400, "bookmarks are imported from an exported HTML file")
+            candidates = bookmarks_items(target, collection)
         else:
-            raise ApiError(400, "kind must be checklist or docs")
+            raise ApiError(400, "kind must be checklist, docs or bookmarks")
     except (
         ValueError,
         UnicodeDecodeError,
@@ -471,6 +482,8 @@ def api_import(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, A
     warnings = import_warnings(
         workspace, collection, candidates, kind=kind, project=body.get("project") or None
     )
+    if kind == "bookmarks":
+        warnings = [*bookmark_warnings(target), *warnings]
     report = run_import(
         workspace,
         collection,

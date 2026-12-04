@@ -264,7 +264,36 @@ def quick_links(page, base: str) -> None:  # type: ignore[no-untyped-def]
     check(page.locator("nav .ql-head").count() == 1, "unpinning removes it from the sidebar")
 
 
-def run(url: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
+def bookmarks(page, base: str, hub: Path) -> None:  # type: ignore[no-untyped-def]
+    """Import a browser's exported bookmarks into Quick links from the Import page: preview, then import."""
+    (hub / "bookmarks.html").write_text(
+        '<DL><p><DT><H3>Stores</H3><DL><p><DT><A HREF="https://apps.example.com/a">App Store</A><DT><A HREF="https://play.example.com/a">Play Store</A></DL><p>'
+        '<DT><A HREF="javascript:alert(1)">Bookmarklet</A></DL><p>',
+        encoding="utf-8",
+    )
+    page.goto(base + "#/import")
+    page.wait_for_selector("#imp-kind")
+    page.select_option("#imp-kind", "bookmarks")
+    page.fill("#imp-path", "bookmarks.html")
+    page.click("#import-form button[type=submit]")
+    page.wait_for_selector("#imp-go")
+    text = page.inner_text("main")
+    check(
+        "3 to create" in text.replace("\n", " ") and "web address" in text,
+        "the bookmarks preview counts groups and links and warns about scripts",
+    )
+    page.click("#imp-go")
+    page.wait_for_timeout(800)
+    page.goto(base + "#/links")
+    page.wait_for_selector("h1:has-text('Quick links')")
+    page.wait_for_timeout(300)
+    check(
+        "App Store" in page.inner_text("main") and "Stores" in page.inner_text("main"),
+        "imported bookmarks appear on the Quick links page, unpinned",
+    )
+
+
+def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-untyped-def]
     base = url.split("?")[0]
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -385,6 +414,7 @@ def run(url: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
             "stopping tracking removes it from the sidebar",
         )
         quick_links(page, base)
+        bookmarks(page, base, hub)
         page.goto(base + "#/secrets")
         page.wait_for_selector("h1:has-text('Secrets')")
         page.wait_for_timeout(300)
@@ -436,7 +466,7 @@ def main() -> int:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            run(f"http://127.0.0.1:{server.server_address[1]}/?t={token}", fake, fake_base)
+            run(f"http://127.0.0.1:{server.server_address[1]}/?t={token}", fake, fake_base, hub)
         finally:
             server.shutdown()
             server.server_close()
