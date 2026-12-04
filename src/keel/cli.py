@@ -23,6 +23,7 @@ from keel.agents import (
 from keel.assets import update_assets
 from keel.bootstrap import Bootstrap
 from keel.briefing_text import render as render_briefing
+from keel.connector_checks import record, run_check, telegram_chats
 from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.delta import since_last
 from keel.discover import discover, overview, track, untrack
@@ -51,7 +52,7 @@ from keel.model import Collection
 from keel.output import FORMATS, group_rows, project, render
 from keel.presets import install_command_center, install_tracker
 from keel.projects import item_folder
-from keel.secrets import SecretRef
+from keel.secrets import SecretRef, resolve
 from keel.setup import setup_status
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
@@ -400,7 +401,19 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--title")
     rep.add_argument("--name", help="the PDF's name, without .pdf")
 
-    commands.add_parser("connectors", parents=[common, readable], help="list the connectors")
+    conns = commands.add_parser(
+        "connectors",
+        parents=[common, readable],
+        help="list the connectors, check that they work, or list a Telegram bot's chats",
+    )
+    conns.add_argument(
+        "action",
+        nargs="?",
+        choices=["list", "check", "chats"],
+        default="list",
+        help="check: prove each connector works without sending; chats: the chats that wrote to a bot",
+    )
+    conns.add_argument("name", nargs="?", help="one connector (default: all, for check)")
 
     flow = commands.add_parser(
         "overflow",
@@ -1224,6 +1237,65 @@ def _feedback_add(args: argparse.Namespace, workspace: Workspace | None, repo: s
     return 0
 
 
+def _connector_secret_value(connector: dict[str, Any]) -> str | None:
+    reference = connector.get("secret_ref")
+    return resolve(SecretRef.parse(str(reference))) if reference else None
+
+
+def _cmd_connectors(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    if args.action == "list":
+        _emit(Toolbox(workspace, client="cli").call("list_connectors"), args.json, _connector_lines)
+        return 0
+    settings = load_connectors(workspace.root)
+    known = settings["connectors"]
+    names = [args.name] if args.name else sorted(known)
+    for name in names:
+        if name not in known:
+            raise NotFoundError(
+                f"no connector named {name} (known: {', '.join(sorted(known)) or 'none'})"
+            )
+    audit = Audit(workspace.root / "local" / "audit.jsonl")
+    if args.action == "chats":
+        if len(names) != 1 or known[names[0]]["kind"] != "telegram":
+            raise ValidationError("chats needs the name of one Telegram connector")
+        connector = known[names[0]]
+        try:
+            found = telegram_chats(connector, _connector_secret_value(connector) or "")
+        except KeelError as error:
+            print(f"cannot list chats: {error}")
+            return 1
+        audit.record("connector_discover", True, names[0], None, "cli")
+        if not found:
+            print(
+                "no chat has written to the bot yet: open the bot in Telegram and press Start, then try again"
+            )
+        for chat in found:
+            print(f"{chat['id']:<16} {chat['type']:<11} {chat['title']}")
+        return 0
+    failed = 0
+    results = []
+    for name in names:
+        connector = known[name]
+        result = run_check(connector, lambda c=connector: _connector_secret_value(c))  # type: ignore[misc]
+        record(workspace.root, name, ok=result["ok"], note=result["note"])
+        audit.record("connector_check", result["ok"], name, None, "cli")
+        failed += 0 if result["ok"] else 1
+        results.append({"name": name, **result})
+    _emit(
+        {"results": results},
+        args.json,
+        lambda d: (
+            [
+                f"{'ok  ' if r['ok'] else 'FAIL'} {r['name']} ({r['kind']}): {r['note']}"
+                for r in d["results"]
+            ]
+            or ["no connectors to check"]
+        ),
+    )
+    return 1 if failed else 0
+
+
 def _cmd_retention(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     if args.days is not None:
@@ -1718,8 +1790,6 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             args.json,
             _shaped(args, lambda d: d["hits"]) or _search_lines,
         )
-    elif args.command == "connectors":
-        _emit(box.call("list_connectors"), args.json, _connector_lines)
     elif args.command == "briefing":
         params = {"all_projects": True} if args.all else {}
         if args.project:
@@ -1842,6 +1912,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "preset": _cmd_preset,
     "overflow": _cmd_overflow,
     "retention": _cmd_retention,
+    "connectors": _cmd_connectors,
     "projects": _cmd_projects,
     "setup": _cmd_setup,
     "whats-new": _cmd_whats_new,

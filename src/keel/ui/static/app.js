@@ -569,8 +569,8 @@ const MODES = {
 // The send form, shared by the Connectors and Reports pages. The person always sees what will go out, and
 // agrees, before anything is sent.
 function sendBox(box, outbound, connectors, reports, attachment) {
-  if (!connectors.length) { box.innerHTML = UI.empty("Add a connector on the Connectors page to send a message or a report."); return; }
-  if (outbound === "off") { box.innerHTML = UI.empty("Sending is off. Switch it to Confirm or On on the Connectors page to send.", UI.button("Open Connectors", { href: "#/connectors" })); return; }
+  if (!connectors.length) { box.innerHTML = location.hash === "#/connectors" ? "" : UI.empty("Add a connector on the Connectors page to send a message or a report."); return; }
+  if (outbound === "off") { box.innerHTML = UI.empty("Sending is off. Switch it to Confirm or On on the Connectors page to send.", location.hash === "#/connectors" ? "" : UI.button("Open Connectors", { href: "#/connectors" })); return; }
   box.innerHTML = `<form class="card form" id="send-form" autocomplete="off"><h3>Send a message</h3>`
     + UI.field({ id: "snd-connector", label: "Through", type: "select", optionsHtml: UI.options(connectors.map((c) => [c.name, `${c.name} (${c.kind})`])) })
     + UI.field({ id: "snd-to", label: "To", type: "select" })
@@ -605,66 +605,269 @@ function sendBox(box, outbound, connectors, reports, attachment) {
   });
 }
 
-function connectorRow(c) {
-  const ready = c.ready ? UI.pill("ready", "ok") : UI.pill(c.secret_env ? `${c.secret_env} is not set` : "entry not found", "warn");
-  return [esc(c.name), esc(c.kind), c.targets.map(esc).join(", ") || '<span class="muted">single channel</span>', `${c.secret ? `<code>${esc(c.secret)}</code> ` : ""}${ready}`, UI.button("Remove", { kind: "danger-outline", "data-remove": c.name })];
+// -- connectors: guided setup, health checks and test messages -----------------------------------------------
+
+const KINDS = {
+  telegram: { title: "Telegram bot", blurb: "Messages and PDF reports to chats and groups, through a bot you create with BotFather.", name: "telegram", secret: "TELEGRAM_BOT_TOKEN", what: "the bot token" }, // secret-scan: allow
+  cliq: { title: "Cliq channel", blurb: "Messages to a Cliq channel through its incoming webhook.", name: "cliq", secret: "CLIQ_WEBHOOK_URL", what: "the webhook address (it carries the key)" }, // secret-scan: allow
+  email: { title: "Email (SMTP)", blurb: "Messages and reports by email, through your mail server.", name: "email", secret: "SMTP_PASSWORD", what: "the mail password" }, // secret-scan: allow
+};
+
+const ago = (iso) => {
+  const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (seconds < 90) return "just now";
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 129600) return `${Math.round(seconds / 3600)} h ago`;
+  return `${Math.round(seconds / 86400)} days ago`;
+};
+
+// How to save a secret on this machine. Keel never stores the value: a person puts it in the keychain or the
+// environment, and the page only asks whether it is there.
+function secretHowTo(source, name, info) {
+  const n = name || "NAME";
+  if (source === "keychain") {
+    if (!info.keychain) return { text: "This system has no keychain Keel can read. Use an environment variable instead.", code: "" };
+    if (info.platform === "darwin") return { text: "Run this in a terminal. It asks you for the value, so the secret is never typed on the command line:", code: `security add-generic-password -U -s keel -a ${n} -w` };
+    return { text: "Run this in a terminal. It asks you for the value:", code: `secret-tool store --label="keel ${n}" service keel account ${n}` };
+  }
+  if (info.platform === "win32") return { text: "In PowerShell, then restart the terminal. Replace the placeholder with the value:", code: `setx ${n} "paste-the-value-here"` };
+  return { text: "Add this line to your shell profile (for example ~/.zshrc), replace the placeholder with the value, then open a new terminal. Restart your agent and `keel ui` too: a program only sees variables that existed when it started.", code: `export ${n}='paste-the-value-here'` };
+}
+
+// The secret step: where it lives, its name, the exact command to save it here, and a live "is it set?" check.
+function secretPanel(prefix, kind, info, optional = false) {
+  const spec = KINDS[kind];
+  const defaultSource = info.keychain ? "keychain" : "env";
+  const html = `<p>Keel never stores ${esc(spec.what)}. You save it yourself, once, and Keel keeps only where to find it.${optional ? " Skip this if your mail server needs no login." : ""}</p>
+    <div class="row">${UI.field({ id: `${prefix}-source`, label: "Keep it in", type: "select", optionsHtml: UI.options([["keychain", info.keychain ? "The system keychain (recommended)" : "The system keychain (not available here)"], ["env", "An environment variable"]], defaultSource) })}
+    ${UI.field({ id: `${prefix}-secret`, label: "Its name", value: spec.secret, placeholder: spec.secret })}</div>
+    <div id="${prefix}-howto" class="howto"></div>
+    <p>${UI.button("Check that it is set", { id: `${prefix}-verify` })} <span id="${prefix}-status" role="status" class="muted"></span></p>`;
+  const wire = () => {
+    const source = document.getElementById(`${prefix}-source`), name = document.getElementById(`${prefix}-secret`), howto = document.getElementById(`${prefix}-howto`), status = document.getElementById(`${prefix}-status`);
+    const show = () => {
+      const h = secretHowTo(source.value, name.value.trim(), info);
+      howto.innerHTML = `<p class="muted">${esc(h.text)}</p>${h.code ? UI.code(`${prefix}-cmd`, h.code) : ""}`;
+      status.textContent = ""; status.className = "muted";
+    };
+    source.onchange = show; name.oninput = show; show();
+    document.getElementById(`${prefix}-verify`).onclick = guard(async () => {
+      const result = await api(`/api/secrets/status?source=${encodeURIComponent(source.value)}&name=${encodeURIComponent(name.value.trim())}`);
+      status.className = result.found ? "ok-text" : "bad-text";
+      status.textContent = result.found
+        ? "Found. This page can see it. Your agent runs in its own environment, so ask it \"is the secret available to you?\" once connected."
+        : source.value === "env" ? "Not found. Run the command above, then restart `keel ui` and check again." : "Not found in the keychain yet. Run the command above, then check again.";
+    });
+    return () => ({ [source.value === "env" ? "secret_env" : "secret_keychain"]: name.value.trim() }); // secret-scan: allow
+  };
+  return { html, wire };
+}
+
+// One result line under a button: a tick or a cross, in plain words
+const verdict = (box, ok, text) => { box.className = ok ? "ok-text" : "bad-text"; box.textContent = (ok ? "✓ " : "✗ ") + text; };
+
+// A list of chats that wrote to the bot, each with a box and a name for it; returns what was chosen
+function chatPicker(box, chats, taken = []) {
+  if (!chats.length) { box.innerHTML = UI.empty("No chat has written to the bot yet. Open the bot in Telegram and press Start (or send it a message), then try again."); return () => ({}); }
+  box.innerHTML = `<ul class="folders chat-list">${chats.map((c, i) => `<li><label><input type="checkbox" data-chat="${i}"> <strong>${esc(c.title)}</strong></label> ${UI.pill(c.type)} <span class="muted">${esc(c.id)}</span><span class="spacer"></span>
+    <input type="text" data-chat-name="${i}" value="${esc(slugify(c.title) || "chat")}" pattern="[a-z0-9][a-z0-9\\-]*" aria-label="Name for ${esc(c.title)}" size="14"></li>`).join("")}</ul>`;
+  return () => {
+    const chosen = {};
+    chats.forEach((c, i) => { if (box.querySelector(`[data-chat="${i}"]`).checked) chosen[box.querySelector(`[data-chat-name="${i}"]`).value.trim() || slugify(c.title) || "chat"] = c.id; });
+    return chosen;
+  };
+}
+
+const CHAT_HELP = "Open your bot in Telegram and press Start. For a group, add the bot to it and send a message there; for a channel, add the bot as an administrator. A bot cannot start a conversation, and a webhook on the bot blocks this list (then enter the id by hand).";
+
+function manualRows(prefix, labels) {
+  return `<details><summary>Enter one by hand</summary><div class="row">${UI.field({ id: `${prefix}-hand-name`, label: labels[0], placeholder: labels[2] })}${UI.field({ id: `${prefix}-hand-value`, label: labels[1], placeholder: labels[3] })}</div></details>`;
+}
+function manualTarget(prefix) {
+  const name = document.getElementById(`${prefix}-hand-name`).value.trim(), value = document.getElementById(`${prefix}-hand-value`).value.trim();
+  return name && value ? { [name]: value } : {};
+}
+
+// -- the guided setup, one function per kind ------------------------------------------------------------------
+
+function setupTelegram(box, info, done) {
+  const secret = secretPanel("tg", "telegram", info);
+  box.innerHTML = UI.steps([
+    UI.step(1, "Create a bot", `<ol><li>In Telegram, open <strong>@BotFather</strong> and send <code>/newbot</code>.</li><li>Choose a name, then a username that ends in <code>bot</code>.</li><li>BotFather replies with a token that looks like <code>123456789:ABC…</code>. Copy it.</li></ol>
+      ${UI.field({ id: "tg-name", label: "Call this connector", value: "telegram", pattern: "[a-z0-9][a-z0-9\\-]*", hint: "Lowercase letters, digits and dashes." })}
+      ${UI.details("Advanced", UI.field({ id: "tg-base", label: "Bot API address", placeholder: "https://api.telegram.org", hint: "Only for a self-hosted Bot API server. Leave empty to use Telegram's." }))}`),
+    UI.step(2, "Save the token", secret.html),
+    UI.step(3, "Check the token", `<p>${UI.button("Check the token", { id: "tg-check" })} <span id="tg-check-out" role="status"></span></p>`),
+    UI.step(4, "Choose chats", `<p class="muted">${esc(CHAT_HELP)}</p><p>${UI.button("Find my chats", { id: "tg-find" })}</p><div id="tg-chats"></div>${manualRows("tg", ["Name", "Chat id or @channel", "me", "123456789"])}`),
+    UI.step(5, "Save and test", `<p>${UI.button("Save the connector", { kind: "primary", id: "tg-save" })} <span id="tg-save-out" role="status"></span></p><div id="tg-test"></div>`),
+  ]);
+  const secretBody = secret.wire();
+  const draft = () => {
+    const base = document.getElementById("tg-base").value.trim();
+    return { kind: "telegram", name: document.getElementById("tg-name").value.trim(), ...(base ? { api_base: base } : {}), ...secretBody() };
+  };
+  let pick = () => ({});
+  document.getElementById("tg-check").onclick = guard(async () => {
+    const out = document.getElementById("tg-check-out");
+    const r = await api("/api/connectors/check", { draft: draft() });
+    r.ok ? verdict(out, true, `Token accepted: ${r.bot.name} (@${r.bot.username}).`) : verdict(out, false, r.problem);
+  });
+  document.getElementById("tg-find").onclick = guard(async () => {
+    const r = await api("/api/connectors/discover", { draft: draft() });
+    const target = document.getElementById("tg-chats");
+    if (!r.ok) { target.innerHTML = `<p class="bad-text">✗ ${esc(r.problem)}</p>`; return; }
+    pick = chatPicker(target, r.chats);
+  });
+  document.getElementById("tg-save").onclick = guard(async () => {
+    const targets = { ...pick(), ...manualTarget("tg") };
+    const out = document.getElementById("tg-save-out");
+    if (!Object.keys(targets).length) { verdict(out, false, "Choose at least one chat first (step 4)."); return; }
+    const body = { ...draft(), targets };
+    await api("/api/connectors/save", body);
+    verdict(out, true, "Saved.");
+    testButtons(document.getElementById("tg-test"), body.name, Object.keys(targets), done);
+  });
+}
+
+function setupCliq(box, info, done) {
+  const secret = secretPanel("cq", "cliq", info);
+  box.innerHTML = UI.steps([
+    UI.step(1, "Create an incoming webhook in Cliq", `<p>In Cliq, create an incoming webhook for the channel you want to post to (search Cliq's help for "incoming webhook"), and copy its address. It already contains the key, so treat the whole address as the secret.</p>
+      ${UI.field({ id: "cq-name", label: "Call this connector", value: "cliq", pattern: "[a-z0-9][a-z0-9\\-]*" })}`),
+    UI.step(2, "Save the address", secret.html),
+    UI.step(3, "Check the address", `<p class="muted">Cliq cannot confirm a webhook without posting to it, so this checks the shape of the address. The test message in the next step is the real proof.</p><p>${UI.button("Check the address", { id: "cq-check" })} <span id="cq-check-out" role="status"></span></p>`),
+    UI.step(4, "Save and test", `<p>${UI.button("Save the connector", { kind: "primary", id: "cq-save" })} <span id="cq-save-out" role="status"></span></p><div id="cq-test"></div>`),
+  ]);
+  const secretBody = secret.wire();
+  const draft = () => ({ kind: "cliq", name: document.getElementById("cq-name").value.trim(), ...secretBody() });
+  document.getElementById("cq-check").onclick = guard(async () => {
+    const r = await api("/api/connectors/check", { draft: draft() });
+    verdict(document.getElementById("cq-check-out"), r.ok, r.ok ? (r.notes.join("; ") || "The address looks right.") : (r.problem || r.notes.join("; ")));
+  });
+  document.getElementById("cq-save").onclick = guard(async () => {
+    const body = draft();
+    await api("/api/connectors/save", body);
+    verdict(document.getElementById("cq-save-out"), true, "Saved.");
+    testButtons(document.getElementById("cq-test"), body.name, [], done);
+  });
+}
+
+function setupEmail(box, info, done) {
+  const secret = secretPanel("em", "email", info, true);
+  box.innerHTML = UI.steps([
+    UI.step(1, "Your mail server", `<div class="row">${UI.field({ id: "em-name", label: "Call this connector", value: "email", pattern: "[a-z0-9][a-z0-9\\-]*" })}
+      ${UI.field({ id: "em-host", label: "SMTP server", placeholder: "smtp.example.com", hint: "From your mail provider's SMTP settings." })}</div>
+      <div class="row">${UI.field({ id: "em-security", label: "Security", type: "select", optionsHtml: UI.options([["starttls", "STARTTLS (usually port 587)"], ["ssl", "SSL (usually port 465)"], ["none", "None (this machine only)"]]) })}
+      ${UI.field({ id: "em-port", label: "Port", type: "number", placeholder: "587" })}</div>
+      <div class="row">${UI.field({ id: "em-sender", label: "Send from", placeholder: "me@example.com" })}${UI.field({ id: "em-username", label: "Username (if it asks for a login)", placeholder: "me@example.com" })}</div>`),
+    UI.step(2, "Save the password", secret.html),
+    UI.step(3, "Check the connection", `<p class="muted">Connects, secures the link and logs in. Nothing is sent.</p><p>${UI.button("Check the connection", { id: "em-check" })} <span id="em-check-out" role="status"></span></p>`),
+    UI.step(4, "Who may receive mail", `<p class="muted">Messages can only go to people you list here.</p>${UI.field({ id: "em-hand-name", label: "Name", placeholder: "me" })}${UI.field({ id: "em-hand-value", label: "Address", placeholder: "me@example.com" })}`),
+    UI.step(5, "Save and test", `<p>${UI.button("Save the connector", { kind: "primary", id: "em-save" })} <span id="em-save-out" role="status"></span></p><div id="em-test"></div>`),
+  ]);
+  const secretBody = secret.wire();
+  const security = document.getElementById("em-security"), port = document.getElementById("em-port");
+  const PORTS = { starttls: "587", ssl: "465", none: "25" };
+  security.onchange = () => (port.placeholder = PORTS[security.value]); security.onchange();
+  const draft = () => {
+    const value = (id) => document.getElementById(id).value.trim();
+    const body = { kind: "email", name: value("em-name"), host: value("em-host"), sender: value("em-sender"), security: security.value };
+    if (value("em-port")) body.port = Number(value("em-port"));
+    if (value("em-username")) { body.username = value("em-username"); Object.assign(body, secretBody()); }
+    return body;
+  };
+  document.getElementById("em-check").onclick = guard(async () => {
+    const r = await api("/api/connectors/check", { draft: draft() });
+    verdict(document.getElementById("em-check-out"), r.ok, r.ok ? r.note : r.problem);
+  });
+  document.getElementById("em-save").onclick = guard(async () => {
+    const targets = manualTarget("em"), out = document.getElementById("em-save-out");
+    if (!Object.keys(targets).length) { verdict(out, false, "Add at least one recipient first (step 4)."); return; }
+    const body = { ...draft(), targets };
+    await api("/api/connectors/save", body);
+    verdict(out, true, "Saved.");
+    testButtons(document.getElementById("em-test"), body.name, Object.keys(targets), done);
+  });
+}
+
+const SETUPS = { telegram: setupTelegram, cliq: setupCliq, email: setupEmail };
+
+// "Send a test message" buttons for a saved connector: one per target (Cliq has a single channel)
+function testButtons(box, name, targetNames, done) {
+  const names = targetNames.length ? targetNames : [""];
+  box.innerHTML = `<p>Send a test message to ${names.map((t) => UI.button(t ? `“${t}”` : "the channel", { "data-test-to": t })).join(" ")}</p><p id="${esc(name)}-test-out" role="status"></p>
+    <p>${UI.button("Finish", { kind: "primary", id: "setup-finish" })}</p>`;
+  on(box, "[data-test-to]", guard(async (b) => {
+    const r = await api("/api/connectors/test", { name, to: b.dataset.testTo });
+    verdict(box.querySelector("[role=status]"), r.ok, r.ok ? "Sent. Check your messages." : r.problem);
+  }));
+  document.getElementById("setup-finish").onclick = () => done();
+}
+
+function connectorCard(c, info) {
+  const last = c.last_check;
+  const health = !c.ready ? UI.pill(c.secret_env ? `${c.secret_env} is not set` : "secret not found", "warn")
+    : last ? (last.ok ? UI.pill(`verified ${ago(last.time)}`, "ok") : UI.pill(`check failed ${ago(last.time)}`, "bad"))
+    : UI.pill("not checked yet");
+  const targets = c.targets.length ? c.targets.map((t) => UI.pill(t)).join(" ") : '<span class="muted">one channel</span>';
+  const host = c.kind === "email" && c.host ? `<span class="muted">${esc(c.host)}${c.port ? ":" + esc(c.port) : ""}, ${esc(c.security || "starttls")}</span>` : "";
+  const picker = c.targets.length ? `<select class="test-to" aria-label="Test target">${UI.options(c.targets)}</select>` : "";
+  return UI.card({ "data-connector": c.name, html: `<div class="row"><strong>${esc(c.name)}</strong> ${UI.pill(KINDS[c.kind] ? KINDS[c.kind].title : c.kind)} ${health}<span class="spacer"></span>
+      ${UI.button("Remove", { kind: "danger-outline", "data-remove": c.name })}</div>
+    <p class="muted">${last ? esc(last.note) : "Run a check to confirm it works."}</p>
+    <p>${targets} ${host}</p>
+    <div class="row">${UI.button("Check", { "data-check": c.name })}${c.kind === "telegram" ? UI.button("Find chats", { "data-find": c.name }) : ""}${picker}${UI.button("Send a test message", { kind: "primary", "data-test": c.name })}</div>` });
 }
 
 async function pageConnectors() {
   const [data, reportList] = await Promise.all([api("/api/connectors"), api("/api/reports")]);
-  const rows = data.connectors.map(connectorRow);
-  const connectorForm = `<form id="conn-form" autocomplete="off">`
-    + UI.field({ id: "cn-kind", label: "Kind", type: "select", optionsHtml: UI.options([["telegram", "Telegram bot"], ["cliq", "Zoho Cliq channel webhook"], ["email", "Email (SMTP)"]]) })
-    + UI.field({ id: "cn-name", star: false, label: "Name", required: true, placeholder: "telegram", pattern: "[a-z0-9][a-z0-9\\-]*", hint: "Lowercase letters, digits and dashes." })
-    + `<div id="cn-secret-row">`
-    + UI.field({ id: "cn-source", label: "Where the secret lives", type: "select", optionsHtml: UI.options([["env", "An environment variable"], ["keychain", "The system keychain (service name keel)"]]) })
-    + UI.field({ id: "cn-secret", label: "Its name", placeholder: "TELEGRAM_BOT_TOKEN", hintHtml: '<span class="hint" id="cn-secret-hint"></span>' })
-    + `</div>`
-    + UI.field({ id: "cn-targets", label: "Who you may message", type: "textarea", placeholder: "me=123456789", hintHtml: '<span class="hint" id="cn-targets-hint"></span>', wrapId: "cn-targets-row" })
-    + `<div id="cn-email">`
-    + UI.field({ id: "cn-host", label: "SMTP host", placeholder: "smtp.example.com" })
-    + UI.field({ id: "cn-sender", label: "From address", placeholder: "me@example.com" })
-    + UI.field({ id: "cn-security", label: "Security", type: "select", optionsHtml: UI.options([["starttls", "STARTTLS"], ["ssl", "SSL"], ["none", "None (this machine only)"]]) })
-    + UI.field({ id: "cn-username", label: "Username (if the server asks for a login)" })
-    + `</div><div class="row">${UI.submit("Save connector")}</div></form>`;
-  main.innerHTML = UI.header({ title: "Connectors", lead: "Where messages and reports may go. A secret is never stored here: you give the name of an environment variable and set its value yourself, in the environment where Keel runs." })
-    + UI.card({ html: UI.field({ id: "mode", label: "Sending", type: "select", optionsHtml: UI.options(Object.entries(MODES), data.outbound) }) })
-    + (rows.length ? UI.table(["Name", "Kind", "Targets", "Secret", ""], rows) : UI.empty("No connectors yet."))
-    + `<div class="card form">${UI.details("Add or replace a connector", connectorForm)}</div><div id="send-box"></div>`;
+  const info = { platform: data.platform, keychain: data.keychain };
+  const kindCards = Object.entries(KINDS).map(([k, v]) => UI.card({ link: true, class: "kind", role: "button", tabindex: "0", "data-kind": k, html: `<strong>${esc(v.title)}</strong><p class="muted">${esc(v.blurb)}</p>` })).join("");
+  main.innerHTML = UI.header({ title: "Connectors", lead: "Where messages and reports may go. Each connector keeps only a pointer to its secret; you save the secret yourself, and the page confirms it is there. Check a connector to prove it works, then send yourself a test." })
+    + UI.card({ html: UI.field({ id: "mode", label: "Sending (what an agent may do)", type: "select", optionsHtml: UI.options(Object.entries(MODES), data.outbound) }) + '<p class="muted">Your own test messages from this page always work, whatever this says.</p>' })
+    + UI.section("Your connectors")
+    + (data.connectors.length ? data.connectors.map((c) => connectorCard(c, info)).join("") : UI.empty("No connectors yet. Add one below."))
+    + UI.section("Add a connector") + `<div id="add-area"><div class="cards kinds">${kindCards}</div></div>`
+    + `<div id="send-box"></div>`;
   document.getElementById("mode").onchange = guard(async (event) => { await api("/api/connectors/outbound", { mode: event.target.value }); toast("Saved"); await pageConnectors(); });
   on(main, "[data-remove]", guard(async (b) => {
     if (!(await confirmDialog({ title: `Remove ${b.dataset.remove}?`, bodyHtml: "Messages can no longer go through it. The secret itself is not touched.", confirm: "Remove" }))) return;
     await api("/api/connectors/remove", { name: b.dataset.remove });
     toast("Removed"); await pageConnectors();
   }));
-  const kind = document.getElementById("cn-kind");
-  const syncKind = () => {
-    const k = kind.value;
-    document.getElementById("cn-email").hidden = k !== "email";
-    document.getElementById("cn-targets-row").hidden = k === "cliq";
-    document.getElementById("cn-targets-hint").textContent = k === "email" ? "One per line: name=address" : "One per line: name=chat id";
-  };
-  const source = document.getElementById("cn-source");
-  const syncSource = () => {
-    document.getElementById("cn-secret-hint").textContent = source.value === "env"
-      ? "The variable's name only, never its value. Set the value in the environment where Keel runs."
-      : "The entry's account name. Add the entry yourself; on macOS: security add-generic-password -s keel -a NAME -w";
-  };
-  source.onchange = syncSource; syncSource();
-  kind.onchange = syncKind; syncKind();
-  document.getElementById("conn-form").onsubmit = guard(async (event) => {
-    event.preventDefault();
-    const targets = {};
-    for (const line of document.getElementById("cn-targets").value.split("\n")) {
-      const at = line.indexOf("=");
-      if (at > 0) targets[line.slice(0, at).trim()] = line.slice(at + 1).trim();
-    }
-    const secret = document.getElementById("cn-secret").value.trim();
-    const body = { kind: kind.value, name: document.getElementById("cn-name").value.trim(), targets };
-    body[source.value === "env" ? "secret_env" : "secret_keychain"] = secret; // secret-scan: allow
-    if (kind.value === "email") Object.assign(body, { host: document.getElementById("cn-host").value.trim(), sender: document.getElementById("cn-sender").value.trim(), security: document.getElementById("cn-security").value, username: document.getElementById("cn-username").value.trim() });
-    await api("/api/connectors/save", body);
-    toast("Saved"); await pageConnectors();
+  on(main, "[data-check]", guard(async (b) => {
+    const r = await api("/api/connectors/check", { name: b.dataset.check });
+    toast(r.ok ? "Check passed" : r.problem, !r.ok); await pageConnectors();
+  }));
+  on(main, "[data-test]", guard(async (b) => {
+    const card = b.closest("[data-connector]"), to = card.querySelector(".test-to");
+    const r = await api("/api/connectors/test", { name: b.dataset.test, to: to ? to.value : "" });
+    toast(r.ok ? "Test message sent" : r.problem, !r.ok); await pageConnectors();
+  }));
+  on(main, "[data-find]", guard(async (b) => {
+    const r = await api("/api/connectors/discover", { name: b.dataset.find });
+    if (!r.ok) { toast(r.problem, true); return; }
+    const dialog = document.createElement("dialog");
+    dialog.className = "picker";
+    dialog.innerHTML = `<h3>Chats that wrote to the bot</h3><p class="muted">${esc(CHAT_HELP)}</p><div id="found-chats"></div><div class="row"><span class="spacer"></span>${UI.button("Cancel", { "data-no": true })}${UI.button("Add chosen", { kind: "primary", "data-yes": true })}</div>`;
+    document.body.appendChild(dialog);
+    const pick = chatPicker(dialog.querySelector("#found-chats"), r.chats);
+    dialog.querySelector("[data-no]").onclick = () => dialog.close("no");
+    dialog.querySelector("[data-yes]").onclick = () => dialog.close("yes");
+    dialog.onclose = guard(async () => {
+      const chosen = dialog.returnValue === "yes" ? pick() : {};
+      dialog.remove();
+      if (Object.keys(chosen).length) { await api("/api/connectors/targets", { name: b.dataset.find, add: chosen }); toast("Chats added"); await pageConnectors(); }
+    });
+    dialog.showModal();
+  }));
+  main.querySelectorAll("[data-kind]").forEach((card) => (card.onkeydown = (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); card.click(); } }));
+  on(main, "[data-kind]", (card) => {
+    const kind = card.dataset.kind;
+    const area = document.getElementById("add-area");
+    area.innerHTML = `<p><a href="#" id="back-kinds">← Choose another kind</a></p>${UI.header({ title: KINDS[kind].title, lead: KINDS[kind].blurb })}<div id="wizard"></div>`;
+    document.getElementById("back-kinds").onclick = (event) => { event.preventDefault(); pageConnectors(); };
+    SETUPS[kind](document.getElementById("wizard"), info, () => { toast("Connector ready"); pageConnectors(); });
   });
   sendBox(document.getElementById("send-box"), data.outbound, data.connectors, reportList.reports, "");
 }

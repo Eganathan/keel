@@ -15,7 +15,15 @@ Keel can send a message out (a briefing, a note, a PDF report) through Telegram,
 
 ## Setting up
 
-Open the **Connectors** page: add a connector, choose where its secret lives (an environment variable, or the system keychain under service name `keel`), switch sending to Confirm or On, and send a test message. From a terminal the same is `keel connect telegram`, `keel connect cliq` or `keel connect email`, then `keel connectors` and `keel send`.
+Open the **Connectors** page and pick a kind. Each one is a short guided setup:
+
+1. **Get the credentials.** Telegram: create a bot with @BotFather and copy its token. Cliq: create an incoming webhook for a channel and copy its address. Email: your mail server's SMTP settings.
+2. **Save the secret yourself.** Keel never stores it. The page shows the exact command for this machine and a **Check that it is set** button that answers found or not found, never the value. The system keychain is recommended where it exists: a program only sees environment variables that existed when it started, so after setting one you restart `keel ui` and your agent.
+3. **Check it.** Telegram: the token is accepted and the bot is named. Email: connects, secures the link and logs in, sending nothing. Cliq: the address is shaped right (only a test message can prove the rest).
+4. **Choose who may receive.** Telegram: **Find my chats** lists the chats that wrote to your bot, so you pick one instead of looking up an id. Email: list the recipients.
+5. **Save, then send a test message.** A connector shows when it was last verified, and **Check** and **Send a test message** are on every card.
+
+Your own tests from the page work whatever the *Sending* switch says; that switch is what an agent may do. From a terminal: `keel connect ...`, then `keel connectors check` (every connector, or one by name), `keel connectors chats NAME` and `keel send`.
 
 ## Networks that re-sign traffic
 

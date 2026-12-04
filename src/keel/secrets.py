@@ -73,6 +73,11 @@ def _keychain_command(name: str, *, reveal: bool) -> list[str] | None:
     return None
 
 
+def keychain_supported() -> bool:
+    """Whether this system has a keychain Keel can read (macOS, or Linux with `secret-tool`)."""
+    return _keychain_command("x", reveal=False) is not None
+
+
 def keychain_has(name: str) -> bool:
     """Whether the keychain has an entry for `name`. Does not return the value."""
     command = _keychain_command(name, reveal=False)

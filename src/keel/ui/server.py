@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import re
 import secrets
 import shlex
 import shutil
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,11 +26,20 @@ from urllib.parse import parse_qs, urlparse
 
 from keel import __version__
 from keel.agents import plan_agent_files, write_plans
+from keel.connector_checks import (
+    last_checks,
+    record,
+    run_check,
+    telegram_chats,
+)
 from keel.connectors import (
     load_connectors,
     save_connectors,
     secret_ready,
     secret_variable,
+    send_cliq,
+    send_email,
+    send_telegram,
     targets,
 )
 from keel.discover import discover, overview, track_folder, untrack
@@ -39,7 +50,7 @@ from keel.minimd import to_html
 from keel.presets import install_tracker
 from keel.projects import PROJECTS, SKIP, belongs_to, project_dir, project_paths
 from keel.report import reports_dir
-from keel.secrets import SecretRef
+from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
@@ -493,20 +504,29 @@ def _audit(workspace: Workspace, tool: str, ok: bool, connector: str | None = No
 def api_connectors(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
     """The connectors as the page may show them: names, kinds, the names of targets and of the variable that
     holds the secret. Never a chat id, an address or a value."""
-    settings = load_connectors(state.workspace().root)
+    root = state.workspace().root
+    settings = load_connectors(root)
+    seen = last_checks(root)
     rows = []
     for name, connector in sorted(settings["connectors"].items()):
-        rows.append(
-            {
-                "name": name,
-                "kind": connector["kind"],
-                "targets": targets(connector),
-                "secret": connector.get("secret_ref"),
-                "secret_env": secret_variable(connector),
-                "ready": secret_ready(connector),
-            }
-        )
-    return {"outbound": settings["outbound"], "connectors": rows}
+        row = {
+            "name": name,
+            "kind": connector["kind"],
+            "targets": targets(connector),
+            "secret": connector.get("secret_ref"),
+            "secret_env": secret_variable(connector),
+            "ready": secret_ready(connector),
+            "last_check": seen.get(name),
+        }
+        if connector["kind"] == "email":  # the server and how it is reached; never an address
+            row.update({k: connector.get(k) for k in ("host", "port", "security", "username")})
+        rows.append(row)
+    return {
+        "outbound": settings["outbound"],
+        "connectors": rows,
+        "platform": sys.platform,
+        "keychain": keychain_supported(),
+    }
 
 
 def _text(body: dict[str, Any], key: str) -> str:
@@ -526,7 +546,8 @@ def _secret_ref(body: dict[str, Any]) -> str | None:
     return f"env:{_text(body, 'secret_env')}" if variable else None
 
 
-def _connector_from(body: dict[str, Any]) -> dict[str, Any]:
+def _connector_from(body: dict[str, Any], *, draft: bool = False) -> dict[str, Any]:
+    """A connector from a form. A `draft` (a setup being checked, not saved) may leave out what only saving needs."""
     kind = body.get("kind")
     wanted = body.get("targets") or {}
     if not isinstance(wanted, dict) or not all(
@@ -535,14 +556,23 @@ def _connector_from(body: dict[str, Any]) -> dict[str, Any]:
         raise ApiError(400, "targets must be names with their ids or addresses")
     secret = _secret_ref(body)
     if kind == "telegram":
-        return {"kind": kind, "secret_ref": secret or _text(body, "secret_env"), "chats": wanted}
+        telegram: dict[str, Any] = {
+            "kind": kind,
+            "secret_ref": secret or _text(body, "secret_env"),
+            "chats": wanted,
+        }
+        if body.get(
+            "api_base"
+        ):  # a self-hosted Bot API server (the schema checks it is http or https)
+            telegram["api_base"] = str(body["api_base"])
+        return telegram
     if kind == "cliq":
         return {"kind": kind, "secret_ref": secret or _text(body, "secret_env")}
     if kind == "email":
         connector: dict[str, Any] = {
             "kind": kind,
             "host": _text(body, "host"),
-            "from": _text(body, "sender"),
+            "from": (body.get("sender") or "check@localhost") if draft else _text(body, "sender"),
             "security": body.get("security") or "starttls",
             "recipients": wanted,
         }
@@ -568,6 +598,116 @@ def api_connector_save(state: State, _q: dict[str, list[str]], body: Any) -> dic
         raise
     _audit(workspace, "connector_save", True, name)
     return {"ok": True}
+
+
+TEST_TEXT = "Test message from Keel. If you can read this, the connector works."
+
+
+def _named_connector(state: State, body: Any) -> tuple[Workspace, str | None, dict[str, Any]]:
+    """The connector a request is about: a saved one by `name`, or an unsaved `draft` (the same fields as a save
+    request) so a setup can be checked before it is stored. A draft has no name and leaves no record."""
+    workspace = state.workspace()
+    if isinstance(body.get("draft"), dict):
+        return workspace, None, _connector_from(body["draft"], draft=True)
+    name = _text(body, "name")
+    connector = load_connectors(workspace.root)["connectors"].get(name)
+    if connector is None:
+        raise ApiError(404, "there is no connector with that name")
+    return workspace, name, connector
+
+
+def _connector_secret(connector: dict[str, Any]) -> str | None:
+    reference = connector.get("secret_ref")
+    return resolve(SecretRef.parse(str(reference))) if reference else None
+
+
+def api_connector_check(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """Prove a connector works without sending anything: the bot (Telegram), the login (email), the address's
+    shape (Cliq). A failure is a normal answer in plain words, not an error status."""
+    workspace, name, connector = _named_connector(state, body)
+    result = run_check(connector, lambda: _connector_secret(connector))
+    if name is not None:
+        record(workspace.root, name, ok=result["ok"], note=result["note"])
+    _audit(workspace, "connector_check", result["ok"], name)
+    return result
+
+
+def api_connector_discover(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """The Telegram chats that have written to the bot, so one can be picked instead of typed."""
+    workspace, name, connector = _named_connector(state, body)
+    if connector["kind"] != "telegram":
+        raise ApiError(400, "only Telegram connectors can list their chats")
+    try:
+        chats = telegram_chats(connector, _connector_secret(connector) or "")
+    except KeelError as error:
+        return {"ok": False, "problem": str(error)}
+    _audit(workspace, "connector_discover", True, name)
+    return {"ok": True, "chats": chats}
+
+
+def api_connector_targets(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """Add or remove targets (Telegram chats, email recipients) of a saved connector, so the page never has to
+    read or send back an id or an address. `add` maps a new target name to its id or address."""
+    workspace = state.workspace()
+    name = _text(body, "name")
+    settings = load_connectors(workspace.root)
+    connector = settings["connectors"].get(name)
+    if connector is None:
+        raise ApiError(404, "there is no connector with that name")
+    key = {"telegram": "chats", "email": "recipients"}.get(connector["kind"])
+    if key is None:
+        raise ApiError(400, "this kind of connector has no targets")
+    added, removed = body.get("add") or {}, body.get("remove") or []
+    if not isinstance(added, dict) or not isinstance(removed, list):
+        raise ApiError(400, "add is a mapping and remove is a list of target names")
+    kept = {k: v for k, v in connector[key].items() if k not in removed}
+    connector[key] = {**kept, **{str(k): str(v) for k, v in added.items()}}
+    try:
+        save_connectors(workspace.root, settings)
+    except KeelError:
+        _audit(workspace, "connector_targets", False, name)
+        raise
+    _audit(workspace, "connector_targets", True, name)
+    return {"ok": True, "targets": sorted(connector[key])}
+
+
+def api_secret_status(_s: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """Whether a secret is available to this page: `found` or not, never the value. Note it reflects the
+    environment this page runs in, which an agent's tools may not share."""
+    source = (query.get("source") or [""])[0]
+    name = (query.get("name") or [""])[0]
+    if source not in {"env", "keychain"} or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name):
+        raise ApiError(400, "give source (env or keychain) and a plain name")
+    found = bool(os.environ.get(name)) if source == "env" else keychain_has(name)
+    return {"source": source, "name": name, "found": found}
+
+
+def api_connector_test(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """Send one short test message through a connector. A person's click, so it works whatever the master
+    switch says (that switch governs what an agent may send); it is logged by connector and target, never text."""
+    workspace, name, connector = _named_connector(state, body)
+    if name is None:
+        raise ApiError(400, "a test message needs a saved connector")
+    kind, to = connector["kind"], str(body.get("to") or "")
+    wanted = connector.get("chats") if kind == "telegram" else connector.get("recipients")
+    if kind != "cliq" and to not in (wanted or {}):
+        raise ApiError(400, "choose one of this connector's targets")
+    try:
+        secret = _connector_secret(connector)
+        if kind == "telegram":
+            send_telegram(connector, secret or "", connector["chats"][to], TEST_TEXT)
+        elif kind == "email":
+            send_email(connector, secret, connector["recipients"][to], "Keel test", TEST_TEXT)
+        else:
+            send_cliq(secret or "", TEST_TEXT)
+        result: dict[str, Any] = {"ok": True, "note": "the test message was sent"}
+    except KeelError as error:
+        result = {"ok": False, "problem": str(error), "note": str(error)}
+    record(workspace.root, name, ok=result["ok"], note=result["note"])
+    Audit(workspace.root / "local" / "audit.jsonl").record(
+        "connector_test", result["ok"], name, to or None, "ui"
+    )
+    return result
 
 
 def api_connector_remove(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
@@ -629,6 +769,7 @@ GET_ROUTES = {
     "/api/help": api_help_list,
     "/api/doc": api_doc,
     "/api/connectors": api_connectors,
+    "/api/secrets/status": api_secret_status,
     "/api/reports": api_reports,
 }
 POST_ROUTES = {
@@ -637,6 +778,10 @@ POST_ROUTES = {
     "/api/doc/save": api_doc_save,
     "/api/import": api_import,
     "/api/connectors/save": api_connector_save,
+    "/api/connectors/check": api_connector_check,
+    "/api/connectors/discover": api_connector_discover,
+    "/api/connectors/targets": api_connector_targets,
+    "/api/connectors/test": api_connector_test,
     "/api/connectors/remove": api_connector_remove,
     "/api/connectors/outbound": api_outbound,
     "/api/setup/init": api_init,

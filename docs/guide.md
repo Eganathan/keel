@@ -140,6 +140,8 @@ keel connect email --name mail --host smtp.example.com --from me@example.com \
 keel send mail --to me --subject "Weekly report" --text "See attached." --attach weekly.pdf
 ```
 
+Prove each one works before you rely on it: `keel connectors check` connects with every connector without sending anything (Telegram: the token is accepted and the bot is named; email: it logs in; Cliq: the address is shaped right), `keel connectors check NAME` does one, and `keel connectors chats NAME` lists the chats that have written to a Telegram bot, so you pick a chat id instead of looking it up. The web page's **Connectors** page does the same with a guided setup per kind, a live "is the secret set?" check, a chat picker and a test message.
+
 Email takes a host, a From address, named recipients, `--security starttls|ssl|none` (`none` only to this machine) and, if the server wants a login, a username and the place holding the password.
 
 The secret lives in one of two places: an environment variable (`--token-env`, `--webhook-env`, `--password-env`) or the system keychain (`--token-keychain NAME`, `--webhook-keychain NAME`, `--password-keychain NAME`). Settings only ever hold the name. For the keychain, add the entry yourself under service name `keel`; on macOS that is `security add-generic-password -s keel -a NAME -w` (the final `-w` makes it ask for the value, so it never appears in your shell history). Linux uses `secret-tool` (libsecret); Windows has no supported keychain yet, so use an environment variable there. Keel only checks that a keychain entry exists; it reads the value at the moment of sending.

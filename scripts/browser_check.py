@@ -12,10 +12,15 @@ failed check or browser error.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import threading
 from pathlib import Path
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1])
+)  # so the tests' fake Telegram can be reused
 
 from keel.presets import install_command_center
 from keel.projects import PROJECTS
@@ -94,7 +99,111 @@ def build(hub: Path) -> None:
     assert PROJECTS in {c.id for c in ws.list_collections()}
 
 
-def run(url: str) -> None:
+def connectors(page, base: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
+    """The guided Telegram setup against a fake Bot API: instructions, a secret panel, a check, finding chats,
+    saving and a test message, then the health shown on the card."""
+    fake.reply(
+        "getMe",
+        200,
+        {"ok": True, "result": {"id": 9, "first_name": "Keel Bot", "username": "keel_helper_bot"}},
+    )
+    fake.reply(
+        "getUpdates",
+        200,
+        {
+            "ok": True,
+            "result": [
+                {
+                    "update_id": 1,
+                    "message": {
+                        "date": 5,
+                        "chat": {"id": 4242, "type": "private", "first_name": "Asha"},
+                    },
+                }
+            ],
+        },
+    )
+    page.goto(base + "#/connectors")
+    page.wait_for_selector("[data-kind]")
+    check(page.locator("[data-kind]").count() == 3, "three kinds of connector are offered")
+    page.click("[data-kind=telegram]")
+    page.wait_for_selector("#tg-name")
+    page.select_option("#tg-source", "env")
+    page.fill("#tg-secret", "KEEL_BROWSER_TOKEN")
+    check(
+        "export KEEL_BROWSER_TOKEN" in page.inner_text("#tg-howto"),
+        "the page shows the exact command to save the secret",
+    )
+    page.click("#tg-verify")
+    page.wait_for_selector("#tg-status.ok-text")
+    check("Found" in page.inner_text("#tg-status"), "the page confirms the secret is set")
+    page.click("summary:has-text('Advanced')")
+    page.fill("#tg-base", fake_base)
+    page.click("#tg-check")
+    page.wait_for_selector("#tg-check-out.ok-text")
+    check("keel_helper_bot" in page.inner_text("#tg-check-out"), "the token check names the bot")
+    page.click("#tg-find")
+    page.wait_for_selector("[data-chat]")
+    check("Asha" in page.inner_text("#tg-chats"), "chats that wrote to the bot are listed")
+    page.check("[data-chat='0']")
+    page.fill("[data-chat-name='0']", "asha")
+    page.click("#tg-save")
+    page.wait_for_selector("[data-test-to]")
+    page.click("[data-test-to='asha']")
+    page.wait_for_selector("#tg-test [role=status].ok-text")
+    check(
+        any(
+            method == "sendMessage" and payload["chat_id"] == "4242"
+            for method, payload in fake.calls
+        ),
+        "the test message reached the chosen chat",
+    )
+    page.click("#setup-finish")
+    page.wait_for_selector("[data-connector=telegram]")
+    check(
+        "verified" in page.inner_text("[data-connector=telegram]"),
+        "the connector shows it was verified",
+    )
+    page.click("[data-check=telegram]")
+    page.wait_for_timeout(700)
+    check(
+        "verified just now" in page.inner_text("[data-connector=telegram]"),
+        "a check refreshes the health",
+    )
+    page.click("[data-remove=telegram]")
+    page.click("dialog [data-yes]")
+    page.wait_for_selector("[data-connector=telegram]", state="detached")
+    # email: the port follows the security choice, and a connection that cannot be made is said in plain words
+    page.click("[data-kind=email]")
+    page.wait_for_selector("#em-host")
+    page.select_option("#em-security", "ssl")
+    check(
+        page.get_attribute("#em-port", "placeholder") == "465",
+        "the email port follows the security choice",
+    )
+    page.select_option("#em-security", "none")
+    page.fill("#em-host", "127.0.0.1")
+    page.fill("#em-port", "9")
+    page.click("#em-check")
+    page.wait_for_selector("#em-check-out.bad-text")
+    out = page.inner_text("#em-check-out")
+    check(
+        "could not be reached" in out and "127.0.0.1" not in out,
+        "a mail server that cannot be reached is explained without its address",
+    )
+    # Cliq: an address with no key is flagged by shape
+    page.click("#back-kinds")
+    page.click("[data-kind=cliq]")
+    page.wait_for_selector("#cq-name")
+    os.environ["KEEL_BROWSER_CLIQ"] = "https://cliq.example.com/api/v2/channelsbyname/team/message"
+    page.select_option("#cq-source", "env")
+    page.fill("#cq-secret", "KEEL_BROWSER_CLIQ")
+    page.click("#cq-check")
+    page.wait_for_selector("#cq-check-out")
+    check("key" in page.inner_text("#cq-check-out"), "a Cliq address without a key is flagged")
+
+
+def run(url: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
     base = url.split("?")[0]
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -214,6 +323,7 @@ def run(url: str) -> None:
             .replace("projects", ""),
             "stopping tracking removes it from the sidebar",
         )
+        connectors(page, base, fake, fake_base)
         page.goto(base + "#/setup")
         page.wait_for_selector("#setup-mode")
         page.select_option("#setup-mode", "auto")
@@ -242,14 +352,21 @@ def main() -> int:
         hub = Path(folder) / "hub"
         hub.mkdir()
         build(hub)
+        from tests.helpers import start_fake_telegram
+
+        fake, fake_base, stop_fake = start_fake_telegram()
+        os.environ["KEEL_BROWSER_TOKEN"] = ":".join(
+            ["555555555", "D" * 30]
+        )  # a fake bot token, in parts for the scan
         server, token = build_server(hub / ".keel", hub, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            run(f"http://127.0.0.1:{server.server_address[1]}/?t={token}")
+            run(f"http://127.0.0.1:{server.server_address[1]}/?t={token}", fake, fake_base)
         finally:
             server.shutdown()
             server.server_close()
+            stop_fake()
     print("FAILED: " + "; ".join(failures) if failures else "all checks passed")
     return 1 if failures else 0
 

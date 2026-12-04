@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+
 from keel.model import Collection, FieldDef, FieldValue, Item
 
 ACCOUNTS = Collection(
@@ -68,3 +74,40 @@ class FakeOS:
             if ("-w" in command or "lookup" in command)
             else "attributes\n"
         )
+
+
+# -- a stand-in for the Telegram Bot API, for tests that must not leave the machine --------------------------
+
+
+class FakeTelegram:
+    """Answers `POST /bot<token>/<method>` from a table, and remembers each call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.replies: dict[str, tuple[int, dict[str, Any]]] = {}
+
+    def reply(self, method: str, status: int, document: dict[str, Any]) -> None:
+        self.replies[method] = (status, document)
+
+
+def start_fake_telegram() -> tuple[FakeTelegram, str, Callable[[], None]]:
+    """Start the fake on a free local port. Returns it, its base address and a function that stops it."""
+    state = FakeTelegram()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            method = self.path.rsplit("/", 1)[-1]
+            state.calls.append((method, json.loads(body or b"{}")))
+            status, document = state.replies.get(method, (200, {"ok": True, "result": {}}))
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(document).encode())
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return state, f"http://127.0.0.1:{server.server_port}", server.shutdown

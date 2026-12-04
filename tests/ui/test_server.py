@@ -446,7 +446,10 @@ def telegram(name: str = "ops") -> dict[str, Any]:
 
 def test_there_are_no_connectors_and_sending_is_off_at_first(live: Client) -> None:
     status, body = live.get("/api/connectors")
-    assert status == 200 and body == {"outbound": "off", "connectors": []}
+    assert status == 200 and body["outbound"] == "off" and body["connectors"] == []
+    assert {"platform", "keychain"} <= set(
+        body
+    )  # what the page needs to show how to save a secret here
 
 
 def test_a_connector_is_saved_with_a_variable_name_never_a_value(
@@ -693,3 +696,244 @@ def test_the_checklist_and_the_setup_mode_are_served(live: Client, project: Path
     assert live.post("/api/setup/mode", {"mode": "auto"})[1] == {"mode": "auto"}
     assert live.get("/api/setup/checklist")[1]["mode"] == "auto"
     assert live.post("/api/setup/mode", {"mode": "sure"})[0] == 400
+
+
+# -- connectors: check, find chats, test message ------------------------------------------------------------
+
+FAKE_TOKEN = ":".join(
+    ["987654321", "C" * 30]
+)  # a fake bot token, built in parts for the secret scan
+
+
+@pytest.fixture
+def telegram_connector(
+    live: Client, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Any, Client, Path]]:
+    from tests.helpers import start_fake_telegram
+
+    state, base, stop = start_fake_telegram()
+    monkeypatch.setenv("KEEL_UI_TEST_TOKEN", FAKE_TOKEN)
+    document = {
+        "schema_version": 0,
+        "outbound": "off",
+        "connectors": {
+            "me": {
+                "kind": "telegram",
+                "secret_ref": "env:KEEL_UI_TEST_TOKEN",
+                "chats": {"me": "42"},
+                "api_base": base,
+            },
+            "nosecret": {
+                "kind": "telegram",
+                "secret_ref": "env:KEEL_UI_TEST_UNSET",
+                "chats": {"me": "42"},
+                "api_base": base,
+            },
+        },
+    }
+    (project / ".keel" / "local").mkdir(exist_ok=True)
+    (project / ".keel" / "local" / "connectors.json").write_text(
+        json.dumps(document), encoding="utf-8"
+    )
+    yield state, live, project
+    stop()
+
+
+def test_a_token_is_checked_and_the_outcome_is_remembered(
+    telegram_connector: tuple[Any, Client, Path],
+) -> None:
+    state, live, _ = telegram_connector
+    state.reply(
+        "getMe",
+        200,
+        {"ok": True, "result": {"id": 1, "first_name": "Keel Bot", "username": "keel_helper_bot"}},
+    )
+    status, result = live.post("/api/connectors/check", {"name": "me"})
+    assert status == 200 and result["ok"] is True and result["bot"]["username"] == "keel_helper_bot"
+    listing = live.get("/api/connectors")[1]
+    row = next(c for c in listing["connectors"] if c["name"] == "me")
+    assert row["last_check"]["ok"] is True and "keel_helper_bot" in row["last_check"]["note"]
+    assert listing["platform"] and isinstance(listing["keychain"], bool)
+
+
+def test_a_bad_token_and_a_missing_secret_are_plain_answers_never_holding_the_token(
+    telegram_connector: tuple[Any, Client, Path],
+) -> None:
+    state, live, project = telegram_connector
+    state.reply("getMe", 401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
+    status, result = live.post("/api/connectors/check", {"name": "me"})
+    assert status == 200 and result["ok"] is False and "rejected" in result["problem"]
+    status, result = live.post("/api/connectors/check", {"name": "nosecret"})
+    assert (
+        result["ok"] is False
+        and "KEEL_UI_TEST_UNSET" in result["problem"]
+        and "not set" in result["problem"]
+    )
+    assert live.post("/api/connectors/check", {"name": "nope"})[0] == 404
+    everything = (
+        json.dumps([result, live.get("/api/connectors")[1]])
+        + (project / ".keel" / "local" / "audit.jsonl").read_text()
+    )
+    assert FAKE_TOKEN not in everything and "987654321" not in everything
+
+
+def test_chats_are_listed_for_picking(telegram_connector: tuple[Any, Client, Path]) -> None:
+    state, live, _ = telegram_connector
+    state.reply(
+        "getUpdates",
+        200,
+        {
+            "ok": True,
+            "result": [
+                {
+                    "update_id": 1,
+                    "message": {
+                        "date": 5,
+                        "chat": {"id": 77, "type": "private", "first_name": "Asha"},
+                    },
+                }
+            ],
+        },
+    )
+    status, result = live.post("/api/connectors/discover", {"name": "me"})
+    assert status == 200 and result["chats"] == [
+        {"id": "77", "type": "private", "title": "Asha", "username": None}
+    ]
+    state.reply("getUpdates", 409, {"ok": False, "error_code": 409})
+    assert "webhook" in live.post("/api/connectors/discover", {"name": "me"})[1]["problem"]
+
+
+def test_a_test_message_goes_to_a_chosen_target_and_is_logged_without_its_text(
+    telegram_connector: tuple[Any, Client, Path],
+) -> None:
+    state, live, project = telegram_connector
+    status, result = live.post("/api/connectors/test", {"name": "me", "to": "me"})
+    assert (
+        status == 200 and result["ok"] is True
+    )  # works although sending is off: it is the person's click
+    method, payload = state.calls[-1]
+    assert (
+        method == "sendMessage"
+        and payload["chat_id"] == "42"
+        and "Test message from Keel" in payload["text"]
+    )
+    assert live.post("/api/connectors/test", {"name": "me", "to": "someone-else"})[0] == 400
+    log = (project / ".keel" / "local" / "audit.jsonl").read_text()
+    assert '"connector_test"' in log and "Test message" not in log and FAKE_TOKEN not in log
+
+
+def test_a_mail_connection_is_checked_without_sending(
+    live: Client, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import smtplib
+
+    from tests.unit.test_connector_checks import FakeSMTP
+
+    FakeSMTP.log, FakeSMTP.reject, FakeSMTP.unreachable = [], False, False
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setenv("KEEL_UI_MAIL_PW", "pw-for-test")
+    document = {
+        "schema_version": 0,
+        "outbound": "off",
+        "connectors": {
+            "mail": {
+                "kind": "email",
+                "host": "mail.example.com",
+                "from": "me@example.com",
+                "username": "me",
+                "secret_ref": "env:KEEL_UI_MAIL_PW",
+                "recipients": {"me": "me@example.com"},
+            }
+        },
+    }
+    (project / ".keel" / "local").mkdir(exist_ok=True)
+    (project / ".keel" / "local" / "connectors.json").write_text(
+        json.dumps(document), encoding="utf-8"
+    )
+    result = live.post("/api/connectors/check", {"name": "mail"})[1]
+    assert (
+        result["ok"] is True
+        and "logged in" in result["note"]
+        and FakeSMTP.log[-2:] == ["noop", "quit"]
+    )
+    row = next(c for c in live.get("/api/connectors")[1]["connectors"] if c["name"] == "mail")
+    assert row["host"] == "mail.example.com" and "me@example.com" not in json.dumps(row)
+    FakeSMTP.reject = True
+    assert (
+        "rejected the login" in live.post("/api/connectors/check", {"name": "mail"})[1]["problem"]
+    )
+
+
+def test_a_setup_can_be_checked_before_it_is_saved(
+    telegram_connector: tuple[Any, Client, Path],
+) -> None:
+    state, live, project = telegram_connector
+    base = (project / ".keel" / "local" / "connectors.json").read_text()
+    api_base = json.loads(base)["connectors"]["me"]["api_base"]
+    draft = {
+        "kind": "telegram",
+        "secret_env": "KEEL_UI_TEST_TOKEN",  # secret-scan: allow
+        "targets": {},
+        "api_base": api_base,
+    }
+    state.reply(
+        "getMe",
+        200,
+        {"ok": True, "result": {"id": 1, "first_name": "Draft Bot", "username": "draft_bot"}},
+    )
+    status, result = live.post("/api/connectors/check", {"draft": draft})
+    assert status == 200 and result["ok"] is True and result["bot"]["username"] == "draft_bot"
+    state.reply(
+        "getUpdates",
+        200,
+        {
+            "ok": True,
+            "result": [
+                {
+                    "update_id": 1,
+                    "message": {
+                        "date": 9,
+                        "chat": {"id": 5, "type": "private", "first_name": "Raj"},
+                    },
+                }
+            ],
+        },
+    )
+    assert live.post("/api/connectors/discover", {"draft": draft})[1]["chats"][0]["id"] == "5"
+    assert not (
+        project / ".keel" / "local" / "connector-checks.json"
+    ).exists()  # a draft leaves no record
+    assert (
+        live.post("/api/connectors/test", {"draft": draft, "to": "me"})[0] == 400
+    )  # testing needs a saved connector
+
+
+def test_targets_are_added_and_removed_without_the_page_seeing_ids(
+    telegram_connector: tuple[Any, Client, Path],
+) -> None:
+    _, live, project = telegram_connector
+    status, result = live.post("/api/connectors/targets", {"name": "me", "add": {"team": "-1001"}})
+    assert status == 200 and result["targets"] == ["me", "team"]
+    saved = json.loads((project / ".keel" / "local" / "connectors.json").read_text())
+    assert saved["connectors"]["me"]["chats"] == {"me": "42", "team": "-1001"}
+    assert "-1001" not in json.dumps(live.get("/api/connectors")[1])
+    assert live.post("/api/connectors/targets", {"name": "me", "remove": ["me"]})[1]["targets"] == [
+        "team"
+    ]
+    assert (
+        live.post("/api/connectors/targets", {"name": "me", "add": {"Bad Name": "5"}})[0] == 400
+    )  # the schema still decides
+    assert live.post("/api/connectors/targets", {"name": "nope", "add": {}})[0] == 404
+
+
+def test_a_secret_is_reported_found_or_not_never_shown(
+    live: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KEEL_UI_SECRET_PROBE", FAKE_TOKEN)
+    monkeypatch.delenv("KEEL_UI_SECRET_ABSENT", raising=False)
+    found = live.get("/api/secrets/status?source=env&name=KEEL_UI_SECRET_PROBE")[1]
+    missing = live.get("/api/secrets/status?source=env&name=KEEL_UI_SECRET_ABSENT")[1]
+    assert found["found"] is True and missing["found"] is False
+    assert FAKE_TOKEN not in json.dumps([found, missing])
+    assert live.get("/api/secrets/status?source=env&name=bad%20name")[0] == 400
+    assert live.get("/api/secrets/status?source=files&name=X")[0] == 400
