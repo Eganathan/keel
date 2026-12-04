@@ -138,7 +138,7 @@ work/                  <- run your agent here
 - **Run the doctor** (`keel doctor`) after bulk edits or imports.
 - **Use `--read-only`** when you register the MCP server for an agent that should only look.
 - **Bring in what you have:** `keel import checklist backlog.md --collection todos` turns a checklist into todos (a dry run until you add `--apply`).
-- **Commit `.keel/`.** It is meant to be reviewed like code. Its `local/` folder (audit log, your personal connector settings, PDFs) is git-ignored. Git is also your undo: `git diff .keel` shows what changed.
+- **Commit `.keel/`.** It is meant to be reviewed like code, in your repository or in a private repository of its own (see [where `.keel` lives](https://github.com/Eganathan/keel/blob/main/docs/guide.md#where-keel-lives-and-keeping-it-private)). Its `local/` folder (audit log, your personal connector settings, PDFs) is git-ignored. Git is also your undo: `git diff .keel` shows what changed.
 
 ## Commands at a glance
 

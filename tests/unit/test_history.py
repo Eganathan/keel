@@ -63,3 +63,16 @@ def test_history_is_a_cli_command(ws: Workspace, capsys: pytest.CaptureFixture[s
     assert main(["history", "todos", "a", "--workspace", str(ws.root)]) == 0
     out = capsys.readouterr().out
     assert "move_item todos/a" in out and "git checkout" in out
+
+
+def test_the_git_hint_follows_where_the_workspace_history_lives(
+    ws: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    where = ["history", "--workspace", str(ws.root)]
+    assert main(where) == 0
+    assert (
+        "git checkout -- .keel/<path>" in capsys.readouterr().out
+    )  # inside the project's repository
+    (ws.root / ".git").mkdir()  # a repository of its own at .keel
+    assert main(where) == 0
+    assert "git -C .keel checkout -- <path>" in capsys.readouterr().out

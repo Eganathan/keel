@@ -323,6 +323,16 @@ Read [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) fir
 
 An item can carry `acceptance` (what done means) and `verify` (the command that proves it). A workflow move may carry the `require_verified` rule: it is refused until a passing verification is recorded at the commit the code is at now. A person runs `keel verify todos fix-login`, which shows the command, asks, runs it in the item's project folder and records pass or fail with the commit. An agent runs its own tests and records the outcome with `record_verification`. Keel never runs a command taken from item data through a tool, since an agent could have written it; only `keel verify`, typed by a person, does. When the code changes after a verification, the next move asks for a new one. Without a git repository a passing result is enough.
 
+## Where `.keel` lives (and keeping it private)
+
+`.keel/` is plain files, so git can hold it in three ways. Pick by who should see your todos, notes and claims:
+
+- **In the project's own repository** (the default). It is reviewed and merged with your code, and it is as public as that repository. `git diff .keel` shows what changed and `git checkout -- .keel/<path>` restores it.
+- **In a repository of its own, ignored by the project** (the usual choice when the notes should stay private, for example for an open-source project). Create the private repository, clone it at `.keel`, and add `.keel/` to the project's `.gitignore`. Keel finds the workspace from the folder you work in, so nothing else changes. Inside `.keel`, `git -C .keel log -p` and `git -C .keel checkout -- <path>` do what the lines above do, and `keel history` prints those. A fresh clone of the project has no workspace until you clone the private one into `.keel`, so say so in the project's `AGENTS.md`; otherwise an agent will offer to create a new, empty one.
+- **As a submodule** at `.keel`, like a project folder. The parent then records a pinned commit of the workspace, and shows it as modified every time the workspace changes, so you must commit inside `.keel` and then update the pointer. Choose this only if you want a parent commit to capture the exact state of the workspace.
+
+Whichever you choose, `local/` (audit log, connector settings, reports) stays out of git, and `keel upgrade`, the doctor and the hook behave the same.
+
 ## Work and git
 
 An item that records a `branch` (`keel start` does) is compared with its repository: the briefing shows how far the branch is ahead of `main` (or `master`) and how many commits name the item id, and the doctor warns when the branch was merged but the item is still open, or when the item has been in work for two weeks with no commit. The repository is the item's project folder, or the workspace's folder when it has none. Nothing is written to git, and with no repository nothing is shown.

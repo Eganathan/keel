@@ -1,6 +1,6 @@
 {
   "name": "get_history",
-  "description": "Who changed what and when: the write log, newest first, optionally for one collection, one item or one actor. It holds the tool, the target and the actor, never values. To see what changed in an item's content, use git (`git log -p -- .keel/`).",
+  "description": "Who changed what and when: the write log, newest first, optionally for one collection, one item or one actor. It holds the tool, the target and the actor, never values. To see what changed inside an item, use git on the workspace folder (`git log -p` in the repository that holds `.keel/`).",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,

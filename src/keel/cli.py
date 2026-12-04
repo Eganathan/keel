@@ -723,7 +723,15 @@ def _emit(data: Any, as_json: bool, render: Callable[[Any], list[str]]) -> None:
             print(line)
 
 
-def _history_lines(data: dict[str, Any]) -> list[str]:
+def _git_hint(workspace: Workspace) -> str:
+    """How to see and undo what changed inside items, which depends on where the workspace's history lives: in the
+    project's own repository, or in a repository of its own (a separate, possibly private, clone at `.keel`)."""
+    if (workspace.root / ".git").exists():
+        return "what changed inside an item: git -C .keel log -p   undo: git -C .keel checkout -- <path>"
+    return "what changed inside an item: git log -p -- .keel/   undo: git checkout -- .keel/<path>"
+
+
+def _history_lines(data: dict[str, Any], hint: str) -> list[str]:
     lines = []
     for e in data["entries"]:
         target = "/".join(x for x in (e.get("collection"), e.get("item")) if x)
@@ -738,9 +746,7 @@ def _history_lines(data: dict[str, Any]) -> list[str]:
         )
     elif not lines:
         lines.append("no recorded changes")
-    lines.append(
-        "what changed inside an item: git log -p -- .keel/   undo: git checkout -- .keel/<path>"
-    )
+    lines.append(hint)
     return lines
 
 
@@ -1697,7 +1703,8 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
         for key in ("collection", "id", "actor"):
             if getattr(args, key):
                 params[key] = getattr(args, key)
-        _emit(box.call("get_history", params), args.json, _history_lines)
+        hint = _git_hint(workspace)
+        _emit(box.call("get_history", params), args.json, lambda d: _history_lines(d, hint))
     elif args.command == "search":
         params = {"query": " ".join(args.query), "limit": args.limit}
         if args.collection:
