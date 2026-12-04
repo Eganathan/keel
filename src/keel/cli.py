@@ -731,7 +731,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     modes_cli.register(commands, [common, readable])
 
-    ui = commands.add_parser("ui", parents=[common], help="open the Keel web UI on this machine")
+    ui = commands.add_parser(
+        "ui",
+        parents=[common],
+        help="open the Keel web UI on this machine; it runs in the foreground until Ctrl+C, so use a separate "
+        "terminal for other commands",
+        description="Open the Keel web UI on this machine. It runs in the foreground and keeps this terminal busy "
+        "until you press Ctrl+C, so use a separate terminal for other commands.",
+    )
     ui.add_argument("--port", type=int, default=8765)
     ui.add_argument("--no-open", action="store_true", help="do not open the browser")
 
@@ -1018,7 +1025,8 @@ HOOK_BUDGET = 1200  # tokens (estimated) the session-start briefing may take; th
 HOOK_FOOTER = (
     "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
     "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
-    "available, use the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
+    "available (Claude Code may still be waiting for the user to approve the server: tell them to run /mcp), use "
+    "the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
     "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script). "
     "New here? `keel agent-guide` is a one-page guide."
 )
@@ -1762,6 +1770,16 @@ def _cmd_init_agent(args: argparse.Namespace) -> int:
         state = "wrote" if plan.path in written else "already up to date:"
         note = " (needs `keel` on PATH)" if args.write in {"hooks", "mcp"} else ""
         print(f"{state} {plan.path}{note}")
+    if args.write == "mcp" and any(path.name == ".mcp.json" for path in written):
+        print(
+            "note: .mcp.json is a file in your project that git does not track yet: commit it to share this setup, "
+            "or add it to .gitignore if it is only yours."
+        )
+        print(
+            "Claude Code asks you to approve a project's MCP servers once: start `claude` in this folder and approve "
+            "'keel' when asked (or run /mcp). Until then the agent has no Keel tools; the keel command line "
+            "still works."
+        )
     return 0
 
 

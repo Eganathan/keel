@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- The doctor no longer goes quiet once `.mcp.json` exists while Claude Code is still holding the server at "Pending approval" (#31). It warns that the agent has no Keel tools until the server is approved and says how (start `claude` in the folder and approve it, or run `/mcp`); a rejection is its own warning with `claude mcp reset-project-choices`; a server added with `claude mcp add` needs no approval and is left alone. Writing `.mcp.json` (`keel init-agent --write mcp`, and the Setup page) now says the file is new and untracked (commit it, or ignore it) and that Claude Code asks once; the session-start text tells the agent to fall back to the command line and to ask the user to run `/mcp`; and `keel ui` says in its help and on start that it keeps the terminal busy until Ctrl+C.
 - `keel mcp` run by hand no longer looks hung, and Ctrl+C no longer needs pressing twice or prints a traceback. In a terminal it says it is waiting for an AI agent, that nothing else will appear, how to register it (`keel init-agent --write mcp`), and how to stop it; one Ctrl+C stops it at once. Launched by an agent (no terminal) it writes nothing, because its standard output is the protocol.
 ## [0.1.0a2] - 2026-12-04
 

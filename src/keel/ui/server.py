@@ -1051,7 +1051,8 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
         raise KeelError(f"no free port from {port} to {port + 19}: use --port")
     url = f"http://127.0.0.1:{server.server_port}/?t={token}"
     print(
-        f"Keel is running at {url}\n(Open this exact link: it carries a one-time token.) Press Ctrl-C to stop.",
+        f"Keel is running at {url}\n(Open this exact link: it carries a one-time token.) Press Ctrl-C to stop.\n"
+        "This terminal stays busy while it runs: use another one for other commands.",
         flush=True,
     )
     if open_browser:

@@ -1044,7 +1044,7 @@ async function pageSearch(query) {
 const AGENT_STEPS = [
   { what: "skill", key: "skill", title: "Claude Code skills", text: "Two skills: how to use the Keel tools, and how to onboard a folder." },
   { what: "agents-md", key: "agents_md", title: "AGENTS.md block", text: "The same guidance for Codex and other agents, in a marked block that only Keel edits." },
-  { what: "mcp", key: "mcp", title: "MCP server registration", text: "Registers Keel's tools for Claude Code in .mcp.json (Claude asks you to approve it the first time). Needs keel on your PATH. Other MCP clients: use the command below." },
+  { what: "mcp", key: "mcp", title: "MCP server registration", text: "Registers Keel's tools for Claude Code in .mcp.json, a new file in your project that git does not track yet (commit it to share the setup, or ignore it). Claude Code asks you to approve the server once: start claude in this folder and approve it, or run /mcp; until then the agent has no Keel tools and the keel command line still works. Needs keel on your PATH. Other MCP clients: use the command below." },
   { what: "hooks", key: "hooks", title: "Session-start hook", text: "Claude Code runs the briefing at the start of every session, so it always begins informed. Edits .claude/settings.json (everything else in it is kept)." },
 ];
 

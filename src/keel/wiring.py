@@ -57,6 +57,35 @@ def _registered_for_user(project: Path, home: Path) -> bool:
     return _registers_keel(config) or _registers_keel(entry)
 
 
+def _names(document: Any, key: str) -> list[str]:
+    value = document.get(key) if isinstance(document, dict) else None
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def mcp_approval(project: Path, home: Path) -> str:
+    """Whether Claude Code has approved the project's `.mcp.json` server for Keel: `approved`, `rejected` or
+    `pending`. A project server is not usable until it is approved once in an interactive session; the choice is
+    kept in the project's `.claude/settings.local.json` (or the user's settings, or, in older versions, the user's
+    `.claude.json`). A rejection anywhere wins. It is a best-effort read of files that are Claude Code's, so
+    `pending` means "not confirmed approved", never a certainty."""
+    claude_json = _json(home / ".claude.json")
+    scoped = claude_json.get("projects") if isinstance(claude_json, dict) else None
+    sources = [
+        _json(project / ".claude" / "settings.local.json"),
+        _json(project / ".claude" / "settings.json"),
+        _json(home / ".claude" / "settings.json"),
+        scoped.get(str(project)) if isinstance(scoped, dict) else None,
+    ]
+    if any("keel" in _names(source, "disabledMcpjsonServers") for source in sources):
+        return "rejected"
+    for source in sources:
+        if "keel" in _names(source, "enabledMcpjsonServers") or (
+            isinstance(source, dict) and source.get("enableAllProjectMcpServers") is True
+        ):
+            return "approved"
+    return "pending"
+
+
 def wiring_problems(
     project: Path,
     *,
@@ -84,4 +113,18 @@ def wiring_problems(
             "server is not registered (.mcp.json or `claude mcp add`); register it with: "
             "keel init-agent --write mcp"
         )
+    if project_mcp and which("keel") is not None and not _registered_for_user(project, home):
+        approval = mcp_approval(project, home)
+        if approval == "rejected":
+            problems.append(
+                "agent setup: Claude Code was told not to use Keel's MCP server in this project, so the agent has "
+                "no Keel tools; reset the choice with: claude mcp reset-project-choices, then start `claude` "
+                "here and approve it"
+            )
+        elif approval == "pending":
+            problems.append(
+                "agent setup: Keel's MCP server is in .mcp.json but Claude Code has not approved it yet (it "
+                "shows as 'Pending approval'), so the agent has no Keel tools until you do: start `claude` in "
+                "this folder and approve it when asked, or run /mcp. The keel command line still works meanwhile"
+            )
     return problems

@@ -710,3 +710,23 @@ def test_keel_mcp_launched_by_an_agent_writes_nothing_to_the_terminal(
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     code, out, err = run(capsys, "mcp")
     assert code == 0 and out == "" and err == ""
+
+
+def test_writing_the_mcp_registration_says_the_file_is_new_and_that_claude_code_asks_once(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = run(capsys, "init-agent", "--write", "mcp")
+    assert code == 0 and ".mcp.json" in out
+    assert "commit it" in out and ".gitignore" in out  # a new, untracked file in the project
+    assert "approve" in out and "/mcp" in out and "command line still works" in out
+    code, out, _ = run(
+        capsys, "init-agent", "--write", "mcp"
+    )  # nothing changed: no repeated lecture
+    assert "approve" not in out and "already up to date" in out
+
+
+def test_keel_ui_says_it_keeps_the_terminal_busy(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["ui", "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "foreground" in help_text and "separate terminal" in help_text
