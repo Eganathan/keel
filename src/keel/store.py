@@ -159,6 +159,40 @@ class Workspace:
         _write_json(self.root / self.CONFIG, config)
         self.config = config
 
+    @property
+    def projects_root(self) -> str | None:
+        """The folder whose visible subfolders are all projects, relative to the project folder (or None)."""
+        root = self.config.get("projects_root")
+        return str(root) if root else None
+
+    @property
+    def projects_ignore(self) -> list[str]:
+        return [str(name) for name in self.config.get("projects_ignore", [])]
+
+    def set_projects(self, root: str | None, ignore: Sequence[str] | None = None) -> None:
+        """Set where projects live: every visible folder under `root` is a project, except those in `ignore`.
+        `root` must be an existing folder inside the project folder; None clears it. `ignore` is kept as it is
+        when not given."""
+        config = dict(self.config)
+        if root is None:
+            config.pop("projects_root", None)
+        else:
+            base = (self.root.parent if self.root.name == ".keel" else self.root).resolve()
+            relative = root.strip().strip("/")
+            target = (base / relative).resolve()
+            if not relative or Path(root).is_absolute() or not target.is_dir():
+                raise ValidationError(
+                    "the projects root must be an existing folder inside the project folder"
+                )
+            if base not in target.parents:
+                raise ValidationError("the projects root must be inside the project folder")
+            config["projects_root"] = target.relative_to(base).as_posix()
+        if ignore is not None:
+            config["projects_ignore"] = sorted({name.strip() for name in ignore if name.strip()})
+        validate("config", config)
+        _write_json(self.root / self.CONFIG, config)
+        self.config = config
+
     # -- the workspace itself -------------------------------------------------------------------------
 
     @classmethod

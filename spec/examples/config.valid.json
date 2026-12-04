@@ -19,5 +19,9 @@
     "todos",
     "rca",
     "collections"
+  ],
+  "projects_root": "projects",
+  "projects_ignore": [
+    "docs"
   ]
 }

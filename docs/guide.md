@@ -41,6 +41,7 @@ keel add todos first-todo --title "Try Keel" --description "Add one todo and mov
 keel move todos first-todo in-progress
 keel list todos
 keel search keel
+keel history                 # who changed what and when (add a collection and id to narrow)
 keel briefing               # what is in flight, per project
 keel doctor                 # checks every file; "0 errors, 0 warnings" is what you want
 ```
@@ -104,6 +105,7 @@ The first session in a folder is for teaching Keel what is there, so later sessi
 ```sh
 keel discover            # a dry run: lists the project folders (git repositories or folders with a build file)
 keel discover --apply    # registers them in the projects collection
+keel projects --root projects --ignore docs   # or: every folder under projects/ is a project, nothing to register
 ```
 
 `discover` is a plain scan, with no AI: it reads the git branch and remote (credentials are stripped), guesses the stack from files such as `build.gradle`, `package.json` or `pyproject.toml`, and takes the description from the README. It looks two folders down and skips hidden and dependency folders.
@@ -210,7 +212,7 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The twenty-eight tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`.
+The twenty-nine tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `get_history`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`.
 
 ## Work by stage, and the changelog (the command-center preset)
 
@@ -243,6 +245,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel context` / `collections` | what the workspace holds |
 | `keel briefing [--project P \| --all]` | what is in flight, for a project or the whole workspace, and what onboarding is pending |
 | `keel discover [--apply]` | find the project folders and register them |
+| `keel projects [--root DIR] [--ignore A,B]` | list the projects; with `--root`, every visible folder under DIR is a project (a new folder needs no step) |
 | `keel preset tracker` | install or update the tracker preset in an existing workspace |
 | `keel list <collection> [--state S] [--project P]` / `show <collection> <id>` / `search <words> [--project P]` | read |
 | `keel list ... [--fields a,b] [--format tsv\|compact] [--count] [--group-by F]` / `search` / `show --fields` | read, in less space: only the fields you name, one line per row, counts, groups |

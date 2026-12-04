@@ -11,12 +11,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from keel.gitinfo import is_repository, run_git
-from keel.importers import DESCRIPTION_CAP, describe_markdown, slug
+from keel.ids import slug
+from keel.importers import DESCRIPTION_CAP, describe_markdown
 from keel.model import FieldValue, Item
-from keel.projects import PROJECTS, project_dir, project_paths
+from keel.projects import PROJECTS, SKIP, folder_projects, project_dir, registered_projects
 from keel.store import Workspace
 
-SKIP = {"node_modules", "vendor", "build", "dist", "target", "venv", "env", "__pycache__", "Pods"}
 MAX_DEPTH = 2
 MARKERS: tuple[tuple[str, str], ...] = (
     ("build.gradle", "android/gradle"),
@@ -147,8 +147,13 @@ def discover(workspace: Workspace) -> list[Candidate]:
     """The project folders under the workspace's project folder, each marked registered or not."""
     base = project_dir(workspace).resolve()
     folders: list[Path] = []
-    _walk(base, base, 1, folders)
-    registered = set(project_paths(workspace).values())
+    if workspace.projects_root:  # every folder under the root is a project
+        folders = [base / path for path in folder_projects(workspace).values()]
+    else:
+        _walk(base, base, 1, folders)
+    registered = {
+        i.path.strip("/") for i in registered_projects(workspace) if i.path
+    }  # a folder alone is not registered
     taken = (
         {i.id for i in workspace.list_items(PROJECTS, skip_invalid=True)}
         if _has_projects(workspace)
@@ -185,3 +190,16 @@ def discover(workspace: Workspace) -> list[Candidate]:
 
 def _has_projects(workspace: Workspace) -> bool:
     return any(c.id == PROJECTS for c in workspace.list_collections(skip_invalid=True))
+
+
+def ensure_registered(workspace: Workspace, project: str) -> bool:
+    """Give a project that exists only as a folder its record in `projects`, the first time work is filed
+    against it. Returns whether a record was created; a project that is already registered, or is not a folder
+    of the workspace, is left alone."""
+    if not _has_projects(workspace) or project in {i.id for i in workspace.list_items(PROJECTS)}:
+        return False
+    for candidate in discover(workspace):
+        if candidate.id == project and not candidate.registered:
+            workspace.add_item(candidate.to_item())
+            return True
+    return False

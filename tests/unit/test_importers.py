@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from keel.errors import ValidationError
+from keel.ids import slug
 from keel.importers import (
     apply_defaults,
     checklist_items,
@@ -16,7 +17,6 @@ from keel.importers import (
     make_title,
     parse_checklist,
     run_import,
-    slug,
 )
 from keel.presets import install_tracker
 from keel.store import Workspace

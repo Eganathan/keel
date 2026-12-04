@@ -55,6 +55,18 @@
         "type": "string"
       },
       "uniqueItems": true
+    },
+    "projects_root": {
+      "type": "string",
+      "description": "A folder, relative to the folder that holds .keel, whose visible subfolders are all projects (for example `projects`). Unset: projects are the folders that look like projects (a git repository or a build file) and any registered in the projects collection."
+    },
+    "projects_ignore": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "description": "Folder names under projects_root that are not projects."
     }
   }
 }

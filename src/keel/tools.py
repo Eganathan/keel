@@ -36,13 +36,13 @@ from keel.connectors import (
     send_telegram,
     targets,
 )
-from keel.discover import discover
+from keel.discover import discover, ensure_registered
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.flow import overflow
 from keel.freshness import project_of_item
 from keel.gitinfo import head
-from keel.importers import slug
+from keel.ids import slug
 from keel.lifecycle import add_note, finish, start
 from keel.minimd import to_html
 from keel.model import Collection, Item
@@ -119,11 +119,52 @@ def _collection_view(collection: Collection, items: int | None = None) -> dict[s
     return view
 
 
+def actor_name(client: str, *, session: bool = False) -> str:
+    """Who is acting: `KEEL_ACTOR` when set (an agent session names itself there), else the client.
+
+    With `session`, an MCP server is told apart by its process, since several agents can share one workspace."""
+    named = os.environ.get("KEEL_ACTOR", "").strip()
+    if named:
+        return named[:80]
+    if session and client == "mcp":
+        return f"{client}-{os.getpid()}"
+    return client or "unknown"
+
+
 class Audit:
-    """Append-only record of write calls. Holds the tool, the target and the outcome, never a value."""
+    """Append-only record of write calls. Holds the tool, the target, the actor and the outcome, never a value."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
+
+    def read(
+        self,
+        collection: str | None = None,
+        item: str | None = None,
+        *,
+        actor: str | None = None,
+        limit: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """The newest entries first (at most `limit`), and how many entries matched. Unreadable lines are skipped."""
+        if not self._path.is_file():
+            return [], 0
+        found: list[dict[str, Any]] = []
+        for line in self._path.read_text(encoding="utf-8").splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            if collection is not None and entry.get("collection") != collection:
+                continue
+            if item is not None and entry.get("item") != item:
+                continue
+            if actor is not None and (entry.get("actor") or entry.get("client")) != actor:
+                continue
+            found.append(entry)
+        found.reverse()
+        return found[:limit], len(found)
 
     def record(
         self,
@@ -133,6 +174,7 @@ class Audit:
         item: str | None,
         client: str,
         note: str | None = None,
+        actor: str | None = None,
     ) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
@@ -142,6 +184,7 @@ class Audit:
             "collection": collection,
             "item": item,
             "client": client,
+            "actor": actor or actor_name(client),
         }
         if note is not None:
             entry["note"] = note
@@ -172,12 +215,8 @@ class Toolbox:
 
     @property
     def actor(self) -> str:
-        """Who is acting, for claims: `KEEL_ACTOR` when set (an agent session names itself there), else the
-        client; an MCP server is one session, so it is told apart by its process."""
-        named = os.environ.get("KEEL_ACTOR", "").strip()
-        if named:
-            return named[:80]
-        return f"{self.client}-{os.getpid()}" if self.client == "mcp" else self.client or "unknown"
+        """Who is acting, for claims and the audit log (see `actor_name`)."""
+        return actor_name(self.client, session=True)
 
     def _guard_claim(self, collection_id: str, item_id: str, args: dict[str, Any]) -> None:
         if args.get("force"):
@@ -254,6 +293,7 @@ class Toolbox:
             item if isinstance(item, str) else None,
             self.client,
             note,
+            self.actor,
         )
 
     # -- read tools -----------------------------------------------------------------------------------
@@ -319,6 +359,15 @@ class Toolbox:
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
         return item_view(self.workspace.get_item(collection.id, args["id"]), collection)
+
+    def _tool_get_history(self, args: dict[str, Any]) -> dict[str, Any]:
+        collection, item = args.get("collection"), args.get("id")
+        if item is not None and collection is None:
+            raise ValidationError("id needs a collection")
+        entries, total = self._audit.read(
+            collection, item, actor=args.get("actor"), limit=args.get("limit", 20)
+        )
+        return {"entries": entries, "total": total, "truncated": total > len(entries)}
 
     def _tool_briefing(self, args: dict[str, Any]) -> dict[str, Any]:
         project: str | None = args.get("project")
@@ -400,6 +449,9 @@ class Toolbox:
         document = {"schema_version": 0, **args}
         validate("item", document)
         collection = self.workspace.get_collection(args["collection"])
+        project = args.get("fields", {}).get("project")
+        if isinstance(project, str):
+            ensure_registered(self.workspace, project)
         stored = self.workspace.add_item(Item.from_document(document))
         return item_view(stored, collection)
 

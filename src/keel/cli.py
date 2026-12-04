@@ -163,6 +163,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="with the preset: moving to testing needs a passing verification at the current commit",
     )
 
+    history = commands.add_parser(
+        "history",
+        parents=[common, readable],
+        help="who changed what and when (the write log); for what changed inside an item use git",
+    )
+    history.add_argument("collection", nargs="?", help="only this collection")
+    history.add_argument("id", nargs="?", help="only this item")
+    history.add_argument("--actor", help="only changes made by this actor")
+    history.add_argument("--limit", type=int, default=20)
+
+    projects = commands.add_parser(
+        "projects",
+        parents=[common, readable],
+        help="list the projects, or set the folder whose subfolders are all projects",
+    )
+    projects.add_argument(
+        "--root",
+        help="the folder (inside the project folder) that holds the projects; '' clears it",
+    )
+    projects.add_argument(
+        "--ignore", help="folder names under the root that are not projects, comma-separated"
+    )
+
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
     commands.add_parser("collections", parents=[common, readable], help="list the collections")
 
@@ -635,6 +658,27 @@ def _emit(data: Any, as_json: bool, render: Callable[[Any], list[str]]) -> None:
             print(line)
 
 
+def _history_lines(data: dict[str, Any]) -> list[str]:
+    lines = []
+    for e in data["entries"]:
+        target = "/".join(x for x in (e.get("collection"), e.get("item")) if x)
+        what = " ".join(x for x in (e["tool"], target) if x)
+        note = f" ({e['note']})" if e.get("note") else ""
+        failed = "" if e.get("ok") else " [refused]"
+        who = e.get("actor") or e.get("client") or "unknown"
+        lines.append(f"{e['time']}  {who}  {what}{note}{failed}")
+    if data["truncated"]:
+        lines.append(
+            f"(newest {len(data['entries'])} of {data['total']}: narrow with a collection, an id or --actor, or use --limit)"
+        )
+    elif not lines:
+        lines.append("no recorded changes")
+    lines.append(
+        "what changed inside an item: git log -p -- .keel/   undo: git checkout -- .keel/<path>"
+    )
+    return lines
+
+
 def _item_lines(item: dict[str, Any]) -> list[str]:
     state = f"  [{item['state']}]" if "state" in item else ""
     lines = [
@@ -926,6 +970,35 @@ def _cmd_discover(args: argparse.Namespace) -> int:
             print(f"  {mark:<10} {c.path}{stack}")
         print("\n".join(report.lines()))
     return 0 if not report.problems else 1
+
+
+def _cmd_projects(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    if args.root is not None or args.ignore is not None:
+        workspace.set_projects(
+            args.root if args.root is not None else workspace.projects_root,
+            args.ignore.split(",") if args.ignore is not None else None,
+        )
+        if args.root == "":
+            workspace.set_projects(None)
+    found = discover(workspace)
+
+    def render(data: dict[str, Any]) -> list[str]:
+        where = data["root"] or "(not set: folders that look like projects are found)"
+        lines = [f"projects root: {where}"]
+        for c in data["projects"]:
+            mark = "registered" if c["registered"] else "folder"
+            lines.append(f"  {c['id']:<20} {mark:<11} {c['path']}")
+        if not data["projects"]:
+            lines.append("  none yet")
+        return lines
+
+    _emit(
+        {"root": workspace.projects_root, "projects": [c.to_document() for c in found]},
+        args.json,
+        render,
+    )
+    return 0
 
 
 def _cmd_retention(args: argparse.Namespace) -> int:
@@ -1389,6 +1462,12 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
     elif args.command == "show":
         item = box.call("get_item", {"collection": args.collection, "id": args.id})
         _emit(project(item, _fields(args)), args.json, _item_lines)
+    elif args.command == "history":
+        params = {"limit": args.limit}
+        for key in ("collection", "id", "actor"):
+            if getattr(args, key):
+                params[key] = getattr(args, key)
+        _emit(box.call("get_history", params), args.json, _history_lines)
     elif args.command == "search":
         params = {"query": " ".join(args.query), "limit": args.limit}
         if args.collection:
@@ -1526,6 +1605,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "preset": _cmd_preset,
     "overflow": _cmd_overflow,
     "retention": _cmd_retention,
+    "projects": _cmd_projects,
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
     "update-agent": _cmd_update_agent,

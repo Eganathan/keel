@@ -18,18 +18,14 @@ from pathlib import Path
 from typing import Any
 
 from keel.errors import KeelError, ValidationError
+from keel.ids import slug
 from keel.model import FieldValue, Item
 from keel.projects import PROJECTS, project_dir
 from keel.store import Workspace
 
-_NON_ID = re.compile(r"[^a-z0-9]+")
 _CHECKBOX = re.compile(r"^- \[( |x|X)\] (.*)$")
 TITLE_CAP = 90
 DESCRIPTION_CAP = 300
-
-
-def slug(text: str, limit: int = 48) -> str:
-    return _NON_ID.sub("-", text.lower()).strip("-")[:limit].strip("-") or "item"
 
 
 def _hash(text: str) -> str:

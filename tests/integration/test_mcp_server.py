@@ -21,6 +21,7 @@ READ_TOOLS = {
     "list_workflows",
     "list_items",
     "get_item",
+    "get_history",
     "search",
     "doctor",
     "briefing",

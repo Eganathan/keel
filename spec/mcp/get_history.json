@@ -1,0 +1,34 @@
+{
+  "name": "get_history",
+  "description": "Who changed what and when: the write log, newest first, optionally for one collection, one item or one actor. It holds the tool, the target and the actor, never values. To see what changed in an item's content, use git (`git log -p -- .keel/`).",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "collection": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "actor": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "default": 20
+      }
+    }
+  }
+}

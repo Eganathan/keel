@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from keel.errors import NotFoundError
+from keel.ids import slug
 from keel.model import Item
 
 if (
@@ -19,6 +20,7 @@ if (
     from keel.store import Workspace
 
 PROJECTS = "projects"
+SKIP = {"node_modules", "vendor", "build", "dist", "target", "venv", "env", "__pycache__", "Pods"}
 
 
 def project_dir(workspace: Workspace) -> Path:
@@ -30,20 +32,46 @@ def _clean(path: str) -> str:
     return PurePosixPath(path.strip().strip("/")).as_posix().removeprefix("./")
 
 
-def project_paths(workspace: Workspace) -> dict[str, str]:
-    """Project id -> its folder, for the projects that have one. Empty when there is no projects collection."""
-    try:
-        items = workspace.list_items(PROJECTS, skip_invalid=True)
-    except NotFoundError:
+def folder_projects(workspace: Workspace) -> dict[str, str]:
+    """Project id -> folder, for the folders under the workspace's projects root (none when no root is set).
+
+    Every visible folder counts, except hidden ones, dependency folders and those the workspace ignores, so a
+    new folder is a project the moment it exists."""
+    root = workspace.projects_root
+    if not root:
         return {}
-    return {i.id: _clean(i.path) for i in items if i.path and _clean(i.path) not in {"", "."}}
+    folder = project_dir(workspace) / root
+    if not folder.is_dir():
+        return {}
+    skipped = SKIP | set(workspace.projects_ignore)
+    found: dict[str, str] = {}
+    for entry in sorted(folder.iterdir()):
+        if entry.is_dir() and not entry.name.startswith(".") and entry.name not in skipped:
+            found.setdefault(slug(entry.name), f"{_clean(root)}/{entry.name}")
+    return found
+
+
+def registered_projects(workspace: Workspace) -> list[Item]:
+    """The items of the projects collection (none when there is no such collection)."""
+    try:
+        return workspace.list_items(PROJECTS, skip_invalid=True)
+    except NotFoundError:
+        return []
+
+
+def project_paths(workspace: Workspace) -> dict[str, str]:
+    """Project id -> its folder: registered projects (their own path wins) and the folders under the root."""
+    paths = folder_projects(workspace)
+    for item in registered_projects(workspace):
+        if item.path and _clean(item.path) not in {"", "."}:
+            paths[item.id] = _clean(item.path)
+    return paths
 
 
 def project_ids(workspace: Workspace) -> list[str]:
-    try:
-        return [i.id for i in workspace.list_items(PROJECTS, skip_invalid=True)]
-    except NotFoundError:
-        return []
+    """Registered projects, then folders under the root that are not registered yet."""
+    ids = [i.id for i in registered_projects(workspace)]
+    return ids + [pid for pid in folder_projects(workspace) if pid not in ids]
 
 
 def check_project(workspace: Workspace, project: str) -> None:
