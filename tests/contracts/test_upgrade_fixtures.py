@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from keel.assets import asset_statuses
 from keel.briefing import briefing
 from keel.cli import main
 from keel.doctor import diagnose
@@ -67,3 +68,10 @@ def test_every_read_tool_still_works_on_a_released_workspace(copy: Path) -> None
     assert main(["upgrade", "--workspace", str(copy)]) == 0
     assert [f for f in probe(copy) if f.severity == "error"] == []
     assert briefing(Workspace.open(copy), None)["collections"]
+
+
+def test_the_upgrade_leaves_the_agent_files_of_a_released_workspace_current(copy: Path) -> None:
+    """Files an older Keel wrote and nobody edited are refreshed by `keel upgrade`, with nothing to force."""
+    assert main(["upgrade", "--workspace", str(copy)]) == 0
+    stuck = [s for s in asset_statuses(copy.parent) if s.state not in {"current", "missing"}]
+    assert stuck == [], [(s.label, s.state) for s in stuck]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -120,3 +121,36 @@ def test_update_agent_on_the_command_line(
     out = capsys.readouterr().out
     assert "updated" in out and "up to date" in out and "zzold" not in skill.read_text()
     assert main(["update-agent"]) == 0 and "nothing to update" in capsys.readouterr().out
+
+
+A1 = Path(__file__).resolve().parents[1] / "fixtures" / "workspaces" / "0.1.0a1"
+
+
+def _a1_project(tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    shutil.copytree(A1, project)
+    return project
+
+
+def test_unedited_files_from_a_release_before_stamps_are_refreshed_by_default(
+    tmp_path: Path,
+) -> None:
+    project = _a1_project(tmp_path)
+    states = {s.path.name: (s.state, s.version) for s in asset_statuses(project)}
+    assert states == {"SKILL.md": ("stale", "0.1.0a1"), "AGENTS.md": ("stale", "0.1.0a1")}
+    results = update_assets(project)
+    assert all(r.action == "updated" for r in results)
+    assert {s.state for s in asset_statuses(project)} == {"current"}
+    assert asset_problems(project) == []
+
+
+def test_a_pre_stamp_file_a_person_edited_is_kept(tmp_path: Path) -> None:
+    project = _a1_project(tmp_path)
+    skill = project / ".claude" / "skills" / "keel" / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8") + "\nOur team rule: always ask first.\n")
+    states = {
+        s.path.parent.name: s.state for s in asset_statuses(project) if s.path.name == "SKILL.md"
+    }
+    assert states["keel"] == "unstamped" and states["keel-onboard"] == "stale"
+    update_assets(project)
+    assert "Our team rule" in skill.read_text(encoding="utf-8")  # untouched without --force

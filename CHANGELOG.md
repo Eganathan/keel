@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- `keel upgrade` now refreshes the agent files that 0.1.0a1 wrote, which had no stamp: Keel recognises the exact text each pre-stamp release generated, so an unedited file is brought current and a file you changed is kept. Nothing needs `--force` after an ordinary upgrade. The a1 fixture workspace now carries those files, so the contract test covers it.
 - Folders are projects: `keel projects --root projects [--ignore docs,archive]` makes every visible folder under `projects/` a project, with nothing to register. A new folder is a project the moment it exists (filters, briefing and the agent's `project` argument accept it) and gets its record in `projects` the first time something is filed against it. Without a root, discovery works as before. `keel projects` lists them. The config gains optional `projects_root` and `projects_ignore`.
 - Who changed what (#27): every write in the audit log now records the actor (`KEEL_ACTOR`, or the client; an MCP server adds its process id). `keel history [collection] [id] [--actor NAME]` and the read-only `get_history` tool list changes newest first, with no values. There is deliberately no `keel undo` and no second copy of item data: `.keel/` is meant to be committed, so `git log -p -- .keel/` shows what changed and `git checkout -- .keel/<path>` restores it.
 - A collection can be named by its title as well as its id (`keel list Backlog`), in the CLI, the UI and agent tools; an unknown name lists the valid ids. (#2)
