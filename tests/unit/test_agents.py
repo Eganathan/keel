@@ -10,13 +10,36 @@ from keel.cli import main
 from keel.tools import load_specs
 
 
-def test_the_instructions_name_every_tool_and_the_safety_rules() -> None:
+def test_the_always_loaded_block_states_the_safety_rules_and_where_the_detail_is() -> None:
     text = agents_md_block()
-    for name in load_specs():
-        assert name in text
-    assert "get_context" in text
-    assert "secret" in text.lower()
-    assert "delete" in text.lower()
+    assert (
+        "briefing" in text
+        and "move_item" in text
+        and "get_schema" in text
+        and "keel agent-guide" in text
+    )
+    assert "secret" in text.lower() and "delete" in text.lower() and "preview" in text.lower()
+    assert "/mcp" in text and "keel list" in text  # what to do when the tools are missing
+
+
+def test_every_tool_is_covered_by_the_server_and_the_skill_names_the_ones_a_task_needs() -> None:
+    """The MCP server announces every tool itself, so the instructions do not list them (see test_context_cost)."""
+    skill = skill_text()
+    for name in (
+        "briefing",
+        "search",
+        "list_items",
+        "move_item",
+        "dry_run",
+        "start_item",
+        "finish_item",
+        "doctor",
+        "send_message",
+        "get_mode",
+        "draft_feedback",
+    ):
+        assert name in skill, name
+    assert set(load_specs()) >= {"briefing", "move_item", "get_schema"}
 
 
 def test_the_instructions_hold_no_personal_or_secret_data() -> None:
@@ -60,7 +83,7 @@ def test_init_agent_prints_by_default_and_writes_nothing(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["init-agent"]) == 0
-    assert "get_context" in capsys.readouterr().out
+    assert "get_schema" in capsys.readouterr().out
     assert not (project / "AGENTS.md").exists()
     assert not (project / ".claude").exists()
 

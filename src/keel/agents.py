@@ -15,7 +15,6 @@ from typing import Any
 
 from keel.errors import ConflictError
 from keel.stamp import stamp
-from keel.toolspec import load_specs
 from keel.wiring import HOOK_COMMAND, MCP_FILE
 
 BEGIN = "<!-- keel:begin -->"
@@ -28,66 +27,56 @@ SKILL_DESCRIPTION = (
 )
 
 
-def _tool_lines() -> str:
-    lines = []
-    for spec in load_specs().values():
-        first = spec.description.split(". ")[0].rstrip(".")
-        if (
-            len(first) > 110
-        ):  # a long first sentence is a list after a colon: keep what comes before it
-            first = first.split(":")[0]
-        lines.append(f"- `{spec.name}` ({spec.tier}): {first}.")
-    return "\n".join(lines)
+def _core_body() -> str:
+    """The AGENTS.md block, loaded into every session: keep it tiny (see tests/test_context_cost.py). The tools are
+    announced by the MCP server and the detail comes on demand, so none of that belongs here."""
+    return """## Project workspace (Keel)
+
+This project's todos, RCAs, releases, docs and notes live in a Keel workspace (the hidden `.keel/` folder). Use the
+`keel` MCP tools, or the `keel` command with the same names, and never edit the JSON files under `.keel/` by hand.
+
+- Start with the briefing: the session hook loads it, otherwise call `briefing` (name a `project` to scope it).
+- Change a state only with `move_item`. A refused move says which rule failed: satisfy it, do not work around it.
+- Secrets are references like `env:NAME`: never ask for, print or write a value. There is no delete tool. Show a
+  preview before sending any message.
+- Keep reads small: filter with `state`, `where` or `fields` instead of listing everything.
+- Unsure how? `get_schema` (or `keel agent-guide`) is a one-page guide that costs nothing until you ask. The `keel`
+  skill has the detail; `keel-onboard` sets up a project's docs.
+- No Keel tools in this session? The server may be waiting for the user to approve it (`/mcp`). Meanwhile use the
+  command line: `keel list`, `keel show`, `keel add`, `keel move`, `keel doctor`.
+"""
 
 
-def _body() -> str:
-    return f"""## Project workspace (Keel)
+def _skill_body() -> str:
+    """The `keel` skill, loaded when it is used: how to work, in detail, without repeating the always-loaded block."""
+    return """## Working in this project's Keel workspace
 
-This project keeps its todos, RCAs, releases, docs, links, accounts, projects and notes in a Keel workspace
-(the hidden `.keel/` folder), reached through the `keel` MCP server. Use it instead of editing those records
-by hand, and do not edit the JSON files under `.keel/` directly: the tools validate every change. (Markdown
-documents under `.keel/docs/` are plain text and may be written directly.) New to this workspace? Call the
-`get_schema` tool (or run `keel agent-guide` in a terminal) first: it lists the collections, their fields and states,
-and how to add and move things.
+Keel holds this project's todos, RCAs, releases, docs, links and notes in the hidden `.keel/` folder. The tools validate
+every change, so do not edit its JSON files by hand (Markdown under `.keel/docs/` is plain text and may be written
+directly). Call `get_schema` once to see the collections, their fields and states, and how to add and move things.
 
 How to work:
 
-0. If the briefing has a `setup` line, call `setup_status`: it lists what is left (which folders to track, agent
-   files, the session hook, the MCP registration, project docs) and its `mode` says how to treat a decision.
-   In `ask` mode put each question to the user in plain words and apply only what they choose; in `auto` mode
-   the user asked you to set things up, so apply the defaults and tell them briefly what you did. Never change
-   a setup mode to `auto` yourself unless the user asked for it.
-1. Call `briefing` first: what is in flight, open and done, and each project's state. When the user names a
-   project ("work on android"), pass `project` to `briefing`, `list_items` and `search` to stay inside it.
-   Call `get_context` to learn what the workspace holds.
-2. Look before you add: `search`, then `list_items` or `get_item`. If a task mentions a store, a doc or a tool, check
-   the pinned quick links first (the briefing names them; `list_items` on `links` has the descriptions and addresses).
-3. Change a state only with `move_item`. If a move is refused, the message says which rule failed; satisfy
-   it, do not work around it.
-4. Give every item a short title and a description a teammate can read cold.
-5. Run `doctor` after a bulk change.
-6. If the briefing has a `housekeeping` note, finished work in `now` is older than the retention period: show the
-   user `overflow_due`, and call `overflow` only after they agree. Change the period with `set_retention` only
-   when asked.
+1. Look before you add: `search`, then `list_items` or `get_item`. If a task mentions a store, a doc or a tool, check
+   the pinned quick links first (`list_items` on `links`: the briefing names them, the descriptions and addresses are
+   there).
+2. Check a change with `dry_run` on `add_item`, `update_item` or `move_item` when unsure; a real error carries a `code`
+   and the fix as data (`allowed`, `unmet`, `claimed_by`).
+3. Give every item a short title and a description a teammate can read cold.
+4. To hand work over: `claim_item`, then `start_item`, `add_note` as you go, and `finish_item`. Work whose `assignee`
+   is `human` is the user's: do not start it. Several changes at once: `batch`.
+5. Run `doctor` after a bulk change. If the briefing has a `housekeeping` note, show the user `overflow_due` and call
+   `overflow` only after they agree; change the period with `set_retention` only when asked.
+6. If the user names a mode (plan, review, audit...), call `get_mode` and follow it. If the briefing has a `setup`
+   line, call `setup_status` and follow its mode: ask the user, or in `auto` apply the defaults and report.
 
 Rules:
 
-- Secrets are references such as `env:NAME`. Never ask for, print or write a secret value; secret fields show
-  as masked.
-- There is no delete tool. To retire an item, move it to a final state; deleting is a person's action
-  (`keel delete`).
-- If write tools are missing, the server runs read-only. Say so instead of editing files another way.
-- Send a message (`send_message`) only when the user asks. The first call returns a preview: show it to the
-  user, and only if they agree call again with identical arguments. Never put a secret in a message.
-- To report a problem or an idea about Keel itself, call `draft_feedback` (describe it in general terms, never with
-  project data), show the user the draft, and give them the command it returns. Never file it for them: the
-  command looks for similar issues and sends only with `--submit`.
-- To send a report, make it with `render_report` (Markdown in, PDF out) and pass its name as `attachment`;
-  only reports made that way can be attached.
-
-Tools:
-
-{_tool_lines()}
+- Write tools missing means the server runs read-only: say so instead of editing files another way.
+- `send_message`: the first call returns a preview. Show it, and only if the user agrees call again with identical
+  arguments. Never put a secret in a message. A report to attach is made with `render_report` first.
+- A problem with Keel itself: call `draft_feedback`, show the user the draft, and give them the command it returns.
+  Never file it for them.
 
 Without MCP, the same from a terminal: `keel context`, `keel search <words>`, `keel list <collection>`,
 `keel show <collection> <id>`, `keel add`, `keel move`, `keel doctor`.
@@ -123,16 +112,13 @@ the Markdown documents below and, through the tools, the workspace.
 
 def agents_md_block() -> str:
     """The block to place in an AGENTS.md file, markers included, stamped inside the markers."""
-    inner = (
-        "<!-- generated by `keel init-agent`; edit outside these markers -->\n"
-        f"{_body()}\n{_onboarding_body()}"
-    )
+    inner = f"<!-- generated by `keel init-agent`; edit outside these markers -->\n{_core_body()}"
     return f"{BEGIN}\n{stamp(inner)}{END}\n"
 
 
 def skill_text() -> str:
     """A Claude Code skill file (`.claude/skills/keel/SKILL.md`)."""
-    return stamp(f"---\nname: keel\ndescription: {SKILL_DESCRIPTION}\n---\n\n{_body()}")
+    return stamp(f"---\nname: keel\ndescription: {SKILL_DESCRIPTION}\n---\n\n{_skill_body()}")
 
 
 ONBOARD_DESCRIPTION = (

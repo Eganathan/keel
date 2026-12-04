@@ -21,6 +21,8 @@ PRIORITIES: dict[str, int] = {
     "reference": 4,  # where things are: static context, the first to go under a budget
     "done": 5,
 }
+STALE_SHOWN = 3  # stale docs named in the briefing; the rest are a count
+NEWS_SHOWN = 4  # what's-new notes shown once after an upgrade; `keel whats-new` has them all
 CHARS_PER_TOKEN = 4  # an estimate that needs no tokenizer; close enough to budget with
 
 
@@ -136,9 +138,10 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
     if news:
         attention = PRIORITIES["attention"]
         block = _Block(["", f"Keel was updated ({news['from']} to {news['to']})"])
-        block.lines += [_Line(f"  {note}", attention) for note in news["notes"]]
-        if news["more"]:
-            block.lines.append(_Line(f"  and {news['more']} more: keel whats-new", attention))
+        block.lines += [_Line(f"  {_clip(note)}", attention) for note in news["notes"][:NEWS_SHOWN]]
+        more = news["more"] + max(0, len(news["notes"]) - NEWS_SHOWN)
+        if more:
+            block.lines.append(_Line(f"  and {more} more: keel whats-new", attention))
         block.lines.append(
             _Line(
                 "  tell the user in a sentence or two; setup_status lists anything that needs a decision",
@@ -176,9 +179,19 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                     attention,
                 )
             )
-        for doc in pending["stale_docs"]:
+        for doc in pending["stale_docs"][:STALE_SHOWN]:
             block.lines.append(
                 _Line(f"  stale doc: {doc['id']} ({doc['project']}): {doc['reason']}", attention)
+            )
+        hidden = pending.get("stale_total", len(pending["stale_docs"])) - min(
+            len(pending["stale_docs"]), STALE_SHOWN
+        )
+        if hidden > 0:  # the rest are one line, not a list every session
+            block.lines.append(
+                _Line(
+                    f"  and {hidden} more stale docs: ask to refresh them, or list_items on docs",
+                    attention,
+                )
             )
         blocks.append(block)
     health = data["health"]

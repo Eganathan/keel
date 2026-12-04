@@ -33,7 +33,7 @@ from keel.work import live_claim
 from keel.workflow import Workflow
 
 IN_FLIGHT_CAP = 10
-OPEN_CAP = 5
+OPEN_CAP = 3  # open items named per state: the count says the rest, and list_items has them
 
 
 def _kind(workflow: Workflow, state: str) -> str:
@@ -128,6 +128,7 @@ def onboarding(workspace: Workspace, project: str | None, paths: dict[str, str])
         "unregistered": unregistered[:IN_FLIGHT_CAP],
         "projects_without_docs": without_docs,
         "stale_docs": stale[:IN_FLIGHT_CAP],
+        "stale_total": len(stale),
     }
 
 
