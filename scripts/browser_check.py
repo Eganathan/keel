@@ -70,6 +70,17 @@ def build(hub: Path) -> None:
             "fields": {"project": "ios"},
         },
     )
+    for i in range(18):  # enough in one column to need the "show more" button
+        box.call(
+            "add_item",
+            {
+                "collection": "todos",
+                "id": f"ios-{i}",
+                "title": f"iOS chore {i}",
+                "description": "d",
+                "fields": {"project": "ios"},
+            },
+        )
     box.call(
         "add_item",
         {
@@ -116,6 +127,30 @@ def run(url: str) -> None:
         page.click("text=Board")
         page.wait_for_selector(".board")
         check(page.locator(".kcard").count() == 3, "the board shows the project's cards")
+        page.goto(base + "#/p/ios/board/todos")
+        page.wait_for_selector(".board")
+        page.wait_for_timeout(500)
+        print(
+            "   board cards:",
+            page.locator(".kcard").count(),
+            "more:",
+            page.locator("[data-more]").count(),
+            page.inner_text("main")[:120].replace("\n", " | "),
+        )
+        check(
+            page.locator(".kcard").count() == 15 and page.locator("[data-more]").count() == 1,
+            "a long board column shows 15 cards and a button for the rest",
+        )
+        overflow = page.evaluate(
+            "[...document.querySelectorAll('.kmove')].some(s => s.getBoundingClientRect().right > s.closest('.kcard').getBoundingClientRect().right + 1)"
+        )
+        check(not overflow, "the Move select stays inside its card")
+        page.click("[data-more]")
+        page.wait_for_timeout(200)
+        check(
+            page.locator(".kcard").count() == 19 and page.locator("[data-more]").count() == 0,
+            "the button reveals the rest",
+        )
         page.goto(base + "#/p/android/new/todos")
         page.wait_for_selector("#title")
         page.wait_for_timeout(300)

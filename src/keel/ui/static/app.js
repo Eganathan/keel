@@ -187,7 +187,7 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
 const slugify = (text) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
 function itemRow(item) {
-  return { class: "link", "data-id": item.id, cells: [esc(item.title), stateBadge(item), `<span class="muted">${esc(item.description)}</span>`] };
+  return { class: "link", "data-id": item.id, cells: [esc(item.title), stateBadge(item), `<span class="muted desc">${esc(item.description)}</span>`] };
 }
 
 function renderItems(meta, items, box, flow, select = null) {
@@ -287,6 +287,8 @@ async function pageCollection(id) {
 }
 
 // A board: one column per state; drag a card to move it (or use its Move select). A refused move shows why.
+const COLUMN_CARDS = 15; // a long column (finished work) shows its first cards and a button for the rest
+
 async function pageBoard(id) {
   const meta = metaOf(id);
   const flow = flowOf(meta);
@@ -303,7 +305,8 @@ async function pageBoard(id) {
   main.innerHTML = UI.back(L(`c/${id}`), meta.title) + UI.header({ title: `${meta.title}: board`, lead: scope ? `Showing ${scope} only.` : "Drag a card to another column to move it, or use the Move select. Rules still apply." })
     + `<div class="board">${flow.states.map((st) => {
       const items = data.items.filter((i) => i.state === st.id);
-      return `<section class="col" data-state="${esc(st.id)}"><h3>${esc(st.title)} ${UI.pill(items.length)}</h3>${items.map(card).join("") || '<p class="muted empty-col">Empty</p>'}</section>`;
+      const shown = items.slice(0, COLUMN_CARDS), hidden = items.slice(COLUMN_CARDS);
+      return `<section class="col" data-state="${esc(st.id)}"><h3>${esc(st.title)} ${UI.pill(items.length)}</h3>${shown.map(card).join("") || '<p class="muted empty-col">Empty</p>'}${hidden.length ? `<template>${hidden.map(card).join("")}</template>${UI.button(`Show ${hidden.length} more`, { class: "more", "data-more": true })}` : ""}</section>`;
     }).join("")}</div>`
     + (data.truncated ? `<p class="muted">Showing ${data.items.length} of ${data.total}; pick a project to narrow it.</p>` : "");
   const move = guard(async (itemId, state) => {
@@ -312,16 +315,24 @@ async function pageBoard(id) {
     await refreshState(); pageBoard(id);
   });
   let dragged = null;
-  main.querySelectorAll(".kcard").forEach((el) => {
-    el.ondragstart = (event) => { dragged = el.dataset.id; event.dataTransfer.setData("text/plain", dragged); el.classList.add("dragging"); };
-    el.ondragend = () => { el.classList.remove("dragging"); main.querySelectorAll(".col").forEach((c) => c.classList.remove("over")); };
-  });
+  const wireCards = () => {
+    main.querySelectorAll(".kcard").forEach((el) => {
+      el.ondragstart = (event) => { dragged = el.dataset.id; event.dataTransfer.setData("text/plain", dragged); el.classList.add("dragging"); };
+      el.ondragend = () => { el.classList.remove("dragging"); main.querySelectorAll(".col").forEach((c) => c.classList.remove("over")); };
+    });
+    main.querySelectorAll(".kmove").forEach((select) => (select.onchange = () => select.value && move(select.closest(".kcard").dataset.id, select.value)));
+  };
+  wireCards();
+  main.querySelectorAll("[data-more]").forEach((button) => (button.onclick = () => {
+    const rest = button.previousElementSibling; // the <template> with the hidden cards
+    button.insertAdjacentHTML("beforebegin", rest.innerHTML);
+    rest.remove(); button.remove(); wireCards();
+  }));
   main.querySelectorAll(".col").forEach((col) => {
     col.ondragover = (event) => { event.preventDefault(); col.classList.add("over"); };
     col.ondragleave = () => col.classList.remove("over");
     col.ondrop = (event) => { event.preventDefault(); col.classList.remove("over"); const item = data.items.find((i) => i.id === dragged); if (item && item.state !== col.dataset.state) move(dragged, col.dataset.state); };
   });
-  main.querySelectorAll(".kmove").forEach((select) => (select.onchange = () => select.value && move(select.closest(".kcard").dataset.id, select.value)));
 }
 
 async function pageItem(collection, id) {
