@@ -24,7 +24,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import feedback
+from keel import feedback, modes
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -60,7 +60,7 @@ from keel.projects import (
 from keel.query import check_where, matches
 from keel.report import html_page, render_pdf, reports_dir
 from keel.schema_view import schema_of
-from keel.scrub import Scrubber
+from keel.scrub import Scrubber, looks_like_secret
 from keel.search import search
 from keel.secrets import MASK, SecretRef, resolve
 from keel.setup import setup_status
@@ -434,6 +434,71 @@ class Toolbox:
             "input (it looks for similar issues, shows a dry run, and sends only with --submit; "
             "--comment NUMBER adds to an existing issue)",
             "command": None if wrong else command,
+        }
+
+    def _tool_list_modes(self, _: dict[str, Any]) -> dict[str, Any]:
+        root = self.workspace.root
+        return {
+            "modes": [
+                {**row, "allowed_tools": modes.allowed_tools(modes.get(root, row["id"]))}
+                for row in modes.listing(root)
+            ],
+            "pending_proposals": [
+                {"id": d.id, "title": d.title, "proposed_by": d.proposed_by}
+                for d in modes.list_drafts(root)
+            ],
+        }
+
+    def _context_line(self, ref: str) -> str:
+        """One context reference (a collection, or collection/id) as a short, masked line."""
+        collection_id, _, item_id = ref.partition("/")
+        try:
+            collection = self.workspace.get_collection(collection_id)
+            if item_id:
+                view = item_view(self.workspace.get_item(collection.id, item_id), collection)
+                return f"- {ref} [{view.get('state', '')}] {view['title']}: {view['description']}"
+            items = self.workspace.list_items(collection.id, skip_invalid=True)[:10]
+            return f"- {ref}: " + "; ".join(f"{i.id} ({i.title})" for i in items)
+        except KeelError:
+            return f"- {ref}: not found"
+
+    def _tool_get_mode(self, args: dict[str, Any]) -> dict[str, Any]:
+        mode = modes.get(self.workspace.root, args["id"])
+        text = modes.instructions(mode)
+        room = args.get("token_budget", 2000) * 4 - len(text)  # about four characters to a token
+        context: list[str] = []
+        truncated = False
+        for ref in mode.context:
+            line = self._context_line(ref)
+            if len(line) > room:
+                truncated = True
+                line = line[: max(room, 0)].rstrip() + ("..." if room > 3 else "")
+            if line:
+                context.append(line)
+            room -= len(line)
+        return {
+            "id": mode.id,
+            "title": mode.title,
+            "source": mode.source,
+            "tier": mode.tier,
+            "allowed_tools": modes.allowed_tools(mode),
+            "rules": list(mode.rules),
+            "instructions": text,
+            "context": context,
+            "truncated": truncated,
+        }
+
+    def _tool_draft_mode(self, args: dict[str, Any]) -> dict[str, Any]:
+        """A proposal only: it waits in `modes/.drafts/` until a person approves it (UI or `keel modes approve`)."""
+        if looks_like_secret(json.dumps(args)):
+            raise ValidationError("the proposal contains something shaped like a secret; remove it")
+        path = modes.save_draft(self.workspace.root, args["id"], args, self.actor)
+        return {
+            "id": args["id"],
+            "status": "pending approval",
+            "stored_at": path.relative_to(self.workspace.root.parent).as_posix(),
+            "next": "tell the person the draft is waiting: they approve it on the Modes page of `keel ui` "
+            f"or with `keel modes approve {args['id']}`. It is not active until then.",
         }
 
     def _tool_init_workspace(self, _: dict[str, Any]) -> dict[str, Any]:

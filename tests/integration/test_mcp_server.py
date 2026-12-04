@@ -24,6 +24,8 @@ READ_TOOLS = {
     "get_history",
     "setup_status",
     "draft_feedback",
+    "list_modes",
+    "get_mode",
     "search",
     "doctor",
     "briefing",
@@ -110,6 +112,7 @@ def test_the_guide_is_a_resource_and_a_prompt_and_errors_carry_a_code(tmp_path: 
             guide = await client.read_resource("keel://guide")
             prompts = await client.list_prompts()
             prompt = await client.get_prompt("keel-start")
+            mode = await client.get_prompt("mode-review", {"request": "look at the PR"})
             await client.call_tool(
                 "add_item",
                 {"collection": "todos", "id": "x", "title": "X", "description": "d"},
@@ -122,6 +125,7 @@ def test_the_guide_is_a_resource_and_a_prompt_and_errors_carry_a_code(tmp_path: 
                 "guide": guide.contents[0].text,  # type: ignore[union-attr]
                 "prompts": [p.name for p in prompts.prompts],
                 "prompt": prompt.messages[0].content.text,  # type: ignore[union-attr]
+                "mode": mode.messages[0].content.text,  # type: ignore[union-attr]
                 "error": refused.structured_content,
                 "is_error": refused.is_error,
             }
@@ -129,7 +133,10 @@ def test_the_guide_is_a_resource_and_a_prompt_and_errors_carry_a_code(tmp_path: 
     out = anyio.run(scenario)
     assert out["uris"] == ["keel://guide"] and "# Using Keel" in out["guide"]
     assert (
-        out["prompts"] == ["keel-start"]
+        out["prompts"][0] == "keel-start"
+        and "mode-review" in out["prompts"]
+        and "Correctness" in out["mode"]
+        and "look at the PR" in out["mode"]
         and "briefing" in out["prompt"]
         and "# Using Keel" in out["prompt"]
     )

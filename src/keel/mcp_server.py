@@ -14,7 +14,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from keel import __version__
+from keel import __version__, modes
 from keel.bootstrap import Bootstrap
 from keel.guide import agent_guide
 from keel.store import Workspace
@@ -133,20 +133,44 @@ def build_server(
     async def on_list_prompts(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListPromptsResult:
-        return types.ListPromptsResult.model_validate(
+        prompts: list[dict[str, Any]] = [
             {
-                "prompts": [
-                    {
-                        "name": start_prompt,
-                        "description": "Start a session on this project: the Keel guide, then the briefing.",
-                    }
-                ]
+                "name": start_prompt,
+                "description": "Start a session on this project: the Keel guide, then the briefing.",
             }
-        )
+        ]
+        if (
+            live.toolbox is not None
+        ):  # one prompt per mode, so any MCP client gets the same ways of working
+            for mode in modes.load_all(live.toolbox.workspace.root)[0]:
+                prompts.append(
+                    {
+                        "name": modes.prompt_name(mode.id),
+                        "description": mode.description,
+                        "arguments": [
+                            {
+                                "name": "request",
+                                "description": "What to work on",
+                                "required": False,
+                            }
+                        ],
+                    }
+                )
+        return types.ListPromptsResult.model_validate({"prompts": prompts})
 
     async def on_get_prompt(
         ctx: Any, params: types.GetPromptRequestParams
     ) -> types.GetPromptResult:
+        if params.name.startswith(modes.prompt_name("")) and live.toolbox is not None:
+            mode = modes.get(live.toolbox.workspace.root, params.name[len(modes.prompt_name("")) :])
+            request = (params.arguments or {}).get("request", "").strip()
+            body = modes.instructions(mode) + (f"\nRequest: {request}\n" if request else "")
+            return types.GetPromptResult.model_validate(
+                {
+                    "description": mode.description,
+                    "messages": [{"role": "user", "content": {"type": "text", "text": body}}],
+                }
+            )
         if params.name != start_prompt:
             raise ValueError("unknown prompt")
         text = (
