@@ -1,0 +1,30 @@
+{
+  "name": "get_mode",
+  "description": "Get one mode: its instructions, its rules, the Keel tools it allows (a mode only ever narrows what you may do, never widens it) and its context (the items it points at, resolved and cut to a token budget so it stays small). Follow the instructions for the task the person asked for.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "maxLength": 41
+      },
+      "token_budget": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 8000
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

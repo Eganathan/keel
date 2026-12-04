@@ -108,6 +108,63 @@ def build(hub: Path) -> None:
         },
     )
     assert PROJECTS in {c.id for c in ws.list_collections()}
+    box.call(  # an agent's proposal, waiting for a person on the Modes page
+        "draft_mode",
+        {
+            "id": "triage",
+            "title": "Triage",
+            "description": "Sort new todos",
+            "body": "1. Read.\n2. Label.",
+        },
+    )
+
+
+def modes_page(page, base: str) -> None:  # type: ignore[no-untyped-def]
+    """The Modes page: built-in and forked modes, the proposal an agent made (approve, edit, reject) and the preview
+    before generating files."""
+    page.evaluate("h => (location.hash = h)", "#/modes")
+    page.wait_for_selector("h1:has-text('Modes')")
+    page.wait_for_selector("[data-draft='triage']")
+    body = page.inner_text("main")
+    check(
+        all(m in body for m in ("plan", "review", "audit", "release")) and "built-in" in body,
+        "the Modes page lists the built-in modes",
+    )
+    check(
+        "waiting for your approval" in body.lower() and "not active until you approve" in body,
+        "an agent's proposal waits for approval",
+    )
+    page.click("[data-edit='triage']")
+    page.wait_for_selector("#mode-text")
+    page.fill("#mode-text", page.input_value("#mode-text") + "3. Report.\n")
+    page.click("[data-approve]")
+    page.wait_for_selector("[data-save]")  # the active mode's page, not the proposal's
+    page.evaluate("h => (location.hash = h)", "#/modes")
+    page.wait_for_selector("h1:has-text('Modes')")
+    page.wait_for_timeout(400)
+    check(
+        "waiting for your approval" not in page.inner_text("main").lower()
+        and "yours" in page.inner_text("main"),
+        "approving a proposal makes it one of your modes",
+    )
+    page.evaluate("h => (location.hash = h)", "#/modes/review")
+    page.wait_for_selector("[data-fork]")
+    page.click("[data-fork]")
+    page.wait_for_selector("[data-save]")
+    check("forked" in page.inner_text("main"), "a built-in is forked into your own file")
+    page.evaluate("h => (location.hash = h)", "#/modes")
+    page.wait_for_selector("[data-sync]")
+    page.click("[data-sync]")
+    page.wait_for_selector("dialog[open]")
+    check(
+        "would create" in page.inner_text("dialog"), "generating commands previews the files first"
+    )
+    page.click("dialog [data-yes]")
+    page.wait_for_timeout(900)
+    page.click("[data-sync]")
+    page.wait_for_selector("dialog[open]")
+    check("up to date" in page.inner_text("dialog"), "after writing, the files are up to date")
+    page.click("dialog [data-no]")
 
 
 def connectors(page, base: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
@@ -428,6 +485,7 @@ def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-u
             "it shows the command to save it and where it is used",
         )
         connectors(page, base, fake, fake_base)
+        modes_page(page, base)
         page.goto(base + "#/setup")
         page.wait_for_selector("#setup-mode")
         page.select_option("#setup-mode", "auto")

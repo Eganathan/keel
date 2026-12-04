@@ -14,7 +14,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from keel import __version__, feedback, quicklinks, secret_status
+from keel import __version__, feedback, modes_cli, quicklinks, secret_status
+from keel import modes as modes_mod
 from keel.agents import (
     agents_md_block,
     plan_agent_files,
@@ -726,6 +727,8 @@ def build_parser() -> argparse.ArgumentParser:
     refresh.add_argument(
         "--force", action="store_true", help="also replace edited and unstamped files"
     )
+
+    modes_cli.register(commands, [common, readable])
 
     ui = commands.add_parser("ui", parents=[common], help="open the Keel web UI on this machine")
     ui.add_argument("--port", type=int, default=8765)
@@ -1636,6 +1639,22 @@ def _agent_project(args: argparse.Namespace) -> Path:
     return folder.parent if folder.name == ".keel" else folder
 
 
+def _refresh_modes(args: argparse.Namespace, project: Path, prefix: str) -> None:
+    """Refresh the generated mode files (commands, AGENTS.md section) that are stale; never create or force."""
+    try:
+        root = _workspace_folder(args.workspace)
+    except NotFoundError:
+        return
+    for r in modes_mod.apply_outputs(
+        project, root, create=False, dry_run=args.dry_run, quiet_when_unused=True
+    ):
+        print(f"{prefix}{r.action}: {r.output.path.relative_to(project).as_posix()}")
+
+
+def _cmd_modes(args: argparse.Namespace) -> int:
+    return modes_cli.run(args, _workspace_folder(args.workspace), _agent_project(args))
+
+
 def _cmd_upgrade(args: argparse.Namespace) -> int:
     root = _workspace_folder(args.workspace)
     if args.undo:
@@ -1665,6 +1684,7 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
     project = _agent_project(args)
     for r in update_assets(project, force=args.force, dry_run=args.dry_run):
         print(f"agent files: {r.action}: {r.status.path.relative_to(project).as_posix()}")
+    _refresh_modes(args, project, "modes: ")
     report = diagnose(root)
     print(
         f"doctor: {report.errors} errors, {report.warnings} warnings"
@@ -1726,6 +1746,7 @@ def _cmd_update_agent(args: argparse.Namespace) -> int:
         print(f"{r.action}: {r.status.path.relative_to(project).as_posix()}")
     if not any(r.action in {"updated", "would update"} for r in results):
         print("nothing to update")
+    _refresh_modes(args, project, "")
     return 0
 
 
@@ -1961,6 +1982,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "agent-guide": _cmd_agent_guide,
     "update-agent": _cmd_update_agent,
     "upgrade": _cmd_upgrade,
+    "modes": _cmd_modes,
     "batch": _cmd_batch,
 }
 

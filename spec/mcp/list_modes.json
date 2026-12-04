@@ -1,0 +1,17 @@
+{
+  "name": "list_modes",
+  "description": "List the modes (named ways of working such as plan, review, audit, dev, release) available in this workspace: id, title, one-line description, where each comes from (built-in, yours, forked) and the most it lets you do. Also lists pending proposals from agents, which are not active until a person approves them. Then call get_mode for the one you need.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

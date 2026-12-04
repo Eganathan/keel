@@ -1,0 +1,72 @@
+{
+  "name": "draft_mode",
+  "description": "Propose a new mode (or a change to one) when the person asks for it. The proposal is stored as a pending draft and is NOT active: only a person can approve it, in the web UI (Modes page) or with `keel modes approve`. Tell them it is waiting. A mode can only narrow what an agent may do (tier or tools), never widen it. Describe ways of working in general terms; never put secrets or project data in it.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "maxLength": 41
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "description": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8000
+      },
+      "tier": {
+        "enum": [
+          "read",
+          "write"
+        ]
+      },
+      "tools": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 40
+      },
+      "context": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$"
+        },
+        "maxItems": 10
+      },
+      "rules": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "maxItems": 10
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "description",
+      "body"
+    ]
+  }
+}
