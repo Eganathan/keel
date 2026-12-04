@@ -118,3 +118,14 @@ def test_a_read_only_server_shows_the_notes_but_writes_nothing(ws: Workspace) ->
     box = Toolbox(ws, read_only=True, client="mcp")
     assert "whats_new" in box.call("briefing", {"all_projects": True})
     assert seen(ws) is None
+
+
+def test_the_command_works_without_a_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KEEL_WORKSPACE", raising=False)
+    monkeypatch.setattr(whatsnew, "changelog_text", lambda: LOG)
+    monkeypatch.setattr(whatsnew, "__version__", "0.3.0")
+    assert main(["whats-new", "--since", "0.2.0"]) == 0
+    assert "New thing three." in capsys.readouterr().out

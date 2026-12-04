@@ -1,0 +1,13 @@
+{
+  "schema_version": 0,
+  "id": "first-screen",
+  "collection": "todos",
+  "title": "Write the first screen",
+  "description": "The landing screen of the example app.",
+  "state": "open",
+  "state_since": "2026-12-04",
+  "fields": {
+    "project": "app",
+    "priority": "P1"
+  }
+}

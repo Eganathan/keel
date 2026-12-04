@@ -1,0 +1,12 @@
+{
+  "schema_version": 0,
+  "id": "add-login",
+  "collection": "todos",
+  "title": "Add login",
+  "description": "Email and password login.",
+  "state": "open",
+  "state_since": "2026-12-04",
+  "fields": {
+    "project": "app"
+  }
+}

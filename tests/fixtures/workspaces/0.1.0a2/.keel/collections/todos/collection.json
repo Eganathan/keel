@@ -1,0 +1,101 @@
+{
+  "schema_version": 0,
+  "id": "todos",
+  "title": "Backlog",
+  "description": "The backlog: work to do, with a priority, the project it belongs to and its release. An item is pulled into Now when work starts.",
+  "view": "table",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "priority",
+      "label": "Priority",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "project",
+      "label": "Project",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "sprint",
+      "label": "Sprint",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "source",
+      "label": "Source",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "assignee",
+      "label": "Assignee",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "blocked_on",
+      "label": "Blocked on",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "claimed_by",
+      "label": "Claimed by",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "claim_expires",
+      "label": "Claim expires",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "acceptance",
+      "label": "Acceptance criteria",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "verify",
+      "label": "Verify command",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "verified_commit",
+      "label": "Verified at commit",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "verify_result",
+      "label": "Verification result",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "branch",
+      "label": "Branch",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "notes",
+      "label": "Notes",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "release",
+      "label": "Release",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "workflow": "todo"
+}

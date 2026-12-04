@@ -1,0 +1,149 @@
+{
+  "schema_version": 0,
+  "id": "work",
+  "title": "Work",
+  "description": "planning, ready for implementation, implementation, testing, on hold, ready, completed (or archived). Finished work overflows into the changelog.",
+  "states": [
+    {
+      "id": "planning",
+      "title": "Planning",
+      "initial": true
+    },
+    {
+      "id": "ready-for-implementation",
+      "title": "Ready for implementation"
+    },
+    {
+      "id": "implementation",
+      "title": "Implementation"
+    },
+    {
+      "id": "testing",
+      "title": "Testing"
+    },
+    {
+      "id": "on-hold",
+      "title": "On hold"
+    },
+    {
+      "id": "ready",
+      "title": "Ready"
+    },
+    {
+      "id": "completed",
+      "title": "Completed",
+      "final": true
+    },
+    {
+      "id": "archived",
+      "title": "Archived",
+      "final": true
+    }
+  ],
+  "moves": [
+    {
+      "from": "planning",
+      "to": "ready-for-implementation"
+    },
+    {
+      "from": "ready-for-implementation",
+      "to": "implementation"
+    },
+    {
+      "from": "ready-for-implementation",
+      "to": "planning"
+    },
+    {
+      "from": "implementation",
+      "to": "testing",
+      "rules": [
+        {
+          "type": "require_related",
+          "field": "entry",
+          "collection": "changelog",
+          "message": "add a changelog row for this entry first"
+        }
+      ]
+    },
+    {
+      "from": "testing",
+      "to": "implementation"
+    },
+    {
+      "from": "testing",
+      "to": "ready"
+    },
+    {
+      "from": "ready",
+      "to": "testing"
+    },
+    {
+      "from": "ready",
+      "to": "completed"
+    },
+    {
+      "from": "completed",
+      "to": "implementation"
+    },
+    {
+      "from": "archived",
+      "to": "planning"
+    },
+    {
+      "from": "on-hold",
+      "to": "planning"
+    },
+    {
+      "from": "on-hold",
+      "to": "ready-for-implementation"
+    },
+    {
+      "from": "on-hold",
+      "to": "implementation"
+    },
+    {
+      "from": "planning",
+      "to": "on-hold"
+    },
+    {
+      "from": "ready-for-implementation",
+      "to": "on-hold"
+    },
+    {
+      "from": "implementation",
+      "to": "on-hold"
+    },
+    {
+      "from": "testing",
+      "to": "on-hold"
+    },
+    {
+      "from": "ready",
+      "to": "on-hold"
+    },
+    {
+      "from": "planning",
+      "to": "archived"
+    },
+    {
+      "from": "ready-for-implementation",
+      "to": "archived"
+    },
+    {
+      "from": "implementation",
+      "to": "archived"
+    },
+    {
+      "from": "testing",
+      "to": "archived"
+    },
+    {
+      "from": "ready",
+      "to": "archived"
+    },
+    {
+      "from": "on-hold",
+      "to": "archived"
+    }
+  ]
+}

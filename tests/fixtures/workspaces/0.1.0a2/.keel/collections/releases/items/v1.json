@@ -1,0 +1,12 @@
+{
+  "schema_version": 0,
+  "id": "v1",
+  "collection": "releases",
+  "title": "Version 1",
+  "description": "First release.",
+  "state": "planned",
+  "state_since": "2026-12-04",
+  "fields": {
+    "version": "1.0.0"
+  }
+}

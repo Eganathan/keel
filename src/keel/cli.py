@@ -1111,8 +1111,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
 
 def _cmd_whats_new(args: argparse.Namespace) -> int:
-    workspace = _resolve_workspace(args.workspace)
-    data = news_since(workspace, args.since)
+    data = news_since(_maybe_workspace(args.workspace), args.since)  # it needs no workspace
 
     def render(d: dict[str, Any]) -> list[str]:
         if not d["notes"]:

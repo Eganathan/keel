@@ -1,0 +1,34 @@
+{
+  "schema_version": 0,
+  "id": "docs",
+  "title": "Docs",
+  "description": "Notes, memos and documents. Each item points at a file; the text stays in the file. A doc that lists watched paths and a verified commit is flagged when git moves past it.",
+  "view": "links",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "project",
+      "label": "Project",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "kind",
+      "label": "Kind",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "watches",
+      "label": "Watched paths",
+      "type": "tags",
+      "required": false
+    },
+    {
+      "name": "verified_commit",
+      "label": "Verified at commit",
+      "type": "text",
+      "required": false
+    }
+  ]
+}

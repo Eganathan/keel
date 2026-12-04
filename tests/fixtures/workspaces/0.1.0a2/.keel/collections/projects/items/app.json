@@ -1,0 +1,11 @@
+{
+  "schema_version": 0,
+  "id": "app",
+  "collection": "projects",
+  "title": "app",
+  "description": "A small example app for the fixture workspace.",
+  "path": "app",
+  "fields": {
+    "stack": "node"
+  }
+}

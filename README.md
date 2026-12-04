@@ -4,7 +4,7 @@
 
 Todos, bugs, releases, docs, links, test accounts: kept as small files in a hidden `.keel` folder next to your projects. You work mainly through your AI agent (Claude Code first; Codex and Gemini CLI too), and in a web page when you want to look around. The agent works through the same data, so it starts every session knowing what is in flight, instead of knowing nothing.
 
-> **Status: alpha (0.1.0a1), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is a first alpha: data formats may still change between alphas, and some features are still missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
+> **Status: alpha (0.1.0a2), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is an early alpha: data formats may still change between alphas (`keel upgrade` brings a workspace forward and backs it up first), and some features are still missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
 
 ## What you get
 

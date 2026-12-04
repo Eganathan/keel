@@ -85,9 +85,9 @@ def _has_work(workspace: Workspace) -> bool:
     )
 
 
-def news_since(workspace: Workspace, since: str | None = None) -> dict[str, Any]:
+def news_since(workspace: Workspace | None, since: str | None = None) -> dict[str, Any]:
     """The notes from `since` (default: what this machine last saw, else the baseline) to this Keel, unrecorded."""
-    start = since or last_seen(workspace) or BASELINE
+    start = since or (last_seen(workspace) if workspace else None) or BASELINE
     return {"from": start, "to": __version__, "notes": notes_between(start, __version__)}
 
 

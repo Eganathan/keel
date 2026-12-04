@@ -1,0 +1,48 @@
+{
+  "schema_version": 0,
+  "id": "todo",
+  "title": "Todo",
+  "description": "open, in progress, testing, done. Done items can be reopened.",
+  "states": [
+    {
+      "id": "open",
+      "title": "Open",
+      "initial": true
+    },
+    {
+      "id": "in-progress",
+      "title": "In progress"
+    },
+    {
+      "id": "testing",
+      "title": "Testing"
+    },
+    {
+      "id": "done",
+      "title": "Done",
+      "final": true
+    }
+  ],
+  "moves": [
+    {
+      "from": "open",
+      "to": "in-progress"
+    },
+    {
+      "from": "in-progress",
+      "to": "testing"
+    },
+    {
+      "from": "testing",
+      "to": "done"
+    },
+    {
+      "from": "testing",
+      "to": "in-progress"
+    },
+    {
+      "from": "done",
+      "to": "open"
+    }
+  ]
+}
