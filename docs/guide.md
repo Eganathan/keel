@@ -247,6 +247,7 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel context` / `collections` | what the workspace holds |
 | `keel briefing [--project P \| --all]` | what is in flight, for a project or the whole workspace, and what onboarding is pending |
 | `keel discover [--apply]` | find the project folders and register them |
+| `keel whats-new [--since VERSION]` | what changed in Keel since a version (the briefing shows it once after an upgrade) |
 | `keel setup [--mode ask\|auto]` | what is left to set up and how agents treat each decision (the `setup_status` tool shows the same list) |
 | `keel projects [--root DIR] [--track IDS] [--untrack IDS] [--ignore A,B] [--auto]` | list the projects and found folders; choose which folders are tracked (`--auto`: all of them, with no step) |
 | `keel preset tracker` | install or update the tracker preset in an existing workspace |

@@ -55,6 +55,7 @@ packages = ["src/keel"]
 [tool.hatch.build.targets.wheel.force-include]
 "spec/schemas" = "keel/_spec/schemas"
 "spec/mcp" = "keel/_spec/mcp"
+"CHANGELOG.md" = "keel/_changelog.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

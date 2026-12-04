@@ -120,6 +120,20 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 )
             )
         blocks.append(block)
+    news = data.get("whats_new")
+    if news:
+        attention = PRIORITIES["attention"]
+        block = _Block(["", f"Keel was updated ({news['from']} to {news['to']})"])
+        block.lines += [_Line(f"  {note}", attention) for note in news["notes"]]
+        if news["more"]:
+            block.lines.append(_Line(f"  and {news['more']} more: keel whats-new", attention))
+        block.lines.append(
+            _Line(
+                "  tell the user in a sentence or two; setup_status lists anything that needs a decision",
+                attention,
+            )
+        )
+        blocks.append(block)
     setup = data.get("setup")
     if setup:
         blocks.append(

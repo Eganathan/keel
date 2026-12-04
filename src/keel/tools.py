@@ -65,6 +65,7 @@ from keel.setup import setup_status
 from keel.spec import validate, validate_with
 from keel.store import Workspace
 from keel.toolspec import ToolSpec, load_specs
+from keel.whatsnew import whats_new
 
 __all__ = ["Audit", "ToolError", "ToolSpec", "Toolbox", "item_view", "load_specs"]
 from keel.verification import COMMIT, RESULT
@@ -397,6 +398,11 @@ class Toolbox:
             project = project_of_folder(self.workspace, Path(os.getcwd()))
             inferred = project is not None
         result = briefing(self.workspace, project, inferred=inferred)
+        news = whats_new(
+            self.workspace, record=not self.read_only
+        )  # a read-only server writes nothing
+        if news:
+            result["whats_new"] = news
         status = setup_status(self.workspace, cheap=True)
         if any(step["state"] != "done" for step in status["steps"]):
             result["setup"] = {

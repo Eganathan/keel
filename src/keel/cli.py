@@ -55,6 +55,7 @@ from keel.setup import setup_status
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
+from keel.whatsnew import news_since
 from keel.work import ensure_work_fields, live_holder
 
 
@@ -212,6 +213,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["ask", "auto"],
         help="ask: agents put setup decisions to you; auto: agents decide and report",
     )
+
+    news = commands.add_parser(
+        "whats-new", parents=[common, readable], help="what changed in Keel since a version"
+    )
+    news.add_argument("--since", help="a version (default: the one this machine last saw)")
 
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
     commands.add_parser("collections", parents=[common, readable], help="list the collections")
@@ -1059,6 +1065,19 @@ def _cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_whats_new(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    data = news_since(workspace, args.since)
+
+    def render(d: dict[str, Any]) -> list[str]:
+        if not d["notes"]:
+            return [f"nothing new since {d['from']} (this is Keel {d['to']})"]
+        return [f"Keel {d['from']} to {d['to']}:", *[f"  - {n}" for n in d["notes"]]]
+
+    _emit(data, args.json, render)
+    return 0
+
+
 def _cmd_retention(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     if args.days is not None:
@@ -1665,6 +1684,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "retention": _cmd_retention,
     "projects": _cmd_projects,
     "setup": _cmd_setup,
+    "whats-new": _cmd_whats_new,
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
     "update-agent": _cmd_update_agent,
