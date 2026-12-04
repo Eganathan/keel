@@ -22,7 +22,8 @@ How to work:
 1. Call `briefing` first: what is in flight, open and done, and each project's state. When the user names a
    project ("work on android"), pass `project` to `briefing`, `list_items` and `search` to stay inside it.
    Call `get_context` to learn what the workspace holds.
-2. Look before you add: `search`, then `list_items` or `get_item`.
+2. Look before you add: `search`, then `list_items` or `get_item`. If a task mentions a store, a doc or a tool, check
+   the pinned quick links first (the briefing names them; `list_items` on `links` has the descriptions and addresses).
 3. Change a state only with `move_item`. If a move is refused, the message says which rule failed; satisfy
    it, do not work around it.
 4. Give every item a short title and a description a teammate can read cold.
@@ -58,15 +59,18 @@ Tools:
 - `discover` (read): Scan the workspace's project folder for projects (git repositories or folders with a build file) and say which are already registered in the projects collection.
 - `doctor` (read): Check the workspace's files for problems and report them without changing anything.
 - `draft_feedback` (read): Prepare a report about a Keel problem or idea for the Keel repository and check it, entirely on this machine.
+- `draft_mode` (write): Propose a new mode (or a change to one) when the person asks for it.
 - `finish_item` (write): Finish an item.
 - `get_context` (read): Start here: learn what the workspace holds before searching or changing anything.
 - `get_history` (read): Who changed what and when: the write log, newest first, optionally for one collection, one item or one actor.
 - `get_item` (read): Get one item by collection and id.
+- `get_mode` (read): Get one mode.
 - `get_schema` (read): How to use the collections correctly, in one call.
 - `init_workspace` (write): Create a Keel workspace in the folder this server was started in.
 - `list_collections` (read): List the collections: id, title, description, fields and workflow of each.
 - `list_connectors` (read): List the outbound connectors (Telegram chats, Cliq channels) the user has set up.
 - `list_items` (read): List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`).
+- `list_modes` (read): List the modes (named ways of working such as plan, review, audit, dev, release) available in this workspace.
 - `list_workflows` (read): List the workflows: their states, the allowed moves between states, and the rules a move must satisfy.
 - `mark_verified` (write): Record that a doc is up to date.
 - `move_item` (write): Move an item to another state of its collection's workflow, for example from in-progress to testing.
@@ -85,4 +89,4 @@ Tools:
 Without MCP, the same from a terminal: `keel context`, `keel search <words>`, `keel list <collection>`,
 `keel show <collection> <id>`, `keel add`, `keel move`, `keel doctor`.
 
-<!-- keel-asset v0.1.0a2 sha 69205b76c8c5 -->
+<!-- keel-asset v0.1.0a2 sha e2487eee8248 -->
