@@ -24,5 +24,6 @@
   "projects_ignore": [
     "docs"
   ],
-  "projects_auto": true
+  "projects_auto": true,
+  "agent_setup": "ask"
 }

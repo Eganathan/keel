@@ -160,6 +160,19 @@ class Workspace:
         self.config = config
 
     @property
+    def agent_setup(self) -> str:
+        """`ask` (default): an agent asks the person before a setup decision; `auto`: it decides and reports."""
+        return "auto" if self.config.get("agent_setup") == "auto" else "ask"
+
+    def set_agent_setup(self, mode: str) -> None:
+        if mode not in {"ask", "auto"}:
+            raise ValidationError("the setup mode is ask or auto")
+        config = {**self.config, "agent_setup": mode}
+        validate("config", config)
+        _write_json(self.root / self.CONFIG, config)
+        self.config = config
+
+    @property
     def projects_root(self) -> str | None:
         """The folder whose visible subfolders are all projects, relative to the project folder (or None)."""
         root = self.config.get("projects_root")

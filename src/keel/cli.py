@@ -51,6 +51,7 @@ from keel.output import FORMATS, group_rows, project, render
 from keel.presets import install_command_center, install_tracker
 from keel.projects import item_folder
 from keel.secrets import SecretRef
+from keel.setup import setup_status
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
@@ -199,6 +200,17 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         metavar="ID",
         help="stop tracking these projects (a person's action)",
+    )
+
+    setup = commands.add_parser(
+        "setup",
+        parents=[common, readable],
+        help="what is left to set up (projects, agent files, hook, MCP, docs), and how agents treat it",
+    )
+    setup.add_argument(
+        "--mode",
+        choices=["ask", "auto"],
+        help="ask: agents put setup decisions to you; auto: agents decide and report",
     )
 
     commands.add_parser("context", parents=[common, readable], help="what the workspace holds")
@@ -1024,6 +1036,29 @@ def _cmd_projects(args: argparse.Namespace) -> int:
     return 0
 
 
+def _setup_lines(data: dict[str, Any]) -> list[str]:
+    lines = [f"Setup (mode {data['mode']}): {data['summary']}"]
+    for step in data["steps"]:
+        lines.append(f"  [{step['state']}] {step['title']}: {step['detail']}")
+        if step["state"] == "decide":
+            lines.append(f"      ask: {step['question']}  (default: {step.get('default')})")
+        action = step.get("action") or {}
+        if "command" in action:
+            lines.append(f"      run: {action['command']}")
+    return lines
+
+
+def _cmd_setup(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    if args.mode:
+        workspace.set_agent_setup(args.mode)
+        Audit(workspace.root / "local" / "audit.jsonl").record(
+            "set_setup_mode", True, None, args.mode, "cli"
+        )
+    _emit(setup_status(workspace), args.json, _setup_lines)
+    return 0
+
+
 def _cmd_retention(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     if args.days is not None:
@@ -1629,6 +1664,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "overflow": _cmd_overflow,
     "retention": _cmd_retention,
     "projects": _cmd_projects,
+    "setup": _cmd_setup,
     "init-agent": _cmd_init_agent,
     "agent-guide": _cmd_agent_guide,
     "update-agent": _cmd_update_agent,

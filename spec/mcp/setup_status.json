@@ -1,0 +1,17 @@
+{
+  "name": "setup_status",
+  "description": "The setup checklist for this project: which steps are done, which are pending (with the command that does them) and which need a decision (with the question, the options and a default). Call it when the briefing has a `setup` line, after an upgrade, or when the user asks to set Keel up. `mode` says how to treat a decision: `ask` means put the question to the user and apply only what they choose; `auto` means the user asked you to decide, so apply the defaults and report. Read-only.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

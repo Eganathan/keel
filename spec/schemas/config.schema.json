@@ -71,6 +71,13 @@
     "projects_auto": {
       "type": "boolean",
       "description": "With projects_root: every folder there that is not ignored counts as a project the moment it exists, with no registration. Default false: folders are suggested and a person chooses."
+    },
+    "agent_setup": {
+      "enum": [
+        "ask",
+        "auto"
+      ],
+      "description": "How an agent should treat setup steps that need a decision (which folders to track, ...): ask the person first (default), or decide and apply the defaults, then report. Set by a person, or by an agent only when the person asked for it."
     }
   }
 }

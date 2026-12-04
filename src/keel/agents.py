@@ -52,6 +52,11 @@ and how to add and move things.
 
 How to work:
 
+0. If the briefing has a `setup` line, call `setup_status`: it lists what is left (which folders to track, agent
+   files, the session hook, the MCP registration, project docs) and its `mode` says how to treat a decision.
+   In `ask` mode put each question to the user in plain words and apply only what they choose; in `auto` mode
+   the user asked you to set things up, so apply the defaults and tell them briefly what you did. Never change
+   a setup mode to `auto` yourself unless the user asked for it.
 1. Call `briefing` first: what is in flight, open and done, and each project's state. When the user names a
    project ("work on android"), pass `project` to `briefing`, `list_items` and `search` to stay inside it.
    Call `get_context` to learn what the workspace holds.
@@ -92,9 +97,9 @@ When `briefing` has an `onboarding` section (folders not registered as projects,
 docs), offer to handle it and wait for the user's go-ahead. Never change a project's source files; write only
 the Markdown documents below and, through the tools, the workspace.
 
-1. Register projects: call `discover`, show the user the folders not yet registered, and for each one they
-   confirm, `add_item` into `projects` with its id, title, a short description, `path`, and the stack,
-   repository and branch that `discover` proposed.
+1. Track projects: call `setup_status`. For the folders it lists, ask the user which to track (in `auto` mode,
+   track all of them), then call `apply_setup` with step `projects`: `ids` for the ones to track and `ignore`
+   for folder names that are not projects (they are not suggested again). Never move or rename their folders.
 2. For each project without docs, read its README, build files, top-level folders and any `CLAUDE.md` or
    `AGENTS.md`, then write these Markdown files under `.keel/docs/<project>/`:
    `structure.md` (what lives where), `architecture.md` (modules or layers, how data and control flow, the key

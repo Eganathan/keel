@@ -26,6 +26,18 @@ def _intro(_: Workspace, schema: dict[str, Any]) -> list[str]:
     ]
 
 
+def _setup(workspace: Workspace, _: dict[str, Any]) -> list[str]:
+    return [
+        "",
+        "## Setup",
+        "",
+        f"Setup mode here: `{workspace.agent_setup}`. `keel setup` (or the `setup_status` tool) lists what is left: which "
+        "folders to track as projects, the agent files, the session hook, the MCP registration and project docs. In "
+        "`ask` mode put each decision to the user; in `auto` mode apply the defaults and report. "
+        "`keel projects --track ID` and the `apply_setup` tool track folders.",
+    ]
+
+
 def _collections(_: Workspace, schema: dict[str, Any]) -> list[str]:
     lines = ["", "## Collections"]
     for c in schema["collections"]:
@@ -154,7 +166,16 @@ def _rules(_: Workspace, schema: dict[str, Any]) -> list[str]:
 
 
 # The page, in order. Add a section here to teach agents something new.
-SECTIONS: list[Section] = [_intro, _collections, _reading, _json_shape, _writing, _recipes, _rules]
+SECTIONS: list[Section] = [
+    _intro,
+    _setup,
+    _collections,
+    _reading,
+    _json_shape,
+    _writing,
+    _recipes,
+    _rules,
+]
 
 
 def agent_guide(workspace: Workspace) -> str:

@@ -120,6 +120,19 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 )
             )
         blocks.append(block)
+    setup = data.get("setup")
+    if setup:
+        blocks.append(
+            _Block(
+                ["", "Setup"],
+                [
+                    _Line(
+                        f"  {setup['summary']} (mode {setup['mode']}); {setup['next']}",
+                        PRIORITIES["attention"],
+                    )
+                ],
+            )
+        )
     pending = data.get("onboarding")
     if pending:
         block = _Block(["", "Onboarding pending"])

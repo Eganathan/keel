@@ -1,0 +1,49 @@
+{
+  "name": "apply_setup",
+  "description": "Apply a setup decision that only changes the workspace. step `projects`: track the found folders in `ids` as projects, and never suggest the folder names in `ignore` again. step `mode`: set how agents treat setup decisions, `ask` or `auto`; set `auto` only when the user asked you to set things up for them. Files outside .keel (agent files, the hook, .mcp.json) are not changed here: setup_status gives their commands.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "step": {
+        "enum": [
+          "projects",
+          "mode"
+        ]
+      },
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "maxItems": 100
+      },
+      "ignore": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "maxItems": 100
+      },
+      "choice": {
+        "enum": [
+          "ask",
+          "auto"
+        ]
+      }
+    },
+    "required": [
+      "step"
+    ]
+  }
+}

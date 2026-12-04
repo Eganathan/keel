@@ -141,14 +141,14 @@ def _describe(folder: Path, name: str) -> str:
     return f"Project in {name}."
 
 
-def _walk(base: Path, folder: Path, depth: int, out: list[Path]) -> None:
+def _walk(folder: Path, depth: int, skipped: set[str], out: list[Path]) -> None:
     for entry in sorted(folder.iterdir()):
-        if not entry.is_dir() or entry.name.startswith(".") or entry.name in SKIP:
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name in skipped:
             continue
         if is_repository(entry) or _stack(entry):
             out.append(entry)
         elif depth < MAX_DEPTH:
-            _walk(base, entry, depth + 1, out)
+            _walk(entry, depth + 1, skipped, out)
 
 
 def discover(workspace: Workspace) -> list[Candidate]:
@@ -158,7 +158,7 @@ def discover(workspace: Workspace) -> list[Candidate]:
     if workspace.projects_root:  # every folder under the root is a project
         folders = [base / path for path in folder_candidates(workspace).values()]
     else:
-        _walk(base, base, 1, folders)
+        _walk(base, 1, SKIP | set(workspace.projects_ignore), folders)
     registered = {
         i.path.strip("/") for i in registered_projects(workspace) if i.path
     }  # a folder alone is not registered

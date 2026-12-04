@@ -101,7 +101,7 @@ def _collection_section(
     return section
 
 
-def _onboarding(workspace: Workspace, project: str | None, paths: dict[str, str]) -> dict[str, Any]:
+def onboarding(workspace: Workspace, project: str | None, paths: dict[str, str]) -> dict[str, Any]:
     """What is waiting to be done: folders not yet registered, projects with no docs, docs gone stale."""
     base = project_dir(workspace)
     unregistered = (
@@ -202,7 +202,7 @@ def briefing(
             if any(f.name == "project" for f in collection.fields):
                 unassigned = sum(1 for i in items if not is_assigned(i, paths))
         sections.append(_collection_section(collection, workflow, scoped, unassigned, now, git_of))
-    pending = _onboarding(workspace, project, paths)
+    pending = onboarding(workspace, project, paths)
     waiting = _waiting(workspace, project, paths, workflows)
     report = diagnose(workspace.root)
     result: dict[str, Any] = {

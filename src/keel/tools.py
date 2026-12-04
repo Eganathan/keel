@@ -36,7 +36,7 @@ from keel.connectors import (
     send_telegram,
     targets,
 )
-from keel.discover import discover, ensure_registered
+from keel.discover import discover, ensure_registered, track
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.flow import overflow
@@ -61,6 +61,7 @@ from keel.schema_view import schema_of
 from keel.scrub import Scrubber
 from keel.search import search
 from keel.secrets import MASK, SecretRef, resolve
+from keel.setup import setup_status
 from keel.spec import validate, validate_with
 from keel.store import Workspace
 from keel.toolspec import ToolSpec, load_specs
@@ -285,7 +286,7 @@ class Toolbox:
         if spec.tier == "outbound":  # the connector and the target's name, never the text
             collection, item = args.get("connector"), args.get("to")
         else:
-            collection, item = args.get("collection"), args.get("id")
+            collection, item = args.get("collection"), args.get("id") or args.get("step")
         self._audit.record(
             spec.name,
             ok,
@@ -369,6 +370,24 @@ class Toolbox:
         )
         return {"entries": entries, "total": total, "truncated": total > len(entries)}
 
+    def _tool_setup_status(self, _: dict[str, Any]) -> dict[str, Any]:
+        return setup_status(self.workspace)
+
+    def _tool_apply_setup(self, args: dict[str, Any]) -> dict[str, Any]:
+        ws = self.workspace
+        if args["step"] == "mode":
+            if "choice" not in args:
+                raise ValidationError("step mode needs choice: ask or auto")
+            ws.set_agent_setup(args["choice"])
+            return {"step": "mode", "mode": ws.agent_setup}
+        ids, ignore = args.get("ids", []), args.get("ignore", [])
+        if not (ids or ignore):
+            raise ValidationError("step projects needs ids to track, ignore names, or both")
+        tracked = track(ws, ids) if ids else []
+        if ignore:
+            ws.set_projects(ws.projects_root, [*ws.projects_ignore, *ignore])
+        return {"step": "projects", "tracked": tracked, "ignored": ignore}
+
     def _tool_briefing(self, args: dict[str, Any]) -> dict[str, Any]:
         project: str | None = args.get("project")
         inferred = False
@@ -377,7 +396,15 @@ class Toolbox:
         elif not args.get("all_projects"):
             project = project_of_folder(self.workspace, Path(os.getcwd()))
             inferred = project is not None
-        return briefing(self.workspace, project, inferred=inferred)
+        result = briefing(self.workspace, project, inferred=inferred)
+        status = setup_status(self.workspace, cheap=True)
+        if any(step["state"] != "done" for step in status["steps"]):
+            result["setup"] = {
+                "summary": status["summary"],
+                "mode": status["mode"],
+                "next": "call setup_status and follow its mode",
+            }
+        return result
 
     def _tool_discover(self, _: dict[str, Any]) -> dict[str, Any]:
         return {"candidates": [c.to_document() for c in discover(self.workspace)]}

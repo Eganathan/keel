@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from keel.agents import agents_md_block, apply_block
+from keel.briefing_text import render
+from keel.cli import main
+from keel.errors import ValidationError
+from keel.presets import install_tracker
+from keel.setup import MODE_TEXT, STEPS, setup_status
+from keel.store import Workspace
+from keel.tools import Toolbox, ToolError
+
+
+@pytest.fixture
+def hub(tmp_path: Path) -> Workspace:
+    for name in ("android", "ios", "docs"):
+        (tmp_path / "projects" / name).mkdir(parents=True)
+    ws = Workspace.init(tmp_path / ".keel", "Hub")
+    install_tracker(ws)
+    ws.set_projects("projects", ignore=["docs"])
+    return ws
+
+
+def steps(ws: Workspace) -> dict[str, dict[str, object]]:
+    return {s["id"]: s for s in setup_status(ws)["steps"]}
+
+
+def test_a_fresh_hub_lists_what_is_left(hub: Workspace) -> None:
+    status = setup_status(hub)
+    found = steps(hub)
+    assert [s["id"] for s in status["steps"]] == [
+        "workspace", "projects", "agent-files", "hook", "mcp", "docs", "health"
+    ]  # fmt: skip
+    assert found["workspace"]["state"] == "done"
+    assert found["projects"]["state"] == "decide" and found["projects"]["default"] == "all"
+    assert "android" in str(found["projects"]["question"]) and "docs" not in str(
+        found["projects"]["question"]
+    )
+    assert found["agent-files"]["action"] == {"command": "keel init-agent --write all"}
+    assert found["mcp"]["state"] == "pending" and found["hook"]["state"] == "pending"
+    assert "need attention" in status["summary"] and status["mode"] == "ask"
+    assert status["instructions"] == MODE_TEXT["ask"]
+
+
+def test_steps_turn_done_as_they_are_dealt_with(hub: Workspace) -> None:
+    box = Toolbox(hub, client="cli")
+    result = box.call("apply_setup", {"step": "projects", "ids": ["android"], "ignore": ["ios"]})
+    assert result == {"step": "projects", "tracked": ["android"], "ignored": ["ios"]}
+    assert steps(hub)["projects"]["state"] == "done"  # tracked, or ignored for good: no nagging
+    assert "ios" in hub.projects_ignore
+
+
+def test_the_mode_is_stored_and_changes_the_instructions(hub: Workspace) -> None:
+    box = Toolbox(hub, client="cli")
+    assert box.call("apply_setup", {"step": "mode", "choice": "auto"})["mode"] == "auto"
+    assert (
+        Workspace.open(hub.root).agent_setup == "auto"
+    )  # stored in the workspace, so later sessions follow it
+    assert setup_status(hub)["instructions"] == MODE_TEXT["auto"]
+    hub.set_agent_setup("ask")
+    assert hub.agent_setup == "ask"
+    with pytest.raises(ValidationError):
+        hub.set_agent_setup("sure")
+
+
+def test_apply_setup_refuses_empty_or_unknown_requests(hub: Workspace) -> None:
+    box = Toolbox(hub, client="cli")
+    for bad in (
+        {"step": "projects"},
+        {"step": "mode"},
+        {"step": "projects", "ids": ["nope"]},
+        {"step": "other"},
+    ):
+        with pytest.raises(ToolError):
+            box.call("apply_setup", bad)
+    assert hub.list_items("projects") == []  # nothing was changed
+    assert "apply_setup" not in {t.name for t in Toolbox(hub, read_only=True).tools()}
+    assert "setup_status" in {t.name for t in Toolbox(hub, read_only=True).tools()}
+
+
+def test_agent_files_step_follows_the_files(hub: Workspace) -> None:
+    project = hub.root.parent
+    assert main(["init-agent", "--write", "all", "--workspace", str(hub.root)]) == 0
+    assert steps(hub)["agent-files"]["state"] == "done"
+    block = project / "AGENTS.md"
+    block.write_text(
+        apply_block("", agents_md_block()).replace("Keel", "Kiel", 1)
+    )  # edited by hand
+    assert steps(hub)["agent-files"]["state"] == "done"  # an edit is a choice, not a fault
+
+
+def test_the_briefing_carries_one_cheap_line_until_setup_is_done(hub: Workspace) -> None:
+    box = Toolbox(hub, client="cli")
+    data = box.call("briefing", {"all_projects": True})
+    assert "setup_status" in data["setup"]["next"] and data["setup"]["mode"] == "ask"
+    text = "\n".join(render(data))
+    assert "Setup" in text and "need attention" in text
+
+
+def test_setup_command_shows_the_checklist_and_sets_the_mode(
+    hub: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["setup", "--workspace", str(hub.root)]) == 0
+    out = capsys.readouterr().out
+    assert "[decide] Projects to track" in out and "run: keel init-agent --write hooks" in out
+    assert main(["setup", "--workspace", str(hub.root), "--mode", "auto"]) == 0
+    assert "mode auto" in capsys.readouterr().out
+    assert Workspace.open(hub.root).agent_setup == "auto"
+
+
+def test_every_step_is_data_a_new_feature_adds_one_function() -> None:
+    assert len(STEPS) == 7 and all(callable(s) for s in STEPS)
