@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -1788,7 +1789,37 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         if args.workspace or os.environ.get("KEEL_WORKSPACE"):
             raise  # a workspace was asked for by name: say it is missing
         root = None  # none here: serve the first-run tools, so an agent can offer to create one
-    run(root, read_only=args.read_only)
+    interactive = (
+        sys.stdin.isatty()
+    )  # an agent launching this has no terminal: stdout is its protocol, so say nothing
+    if interactive:
+        where = (
+            f"the workspace in {root.parent.name}/"
+            if root is not None
+            else "this folder (no workspace yet)"
+        )
+        print(
+            f"Keel's MCP server is running for {where}, waiting for an AI agent to connect.\n"
+            "It talks to the agent over standard input and output, so nothing else will appear here.\n"
+            "To use it, register it with your agent instead: `keel init-agent --write mcp` "
+            "(Claude Code also: `claude mcp add keel -- keel mcp`).\n"
+            "Press Ctrl+C to stop.",
+            file=sys.stderr,
+        )
+
+        def stop(*_: object) -> None:
+            # The server's reader is blocked on stdin, so a normal shutdown would wait for input that never comes
+            # (a first Ctrl+C would seem to do nothing). A person at a keyboard means stop now.
+            print("stopped", file=sys.stderr)
+            os._exit(130)
+
+        signal.signal(signal.SIGINT, stop)
+    try:
+        run(root, read_only=args.read_only)
+    except KeyboardInterrupt:  # a person stopping it by hand: not an error, and no traceback
+        if interactive:
+            print("stopped", file=sys.stderr)
+        return 130
     return 0
 
 

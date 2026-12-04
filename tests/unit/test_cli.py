@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -651,3 +653,60 @@ def test_list_where_filters_on_fields_and_upgrade_adds_the_work_fields(
     code, out, _ = run(capsys, "upgrade")
     assert code == 0 and "fields: added" in out and "assignee" in out
     assert "assignee" in run(capsys, "schema", "todos")[1]
+
+
+def _fake_mcp(monkeypatch: pytest.MonkeyPatch, *, interrupt: bool) -> list[tuple[Any, ...]]:
+    """Replace the real server, which would wait for an agent, with one that returns or is interrupted."""
+    import keel.mcp_server as server
+
+    calls: list[tuple[Any, ...]] = []
+
+    def run(root: Any, *, read_only: bool = False, **_: Any) -> None:
+        calls.append((root, read_only))
+        if interrupt:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(server, "run", run)
+    return calls
+
+
+def test_keel_mcp_by_hand_says_what_it_is_waiting_for_and_stops_quietly_on_ctrl_c(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Run from a terminal it looks hung: it is waiting for an agent. Say so, and never show a traceback."""
+    calls = _fake_mcp(monkeypatch, interrupt=True)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    code, out, err = run(capsys, "mcp")
+    assert code == 130 and calls and out == ""
+    assert "waiting for an AI agent" in err and "Ctrl+C" in err and "init-agent --write mcp" in err
+    assert "Traceback" not in err and "stopped" in err
+
+
+def test_ctrl_c_stops_it_at_once_only_when_a_person_is_at_a_terminal(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A blocked stdin reader would otherwise make the first Ctrl+C do nothing."""
+    import signal
+
+    handlers: list[Any] = []
+    monkeypatch.setattr(
+        signal, "signal", lambda number, handler: handlers.append((number, handler))
+    )
+    _fake_mcp(monkeypatch, interrupt=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    run(capsys, "mcp")
+    assert [n for n, _ in handlers] == [signal.SIGINT]  # installed for a terminal
+    handlers.clear()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    run(capsys, "mcp")
+    assert handlers == []  # an agent launching it keeps the default behaviour
+
+
+def test_keel_mcp_launched_by_an_agent_writes_nothing_to_the_terminal(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An agent reads this process's standard output as protocol, so with no terminal there is no hint at all."""
+    _fake_mcp(monkeypatch, interrupt=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    code, out, err = run(capsys, "mcp")
+    assert code == 0 and out == "" and err == ""
