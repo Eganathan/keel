@@ -104,7 +104,7 @@ button:disabled { opacity: .5; cursor: default; }
 button.danger, button.danger-outline { border-color: color-mix(in srgb, var(--bad) 60%, transparent); }
 button.danger { background: var(--bad); color: #fff; border-color: var(--bad); } button.danger-outline { color: var(--bad); background: transparent; }
 button.danger-outline:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: var(--bad); }
-input[type=text], input[type=search], input[type=number], input[type=date], select, textarea { font: inherit; padding: 8px 11px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); color: var(--ink); min-width: 240px; transition: border-color .12s, box-shadow .12s; }
+input[type=text], input[type=search], input[type=number], input[type=date], input[type=url], input[type=email], select, textarea { font: inherit; padding: 8px 11px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); color: var(--ink); min-width: 240px; transition: border-color .12s, box-shadow .12s; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 ::placeholder { color: var(--muted); opacity: .8; }
 input[type=checkbox] { accent-color: var(--accent); margin-right: 6px; }
@@ -112,7 +112,7 @@ label { display: block; margin: 8px 0; }
 textarea { width: 100%; min-height: 90px; resize: vertical; }
 .form label { font-weight: 600; font-size: 13px; margin-top: 16px; color: var(--ink-2); }
 .form .row { margin-top: 20px; }
-.form input[type=text], .form input[type=number], .form input[type=date], .form select, .form textarea { width: 100%; max-width: 580px; display: block; }
+.form input[type=text], .form input[type=number], .form input[type=date], .form input[type=url], .form input[type=email], .form select, .form textarea { width: 100%; max-width: 580px; display: block; }
 .hint { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 .form details { margin-top: 18px; padding-top: 4px; border-top: 1px dashed var(--line-2); } .form summary { cursor: pointer; color: var(--accent); font-weight: 500; padding: 8px 0; }
 .filters { margin: 4px 0 16px; } .filters input[type=text] { min-width: 260px; }
@@ -217,3 +217,20 @@ div.card.kind p { margin: 6px 0 0; }
 .chat-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .chat-list li:last-child { border-bottom: 0; }
 .row > div { flex: 1; min-width: 180px; }
+
+/* quick links */
+nav .mini.wide { width: calc(100% - 20px); margin: 4px 10px; text-align: left; padding: 5px 10px; }
+nav a.mini { display: inline-block; padding: 0 7px; line-height: 18px; }
+.ql-head { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: 7px 10px; border: 0; background: none; border-radius: 8px; color: var(--ink-2); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+.ql-head:hover { background: var(--hover); color: var(--ink); }
+.ql-head .caret { transition: transform .15s; color: var(--muted); font-size: 11px; }
+.ql-head[aria-expanded="true"] .caret { transform: rotate(90deg); }
+.ql-items { padding: 0 0 4px 12px; }
+nav .ql-link { font-weight: 400; font-size: 13.5px; padding: 5px 10px; }
+nav .ql-link .ext { color: var(--muted); font-size: 11px; opacity: 0; transition: opacity .15s; }
+nav .ql-link:hover .ext { opacity: 1; }
+nav .ql-top { font-weight: 500; font-size: 14px; padding: 7px 10px; }
+.ql-showmore { width: calc(100% - 20px); margin: 2px 10px; background: none; border: 0; color: var(--muted); text-align: left; cursor: pointer; font-size: 12.5px; }
+ul.pin-order { list-style: none; margin: 0; padding: 0; }
+ul.pin-order li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 6px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: grab; }
+ul.pin-order .grip { color: var(--muted); letter-spacing: -2px; }

@@ -27,6 +27,7 @@ from keel.projects import (
     project_ids,
     project_paths,
 )
+from keel.quicklinks import briefing_lines
 from keel.store import Workspace
 from keel.work import live_claim
 from keel.workflow import Workflow
@@ -223,6 +224,9 @@ def briefing(
             "next": "finished work in Now is older than the retention period: show overflow_due to the "
             "user and, if they agree, call overflow",
         }
+    reference = briefing_lines(workspace)
+    if reference:
+        result["reference"] = reference
     if summary:
         base = project_dir(workspace)
         rows: list[dict[str, Any]] = []

@@ -38,6 +38,22 @@ def _setup(workspace: Workspace, _: dict[str, Any]) -> list[str]:
     ]
 
 
+def _links(workspace: Workspace, _: dict[str, Any]) -> list[str]:
+    from keel.quicklinks import has_quick_links
+
+    if not has_quick_links(workspace):
+        return []
+    return [
+        "",
+        "## Where things are",
+        "",
+        "The `links` collection (Quick links) holds the places this project's work lives: stores, internal docs, tools. "
+        "A group is an entry with no address and its links point at it as their parent; pinned entries are named in the "
+        "briefing. When a task mentions a store, a doc or a tool, look here first: `keel search <words>` or "
+        "`keel list links`. Never follow or fetch an address unless the task needs it.",
+    ]
+
+
 def _collections(_: Workspace, schema: dict[str, Any]) -> list[str]:
     lines = ["", "## Collections"]
     for c in schema["collections"]:

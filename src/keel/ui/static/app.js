@@ -26,6 +26,45 @@ const call = (tool, args = {}) => api("/api/call", { tool, arguments: args }).th
 
 // -- shell ---------------------------------------------------------------------------------------------------
 
+// -- quick links in the sidebar: pinned groups expand in place; links open in a new tab ------------------------
+
+const QL_CAP = 8; // pinned entries shown before "Show more"
+const qlOpen = () => { try { return new Set(JSON.parse(sessionStorage.getItem("keel-ql") || "[]")); } catch { return new Set(); } };
+const qlSave = (open) => sessionStorage.setItem("keel-ql", JSON.stringify([...open]));
+
+function qlLink(entry, extra = "") {
+  const href = entry.url;
+  if (!href) return `<span class="ql-link muted" title="${esc(entry.description)}">${esc(entry.title)}</span>`;
+  return `<a class="ql-link ${extra}" href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(entry.description)}">${esc(entry.title)}<span class="ext" aria-hidden="true">↗</span></a>`;
+}
+
+function quickLinksNav(key) {
+  const pins = info.pins || { installed: false, pinned: [] };
+  if (!pins.installed) return `<h4>Quick links</h4><button type="button" class="mini wide" id="add-quick-links" title="Pin the places your work lives">+ Add quick links</button>`;
+  const open = qlOpen();
+  const entry = (e) => e.children.length
+    ? `<div class="ql-group"><button type="button" class="ql-head" data-ql="${esc(e.id)}" aria-expanded="${open.has(e.id)}" title="${esc(e.description)}"><span>${esc(e.title)}</span><span class="caret" aria-hidden="true">▸</span></button>
+        <div class="ql-items" ${open.has(e.id) ? "" : "hidden"}>${e.children.map((c) => qlLink(c)).join("")}</div></div>`
+    : qlLink(e, "ql-top");
+  const shown = pins.pinned.slice(0, QL_CAP), more = pins.pinned.slice(QL_CAP);
+  return `<h4>Quick links<a class="mini" href="#/links" title="Manage quick links" aria-label="Manage quick links">⚙</a></h4>`
+    + (shown.map(entry).join("") || `<p class="muted nav-note">Nothing pinned yet. <a href="#/links">Pin something</a>.</p>`)
+    + (more.length ? `<div class="ql-more" hidden>${more.map(entry).join("")}</div><button type="button" class="ql-showmore" aria-expanded="false">Show ${more.length} more</button>` : "");
+}
+
+function wireQuickLinks() {
+  nav.querySelectorAll("[data-ql]").forEach((head) => (head.onclick = () => {
+    const open = qlOpen(), id = head.dataset.ql, items = head.nextElementSibling;
+    const expanded = head.getAttribute("aria-expanded") === "true";
+    head.setAttribute("aria-expanded", String(!expanded)); items.hidden = expanded;
+    expanded ? open.delete(id) : open.add(id); qlSave(open);
+  }));
+  const more = nav.querySelector(".ql-showmore");
+  if (more) more.onclick = () => { const box = nav.querySelector(".ql-more"); box.hidden = !box.hidden; more.setAttribute("aria-expanded", String(!box.hidden)); more.textContent = box.hidden ? `Show ${box.querySelectorAll(".ql-link").length} more` : "Show fewer"; wireQuickLinks(); };
+  const add = document.getElementById("add-quick-links");
+  if (add) add.onclick = guard(async () => { await api("/api/preset/quick-links", {}); toast("Quick links added"); await refreshState(); location.hash = "#/links"; route(); });
+}
+
 function renderNav(key) {
   const link = (href, label, extra = "", active = false) =>
     `<a href="${esc(href)}" class="${active ? "active" : ""}">${esc(label)}${extra}</a>`;
@@ -39,6 +78,7 @@ function renderNav(key) {
     .join("");
   nav.innerHTML =
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
+    quickLinksNav(key) +
     `<h4>Projects<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
     (scope ? link("#/home", "All projects", "", false) : "") +
     (projectLinks || `<p class="muted nav-note">No projects tracked yet.</p>`) +
@@ -59,15 +99,19 @@ function renderNav(key) {
     await refreshState(); route();
   });
   document.getElementById("add-project").onclick = pick;
+  wireQuickLinks();
   const addCollection = document.getElementById("add-collection");
   if (addCollection) addCollection.onclick = () => (location.hash = "#/new/collection");
   const suggest = nav.querySelector("[data-pick]");
   if (suggest) suggest.onclick = (event) => { event.preventDefault(); pick(); };
 }
 
+let navKey = null; // which sidebar entry is active, so the sidebar can be redrawn after a change
+
 async function refreshState() {
   info = await api("/api/state");
   if (info.workspace) await refreshScope();
+  if (navKey && info.workspace) renderNav(navKey); // counts, projects and pins change with the data
   document.getElementById("workspace-name").textContent = info.workspace ? info.workspace.name : "";
 }
 
@@ -75,6 +119,7 @@ async function refreshState() {
 async function refreshScope() {
   info.projects = (await api("/api/projects")).projects;
   info.counts = (await api(`/api/counts${scope ? `?project=${encodeURIComponent(scope)}` : ""}`)).counts;
+  info.pins = await api("/api/pins");
 }
 
 async function renderHealth() {
@@ -891,6 +936,73 @@ async function pageSecrets() {
   on(main, "[data-recheck]", () => pageSecrets());
 }
 
+// -- the Quick links page: pin, order, and add -----------------------------------------------------------------
+
+async function pageQuickLinks() {
+  const data = await api("/api/pins?all=1");
+  if (!data.installed) {
+    main.innerHTML = UI.header({ title: "Quick links", lead: "Bookmarks for the places your work lives: stores, internal docs, tools. Pinned ones show in the sidebar and in your agent's briefing." })
+      + UI.empty("No quick links yet.", UI.button("Add quick links", { kind: "primary", id: "install-ql" }));
+    document.getElementById("install-ql").onclick = guard(async () => { await api("/api/preset/quick-links", {}); await refreshState(); pageQuickLinks(); });
+    return;
+  }
+  const pinned = data.entries.filter((e) => e.pin !== null);
+  const save = guard(async (ids) => { await api("/api/pins/order", { ids }); await refreshState(); pageQuickLinks(); });
+  const order = pinned.map((e) => e.id);
+  const orderRows = pinned.map((e, i) => `<li draggable="true" data-pin-id="${esc(e.id)}"><span class="grip" aria-hidden="true">⋮⋮</span><strong>${esc(e.title)}</strong>
+      <span class="muted">${e.children.length ? `${e.children.length} link${e.children.length === 1 ? "" : "s"}` : "link"}</span><span class="spacer"></span>
+      ${UI.button("↑", { "data-up": e.id, "aria-label": `Move ${e.title} up`, disabled: i === 0 })}${UI.button("↓", { "data-down": e.id, "aria-label": `Move ${e.title} down`, disabled: i === pinned.length - 1 })}${UI.button("Unpin", { "data-unpin": e.id })}</li>`).join("");
+  const entryCard = (e) => UI.card({ html: `<div class="row"><strong>${esc(e.title)}</strong> ${e.pin !== null ? UI.pill(`pinned #${e.pin}`, "ok") : ""}<span class="spacer"></span>
+      ${e.pin === null ? UI.button("Pin", { "data-pin": e.id }) : ""}${UI.button("Edit", { href: `#/edit/links/${e.id}` })}</div>
+    <p class="muted">${esc(e.description)}</p>
+    ${e.url ? `<p>${qlLink(e)}</p>` : ""}
+    ${e.children.length ? `<ul class="links">${e.children.map((c) => `<li>${qlLink(c)} <span class="muted">${esc(c.description)}</span> <a class="muted" href="#/edit/links/${esc(c.id)}">edit</a></li>`).join("")}</ul>` : (e.url ? "" : '<p class="muted">An empty group. Add a link to it below.</p>')}` });
+  const groups = data.entries.filter((e) => !e.url);
+  main.innerHTML = UI.header({ title: "Quick links", lead: "The places your work lives. Pinned entries show in the sidebar, in this order, and in your agent's briefing (titles and descriptions, never addresses), so give each a short title and a one-line description of what it is and when to use it." })
+    + UI.section("Pinned order")
+    + (pinned.length ? `<ul class="pin-order" id="pin-order">${orderRows}</ul><p class="muted">Drag to reorder, or use the arrows.</p>` : UI.empty("Nothing is pinned yet. Pin an entry below."))
+    + UI.section("Add")
+    + `<div class="grid two">${UI.card({ html: `<h3>A link</h3><form id="ql-link" autocomplete="off">
+        ${UI.field({ id: "ql-title", label: "Title", required: true, placeholder: "App Store" })}
+        ${UI.field({ id: "ql-url", label: "Address", required: true, placeholder: "https://", type: "url" })}
+        ${UI.field({ id: "ql-desc", label: "What is it, and when to use it", required: true, placeholder: "The iOS listing: check ratings and release notes" })}
+        ${UI.field({ id: "ql-group", label: "In group", type: "select", optionsHtml: UI.options([["", "(none: a lone link)"], ...groups.map((g) => [g.id, g.title])]) })}
+        ${UI.field({ id: "ql-pin", label: "Pin it (only for a lone link)", type: "checkbox" })}${UI.submit("Add the link")}</form>` })}
+      ${UI.card({ html: `<h3>A group</h3><form id="ql-grp" autocomplete="off">
+        ${UI.field({ id: "qg-title", label: "Title", required: true, placeholder: "Stores" })}
+        ${UI.field({ id: "qg-desc", label: "What is in it", required: true, placeholder: "Where the apps are listed" })}
+        ${UI.field({ id: "qg-pin", label: "Pin it", type: "checkbox", value: true })}${UI.submit("Add the group")}</form>` })}</div>`
+    + UI.section("All entries") + (data.entries.map(entryCard).join("") || UI.empty("No entries yet."));
+  const taken = new Set([...data.entries.flatMap((e) => [e.id, ...e.children.map((c) => c.id)])]);
+  const freshId = (title) => { const base = slugify(title) || "link"; let id = base, n = 2; while (taken.has(id)) id = `${base}-${n++}`; return id; };
+  const move = (id, delta) => { const ids = [...order], i = ids.indexOf(id); ids.splice(i + delta, 0, ids.splice(i, 1)[0]); save(ids); };
+  on(main, "[data-up]", (b) => move(b.dataset.up, -1));
+  on(main, "[data-down]", (b) => move(b.dataset.down, 1));
+  on(main, "[data-unpin]", (b) => save(order.filter((i) => i !== b.dataset.unpin)));
+  on(main, "[data-pin]", (b) => save([...order, b.dataset.pin]));
+  let dragged = null;
+  main.querySelectorAll("[data-pin-id]").forEach((li) => {
+    li.ondragstart = (event) => { dragged = li.dataset.pinId; event.dataTransfer.setData("text/plain", dragged); };
+    li.ondragover = (event) => event.preventDefault();
+    li.ondrop = (event) => { event.preventDefault(); if (!dragged || dragged === li.dataset.pinId) return; const ids = order.filter((i) => i !== dragged); ids.splice(ids.indexOf(li.dataset.pinId), 0, dragged); save(ids); };
+  });
+  const val = (id) => document.getElementById(id).value.trim();
+  document.getElementById("ql-link").onsubmit = guard(async (event) => {
+    event.preventDefault();
+    const id = freshId(val("ql-title")), parent = val("ql-group");
+    await call("add_item", { collection: "links", id, title: val("ql-title"), description: val("ql-desc"), url: val("ql-url"), ...(parent ? { parent } : {}) });
+    if (!parent && document.getElementById("ql-pin").checked) await api("/api/pins/order", { ids: [...order, id] });
+    toast("Link added"); await refreshState(); pageQuickLinks();
+  });
+  document.getElementById("ql-grp").onsubmit = guard(async (event) => {
+    event.preventDefault();
+    const id = freshId(val("qg-title"));
+    await call("add_item", { collection: "links", id, title: val("qg-title"), description: val("qg-desc") });
+    if (document.getElementById("qg-pin").checked) await api("/api/pins/order", { ids: [...order, id] });
+    toast("Group added"); await refreshState(); pageQuickLinks();
+  });
+}
+
 async function pageReports() {
   const [list, data] = await Promise.all([api("/api/reports"), api("/api/connectors")]);
   const rows = list.reports.map((r) => [`<a href="/report/${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>`, `${Math.max(1, Math.round(r.bytes / 1024))} KB`, esc(new Date(r.modified * 1000).toLocaleString()), UI.button("Send…", { "data-send": r.name })]);
@@ -1035,6 +1147,7 @@ async function route() {
     else if (info.workspace && (scope !== before || !info.counts)) await refreshScope();
     if (!info.workspace && parts[0] !== "help") { await pageSetup(); return; }
     const key = ["c", "new", "edit", "board"].includes(parts[0]) && parts[1] ? `c/${parts[1]}` : parts[0];
+    navKey = key;
     renderNav(key);
     renderHealth();
     if (parts[0] === "home") await pageHome(scope);
@@ -1047,6 +1160,7 @@ async function route() {
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();
     else if (parts[0] === "secrets") await pageSecrets();
+    else if (parts[0] === "links") await pageQuickLinks();
     else if (parts[0] === "reports") await pageReports();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();

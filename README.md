@@ -59,6 +59,7 @@ Keel is for a person who works on several projects with an AI agent and is tired
 - **Safety built in.** Agents cannot delete, never see secrets (fields hold references such as `env:NAME`), send messages only after you see a preview, and write only inside `.keel/`. Every write is logged with who did it.
 - **Friendly to harnesses.** 33 MCP tools in three tiers (read, write, outbound), `dry_run` on writes, error codes with the fix as data, the guide as an MCP resource, and a `keel-start` prompt.
 - **Reports and messages.** PDF reports from Markdown and messages to Telegram, Cliq or email, with nothing for you to script.
+- **Quick links.** Pin the places your work lives (stores, internal docs, tools) in the sidebar, one click away; the agent's briefing names them so it knows where things are.
 - **A doctor** (`keel doctor`) that checks every file and warns about stale docs, untracked projects, merged-but-open branches and out-of-date agent files.
 
 ## Requirements

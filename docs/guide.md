@@ -327,6 +327,12 @@ Read [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) fir
 
 An item can carry `acceptance` (what done means) and `verify` (the command that proves it). A workflow move may carry the `require_verified` rule: it is refused until a passing verification is recorded at the commit the code is at now. A person runs `keel verify todos fix-login`, which shows the command, asks, runs it in the item's project folder and records pass or fail with the commit. An agent runs its own tests and records the outcome with `record_verification`. Keel never runs a command taken from item data through a tool, since an agent could have written it; only `keel verify`, typed by a person, does. When the code changes after a verification, the next move asks for a new one. Without a git repository a passing result is enough.
 
+## Quick links: where your work lives
+
+Pin the places you go to all the time (store listings, internal docs, build and log tools) in the sidebar. Add the collection once, from the sidebar's "+ Add quick links" or with `keel preset quick-links`. A **group** is an entry with no address (Stores); the **links** inside it point at it as their parent (App Store, Play Store, Windows site). **Pin** a group or a lone link to put it in the sidebar, where a group expands in place and every link opens in a new tab; the Quick links page lets you pin, unpin and reorder (drag, or the arrows) and add links and groups. Each entry has a short title and a one-line description of what it is and when to use it.
+
+The same entries help your agent: the briefing names the pinned ones (titles and descriptions, never addresses) so a task that mentions "the store" or "the build tool" starts informed, and `keel search` and `keel list links` give the addresses on request. Keel never opens or fetches a link. Do not put a key or token in a link's address or text: the doctor warns when something looks like one, and a secret belongs in a reference such as `env:NAME`.
+
 ## Where `.keel` lives (and keeping it private)
 
 `.keel/` is plain files, so git can hold it in three ways. Pick by who should see your todos, notes and claims:

@@ -22,6 +22,7 @@ from typing import Any
 from keel.assets import asset_problems
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
+from keel.leaks import problems as leak_problems
 from keel.model import Collection, Item
 from keel.projects import project_problems
 from keel.secrets import SecretRef, keychain_has
@@ -382,6 +383,8 @@ def diagnose(
         opened = Workspace.open(path)
         for problem in project_problems(opened):
             run.warn("project", None, problem)
+        for problem in leak_problems(opened):
+            run.warn("secret", None, problem)
         for problem in link_problems(opened, datetime.datetime.now(datetime.UTC)):
             run.warn("git", None, problem)
     except KeelError:

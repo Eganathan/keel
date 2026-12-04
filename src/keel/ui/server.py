@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__, secret_status
+from keel import __version__, quicklinks, secret_status
 from keel.agents import plan_agent_files, write_plans
 from keel.connector_checks import (
     last_checks,
@@ -671,6 +671,33 @@ def api_connector_targets(state: State, _q: dict[str, list[str]], body: Any) -> 
     return {"ok": True, "targets": sorted(connector[key])}
 
 
+def api_pins(state: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """The pinned quick links for the sidebar; with `all=1`, every entry for the manage page."""
+    ws = state.workspace()
+    installed = quicklinks.has_quick_links(ws)
+    body: dict[str, Any] = {"installed": installed, "pinned": quicklinks.pinned(ws)}
+    if (query.get("all") or [""])[0] == "1":
+        body["entries"] = quicklinks.entries(ws)
+    return body
+
+
+def api_pins_order(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        raise ApiError(400, "ids must be a list of quick link ids")
+    quicklinks.set_pinned(ws, ids)
+    _audit(ws, "pin_order", True)
+    return {"pinned": [p["id"] for p in quicklinks.pinned(ws)]}
+
+
+def api_quick_links_add(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    quicklinks.install_quick_links(ws)
+    _audit(ws, "quick_links_add", True)
+    return {"ok": True}
+
+
 def api_secrets(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
     """Every secret the workspace refers to and whether this page can find it; never a value."""
     return {
@@ -779,6 +806,7 @@ GET_ROUTES = {
     "/api/doc": api_doc,
     "/api/connectors": api_connectors,
     "/api/secrets": api_secrets,
+    "/api/pins": api_pins,
     "/api/secrets/status": api_secret_status,
     "/api/reports": api_reports,
 }
@@ -788,6 +816,8 @@ POST_ROUTES = {
     "/api/doc/save": api_doc_save,
     "/api/import": api_import,
     "/api/connectors/save": api_connector_save,
+    "/api/pins/order": api_pins_order,
+    "/api/preset/quick-links": api_quick_links_add,
     "/api/connectors/check": api_connector_check,
     "/api/connectors/discover": api_connector_discover,
     "/api/connectors/targets": api_connector_targets,

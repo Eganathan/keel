@@ -970,3 +970,38 @@ def test_the_secrets_page_lists_references_with_their_status_and_never_a_value(
     assert [s["found"] for s in body["secrets"]] == [False, True]
     assert body["secrets"][0]["used_by"] == ["test-accounts/b: password"]
     assert FAKE_TOKEN not in json.dumps(body) and "platform" in body and "keychain" in body
+
+
+# -- quick links ---------------------------------------------------------------------------------------------
+
+
+def test_quick_links_are_offered_added_pinned_and_reordered(live: Client) -> None:
+    assert live.get("/api/pins")[1] == {"installed": False, "pinned": []}
+    assert live.post("/api/preset/quick-links", {})[0] == 200
+    assert live.get("/api/pins")[1]["installed"] is True
+    for item_id, title, url, parent in (
+        ("stores", "Stores", None, None),
+        ("app-store", "App Store", "https://apps.example.com", "stores"),
+        ("tools", "Tools", None, None),
+    ):
+        args = {
+            "collection": "links",
+            "id": item_id,
+            "title": title,
+            "description": f"About {title}",
+            **({"url": url} if url else {}),
+            **({"parent": parent} if parent else {}),
+        }
+        assert live.post("/api/call", {"tool": "add_item", "arguments": args})[0] == 200
+    assert live.post("/api/pins/order", {"ids": ["tools", "stores"]})[1]["pinned"] == [
+        "tools",
+        "stores",
+    ]
+    body = live.get("/api/pins?all=1")[1]
+    assert [p["id"] for p in body["pinned"]] == ["tools", "stores"]
+    assert body["pinned"][1]["children"][0]["url"] == "https://apps.example.com"
+    assert (
+        live.post("/api/pins/order", {"ids": ["app-store"]})[0] == 400
+    )  # a link inside a group is not pinned on its own
+    assert live.post("/api/pins/order", {"ids": "tools"})[0] == 400
+    assert [p["id"] for p in live.get("/api/pins")[1]["pinned"]] == ["tools", "stores"]

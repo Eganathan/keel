@@ -214,6 +214,56 @@ def connectors(page, base: str, fake, fake_base: str) -> None:  # type: ignore[n
     check("key" in page.inner_text("#cq-check-out"), "a Cliq address without a key is flagged")
 
 
+def quick_links(page, base: str) -> None:  # type: ignore[no-untyped-def]
+    """Quick links: add the collection from the sidebar, add groups and a link, pin and reorder, and use them."""
+    page.goto(base + "#/home")
+    page.wait_for_selector("#add-quick-links")
+    page.click("#add-quick-links")
+    page.wait_for_selector("#ql-grp")
+    for title, description in (
+        ("Stores", "Where the apps are listed"),
+        ("Tools", "Build and logs"),
+    ):
+        page.fill("#qg-title", title)
+        page.fill("#qg-desc", description)
+        page.click("#ql-grp button[type=submit]")
+        page.wait_for_selector(f"#pin-order [data-pin-id='{title.lower()}']")
+    page.fill("#ql-title", "App Store")
+    page.fill("#ql-url", "https://apps.example.com/app")
+    page.fill("#ql-desc", "The iOS listing")
+    page.select_option("#ql-group", "stores")
+    page.click("#ql-link button[type=submit]")
+    page.wait_for_selector("main a.ql-link:has-text('App Store')")
+    page.fill("#ql-title", "Build tool")
+    page.fill("#ql-url", "https://build.example.com")
+    page.fill("#ql-desc", "The CI dashboard")
+    page.select_option("#ql-group", "tools")
+    page.click("#ql-link button[type=submit]")
+    page.wait_for_selector("main a.ql-link:has-text('Build tool')")
+    check(page.locator("nav .ql-head").count() == 2, "pinned groups appear in the sidebar")
+    page.click("nav [data-ql='stores']")
+    link = page.locator("nav a.ql-link", has_text="App Store")
+    check(
+        link.is_visible()
+        and link.get_attribute("target") == "_blank"
+        and "noopener" in (link.get_attribute("rel") or ""),
+        "a group opens in place and its links open in a new tab safely",
+    )
+    check(
+        page.locator("nav .ql-head").first.inner_text().startswith("Stores"),
+        "pins appear in the order they were added",
+    )
+    page.click("[data-up='tools']")
+    page.wait_for_timeout(600)
+    check(
+        page.locator("nav .ql-head").first.inner_text().startswith("Tools"),
+        "moving an entry up reorders the sidebar",
+    )
+    page.click("[data-unpin='stores']")
+    page.wait_for_timeout(600)
+    check(page.locator("nav .ql-head").count() == 1, "unpinning removes it from the sidebar")
+
+
 def run(url: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
     base = url.split("?")[0]
     with sync_playwright() as p:
@@ -334,6 +384,7 @@ def run(url: str, fake, fake_base: str) -> None:  # type: ignore[no-untyped-def]
             .replace("projects", ""),
             "stopping tracking removes it from the sidebar",
         )
+        quick_links(page, base)
         page.goto(base + "#/secrets")
         page.wait_for_selector("h1:has-text('Secrets')")
         page.wait_for_timeout(300)

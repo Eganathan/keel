@@ -60,7 +60,8 @@ How to work:
 1. Call `briefing` first: what is in flight, open and done, and each project's state. When the user names a
    project ("work on android"), pass `project` to `briefing`, `list_items` and `search` to stay inside it.
    Call `get_context` to learn what the workspace holds.
-2. Look before you add: `search`, then `list_items` or `get_item`.
+2. Look before you add: `search`, then `list_items` or `get_item`. If a task mentions a store, a doc or a tool, check
+   the pinned quick links first (the briefing names them; `list_items` on `links` has the descriptions and addresses).
 3. Change a state only with `move_item`. If a move is refused, the message says which rule failed; satisfy
    it, do not work around it.
 4. Give every item a short title and a description a teammate can read cold.

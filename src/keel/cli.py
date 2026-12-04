@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from keel import __version__, feedback, secret_status
+from keel import __version__, feedback, quicklinks, secret_status
 from keel.agents import (
     agents_md_block,
     plan_agent_files,
@@ -340,7 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     preset = commands.add_parser(
         "preset", parents=[common], help="install or update a preset in an existing workspace"
     )
-    preset.add_argument("name", choices=["tracker", "command-center"])
+    preset.add_argument("name", choices=["tracker", "command-center", "quick-links"])
     preset.add_argument(
         "--dod", action="store_true", help="tracker: require a changelog entry before testing"
     )
@@ -1362,6 +1362,10 @@ def _cmd_overflow(args: argparse.Namespace) -> int:
 
 def _cmd_preset(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
+    if args.name == "quick-links":
+        quicklinks.install_quick_links(workspace)
+        print(f"quick links installed or updated in {workspace.root}")
+        return 0
     install = install_command_center if args.name == "command-center" else install_tracker
     install(workspace, definition_of_done=args.dod, require_verification=args.verify)
     print(f"preset {args.name} installed or updated in {workspace.root}")

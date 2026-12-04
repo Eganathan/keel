@@ -18,6 +18,7 @@ PRIORITIES: dict[str, int] = {
     "attention": 2,  # onboarding, housekeeping, health
     "open": 3,
     "projects": 4,
+    "reference": 4,  # where things are: static context, the first to go under a budget
     "done": 5,
 }
 CHARS_PER_TOKEN = 4  # an estimate that needs no tokenizer; close enough to budget with
@@ -108,6 +109,17 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                     PRIORITIES["projects"],
                 )
             )
+        blocks.append(block)
+    reference = data.get("reference")
+    if reference:
+        block = _Block(["", "Where things are (pinned)"])
+        block.lines += [_Line(f"  {_clip(line)}", PRIORITIES["reference"]) for line in reference]
+        block.lines.append(
+            _Line(
+                "  details and addresses: list_items or search on the links collection",
+                PRIORITIES["reference"],
+            )
+        )
         blocks.append(block)
     waiting = data.get("waiting")
     if waiting:
