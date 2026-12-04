@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from keel.errors import NotFoundError
+from keel.errors import NotFoundError, ValidationError
 from keel.gitinfo import is_repository, run_git
 from keel.ids import slug
 from keel.importers import DESCRIPTION_CAP, describe_markdown
@@ -167,33 +167,49 @@ def discover(workspace: Workspace) -> list[Candidate]:
         if _has_projects(workspace)
         else set()
     )
-    found: list[Candidate] = []
-    for folder in folders:
-        relative = folder.relative_to(base).as_posix()
-        project_id = slug(folder.name)
-        if relative not in registered and project_id in taken:
-            project_id = slug(relative.replace("/", "-"))
-        taken.add(project_id)
-        remote = (
-            run_git(folder, "config", "--get", "remote.origin.url")
-            if is_repository(folder)
-            else None
-        )
-        found.append(
-            Candidate(
-                path=relative,
-                id=project_id,
-                title=folder.name,
-                description=_describe(folder, folder.name),
-                stack=", ".join(_stack(folder)),
-                repository=normalize_remote(remote) if remote else None,
-                branch=run_git(folder, "branch", "--show-current") or None
-                if is_repository(folder)
-                else None,
-                registered=relative in registered,
-            )
-        )
-    return found
+    return [_candidate(base, folder, registered, taken) for folder in folders]
+
+
+def _candidate(base: Path, folder: Path, registered: set[str], taken: set[str]) -> Candidate:
+    """What Keel knows about one project folder; `taken` (ids in use) is updated with the id chosen."""
+    relative = folder.relative_to(base).as_posix()
+    project_id = slug(folder.name)
+    if relative not in registered and project_id in taken:
+        project_id = slug(relative.replace("/", "-"))
+    taken.add(project_id)
+    git = is_repository(folder)
+    remote = run_git(folder, "config", "--get", "remote.origin.url") if git else None
+    return Candidate(
+        path=relative,
+        id=project_id,
+        title=folder.name,
+        description=_describe(folder, folder.name),
+        stack=", ".join(_stack(folder)),
+        repository=normalize_remote(remote) if remote else None,
+        branch=(run_git(folder, "branch", "--show-current") or None) if git else None,
+        registered=relative in registered,
+    )
+
+
+def track_folder(workspace: Workspace, relative: str) -> Candidate | None:
+    """Track one folder, chosen by a person (for example in the folder picker), as a project. The folder must
+    exist inside the project folder and not be hidden or inside `.keel`. Returns the new project, or None when
+    the folder is already tracked."""
+    base = project_dir(workspace).resolve()
+    folder = (base / relative.strip().strip("/")).resolve()
+    try:
+        parts = folder.relative_to(base).parts
+    except ValueError:
+        raise ValidationError("that folder is outside the project folder") from None
+    if not parts or not folder.is_dir() or any(p.startswith(".") for p in parts):
+        raise ValidationError("choose an existing, visible folder inside the project folder")
+    registered = {i.path.strip("/") for i in registered_projects(workspace) if i.path}
+    if "/".join(parts) in registered:
+        return None
+    taken = {i.id for i in registered_projects(workspace)}
+    candidate = _candidate(base, folder, registered, taken)
+    workspace.add_item(candidate.to_item())
+    return candidate
 
 
 def _has_projects(workspace: Workspace) -> bool:

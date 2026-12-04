@@ -587,3 +587,109 @@ def test_a_page_without_the_session_link_explains_what_to_do(empty: Client) -> N
         assert empty.token not in text  # the explanation never carries the token
     status, body, headers = empty.request("GET", "/api/state", authed=False)
     assert status == 401 and headers["Content-Type"].startswith("text/plain")  # the API stays plain
+
+
+# -- projects: the sidebar, the folder picker and tracking --------------------------------------------------
+
+
+def test_the_folder_picker_lists_only_visible_folders_inside_the_project(
+    live: Client, project: Path, tmp_path: Path
+) -> None:
+    for name in ("android", "ios", ".hidden", "node_modules"):
+        (project / "projects" / name).mkdir(parents=True)
+    (project / "projects" / "file.txt").write_text("not a folder")
+    (tmp_path / "outside").mkdir()
+    (project / "projects" / "escape").symlink_to(tmp_path / "outside")
+
+    status, root = live.get("/api/fs")
+    assert status == 200 and [f["name"] for f in root["folders"]] == ["projects"]
+    status, inside = live.get("/api/fs?path=projects")
+    assert [f["name"] for f in inside["folders"]] == [
+        "android",
+        "ios",
+    ]  # no hidden, no dependency, no escape
+    assert inside["parent"] == "" and inside["path"] == "projects"
+    assert live.get("/api/fs?path=..")[0] == 400
+    assert live.get("/api/fs?path=nope")[0] == 404
+    assert live.get("/api/fs?path=projects/android")[1]["parent"] == "projects"
+
+
+def test_folders_are_tracked_from_the_picker_and_listed_with_counts(
+    live: Client, project: Path
+) -> None:
+    for name in ("android", "ios"):
+        (project / "projects" / name).mkdir(parents=True)
+    status, result = live.post(
+        "/api/projects/track", {"paths": ["projects/android", "projects/ios"]}
+    )
+    assert status == 200 and result["tracked"] == ["android", "ios"]
+    assert (
+        live.post("/api/projects/track", {"paths": ["projects/android"]})[1]["tracked"] == []
+    )  # once
+    live.post(
+        "/api/call",
+        {
+            "tool": "add_item",
+            "arguments": {
+                "collection": "todos",
+                "id": "a",
+                "title": "A",
+                "description": "d",
+                "fields": {"project": "android"},
+            },
+        },
+    )
+    status, listing = live.get("/api/projects")
+    rows = {r["id"]: r for r in listing["projects"]}
+    assert status == 200 and rows["android"]["state"] == "tracked" and rows["android"]["open"] == 1
+    assert rows["ios"]["open"] == 0
+    _, picker = live.get("/api/fs?path=projects")
+    assert {f["name"]: f["tracked"] for f in picker["folders"]} == {"android": True, "ios": True}
+    assert live.get("/api/counts?project=android")[1]["counts"]["todos"] == 1
+    assert live.get("/api/counts?project=ios")[1]["counts"]["todos"] == 0
+    assert live.get("/api/counts")[1]["counts"]["todos"] == 1
+    assert live.get("/api/counts?project=nope")[0] == 404
+
+
+def test_tracking_refuses_folders_outside_the_project_and_hidden_ones(
+    live: Client, project: Path
+) -> None:
+    (project / ".secret").mkdir()
+    for bad in (["../elsewhere"], [".secret"], ["nope"], [], "projects", [3]):
+        assert live.post("/api/projects/track", {"paths": bad})[0] == 400, bad
+
+
+def test_untracking_removes_the_record_and_the_work_stays(live: Client, project: Path) -> None:
+    (project / "projects" / "android").mkdir(parents=True)
+    live.post("/api/projects/track", {"paths": ["projects/android"]})
+    live.post(
+        "/api/call",
+        {
+            "tool": "add_item",
+            "arguments": {
+                "collection": "todos",
+                "id": "a",
+                "title": "A",
+                "description": "d",
+                "fields": {"project": "android"},
+            },
+        },
+    )
+    assert live.post("/api/projects/untrack", {"id": "android"})[0] == 200
+    assert live.post("/api/projects/untrack", {"id": "android"})[0] == 404
+    assert "android" not in [r["id"] for r in live.get("/api/projects")[1]["projects"]]
+    status, listing = live.post(
+        "/api/call", {"tool": "list_items", "arguments": {"collection": "todos"}}
+    )
+    assert [i["id"] for i in listing["result"]["items"]] == ["a"]
+    log = (project / ".keel" / "local" / "audit.jsonl").read_text()
+    assert '"track_project"' in log and '"untrack_project"' in log
+
+
+def test_the_checklist_and_the_setup_mode_are_served(live: Client, project: Path) -> None:
+    status, checklist = live.get("/api/setup/checklist")
+    assert status == 200 and checklist["mode"] == "ask"
+    assert [s["id"] for s in checklist["steps"]][:2] == ["workspace", "projects"]
+    assert live.post("/api/setup/mode", {"mode": "auto"})[1] == {"mode": "auto"}
+    assert live.get("/api/setup/checklist")[1]["mode"] == "auto"
+    assert live.post("/api/setup/mode", {"mode": "sure"})[0] == 400

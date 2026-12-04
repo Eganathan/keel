@@ -140,3 +140,40 @@ function confirmDialog({ title, bodyHtml, confirm, extraHtml = "", kind = "dange
     dialog.showModal();
   });
 }
+
+// A folder picker: browse the folders inside the project folder and tick the ones to track. Resolves to a list
+// of folders (relative paths), or null when cancelled. It lists names only, from /api/fs, which refuses anything
+// outside the project folder.
+function chooseFolders() {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "picker";
+    dialog.innerHTML = `<h3>Track folders as projects</h3><p class="muted">Tick the folders Keel should track. Only folders inside your project folder are shown.</p>
+      <div class="crumbs" role="navigation" aria-label="Folder"></div><ul class="folders"></ul>
+      <div class="row"><span class="muted" data-count>Nothing ticked</span><span class="spacer"></span>${UI.button("Cancel", { "data-no": true })}${UI.button("Track", { kind: "primary", "data-yes": true, disabled: true })}</div>`;
+    document.body.appendChild(dialog);
+    const picked = new Set();
+    const list = dialog.querySelector(".folders");
+    const yes = dialog.querySelector("[data-yes]");
+    const refresh = () => {
+      dialog.querySelector("[data-count]").textContent = picked.size ? `${picked.size} ticked` : "Nothing ticked";
+      yes.disabled = !picked.size;
+    };
+    const show = async (path) => {
+      const data = await api(`/api/fs?path=${encodeURIComponent(path)}`);
+      const parts = data.path ? data.path.split("/") : [];
+      const crumbs = [[data.base, ""], ...parts.map((name, i) => [name, parts.slice(0, i + 1).join("/")])];
+      dialog.querySelector(".crumbs").innerHTML = crumbs.map(([name, to]) => `<button type="button" class="link" data-go="${esc(to)}">${esc(name)}</button>`).join(" / ");
+      list.innerHTML = data.folders.length
+        ? data.folders.map((f) => `<li><label><input type="checkbox" data-path="${esc(f.path)}" ${f.tracked ? "disabled checked" : ""} ${picked.has(f.path) ? "checked" : ""}> <strong>${esc(f.name)}</strong></label>
+            ${f.repository ? UI.pill("git") : ""}${f.tracked ? UI.pill("tracked", "ok") : ""}<span class="spacer"></span><button type="button" class="link" data-go="${esc(f.path)}" aria-label="Open ${esc(f.name)}">open ›</button></li>`).join("")
+        : `<li class="muted">No folders here.</li>`;
+      dialog.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => show(b.dataset.go).catch((e) => toast(e.message, true))));
+      list.querySelectorAll("input[data-path]").forEach((box) => (box.onchange = () => { box.checked ? picked.add(box.dataset.path) : picked.delete(box.dataset.path); refresh(); }));
+    };
+    dialog.querySelector("[data-no]").onclick = () => dialog.close("no");
+    yes.onclick = () => dialog.close("yes");
+    dialog.onclose = () => { const done = dialog.returnValue === "yes"; dialog.remove(); resolve(done ? [...picked] : null); };
+    show("").then(() => dialog.showModal()).catch((e) => { dialog.remove(); toast(e.message, true); resolve(null); });
+  });
+}

@@ -5,6 +5,9 @@
 const main = document.getElementById("main");
 const nav = document.getElementById("nav");
 let info = null; // /api/state
+let scope = null; // the project the page is filtered to (from the address: #/p/<project>/...), or null
+// A link to a page inside the current scope: collections, items and forms keep the project filter
+const L = (path) => `#/${scope ? `p/${encodeURIComponent(scope)}/` : ""}${path}`;
 
 async function api(path, body) {
   const options = { headers: { "X-Keel": "1" }, credentials: "same-origin" };
@@ -23,26 +26,54 @@ const call = (tool, args = {}) => api("/api/call", { tool, arguments: args }).th
 
 // -- shell ---------------------------------------------------------------------------------------------------
 
-function renderNav(active) {
-  const link = (href, label, extra = "") =>
-    `<a href="${esc(href)}" class="${active === href ? "active" : ""}">${esc(label)}${extra}</a>`;
+function renderNav(key) {
+  const link = (href, label, extra = "", active = false) =>
+    `<a href="${esc(href)}" class="${active ? "active" : ""}">${esc(label)}${extra}</a>`;
+  const count = (n) => `<span class="count">${esc(n)}</span>`;
+  const projects = (info.projects || []).filter((p) => p.state === "tracked");
+  const found = (info.projects || []).filter((p) => p.state === "found").length;
+  const counts = info.counts || {};
+  const projectLinks = projects.map((p) => link(`#/p/${encodeURIComponent(p.id)}/home`, p.id, count(p.in_flight), scope === p.id)).join("");
   const collections = (info.collections || [])
-    .map((c) => link(`#/c/${c.id}`, c.title, `<span class="count">${c.items}</span>`))
+    .map((c) => link(L(`c/${c.id}`), c.title, count(counts[c.id] ?? c.items), key === `c/${c.id}`))
     .join("");
   nav.innerHTML =
-    link("#/home", "Home") +
-    (collections ? `<h4>Collections</h4>${collections}` : "") +
+    link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
+    `<h4>Projects<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
+    (scope ? link("#/home", "All projects", "", false) : "") +
+    (projectLinks || `<p class="muted nav-note">No projects tracked yet.</p>`) +
+    (found ? `<a href="#" data-pick class="suggest">${found} folder${found === 1 ? "" : "s"} found</a>` : "") +
+    `<h4>${scope ? esc(scope) : "Collections"}${scope ? "" : '<button type="button" class="mini" id="add-collection" title="New collection" aria-label="New collection">+</button>'}</h4>${collections}` +
     `<h4>Keel</h4>` +
-    link("#/import", "Import") +
-    link("#/connectors", "Connectors") +
-    link("#/reports", "Reports") +
-    link("#/setup", "Setup") +
-    link("#/help", "Help");
+    link("#/import", "Import", "", key === "import") +
+    link("#/connectors", "Connectors", "", key === "connectors") +
+    link("#/reports", "Reports", "", key === "reports") +
+    link("#/setup", "Setup", "", key === "setup") +
+    link("#/help", "Help", "", key === "help");
+  const pick = guard(async () => {
+    const paths = await chooseFolders();
+    if (!paths) return;
+    const result = await api("/api/projects/track", { paths });
+    toast(result.tracked.length ? `Tracking ${result.tracked.join(", ")}` : "Already tracked");
+    await refreshState(); route();
+  });
+  document.getElementById("add-project").onclick = pick;
+  const addCollection = document.getElementById("add-collection");
+  if (addCollection) addCollection.onclick = () => (location.hash = "#/new/collection");
+  const suggest = nav.querySelector("[data-pick]");
+  if (suggest) suggest.onclick = (event) => { event.preventDefault(); pick(); };
 }
 
 async function refreshState() {
   info = await api("/api/state");
+  if (info.workspace) await refreshScope();
   document.getElementById("workspace-name").textContent = info.workspace ? info.workspace.name : "";
+}
+
+// the project list and the per-collection counts for the current scope
+async function refreshScope() {
+  info.projects = (await api("/api/projects")).projects;
+  info.counts = (await api(`/api/counts${scope ? `?project=${encodeURIComponent(scope)}` : ""}`)).counts;
 }
 
 async function renderHealth() {
@@ -62,7 +93,7 @@ async function renderHealth() {
 function stateBlock(section) {
   const rows = section.states
     .map((s) => {
-      const items = (s.items || []).map((i) => `<li><a href="#/c/${esc(section.collection)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("");
+      const items = (s.items || []).map((i) => `<li><a href="${L("c/")}${esc(section.collection)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("");
       return `<div><strong>${esc(s.title)}</strong> ${UI.pill(s.count)}${items ? `<ul>${items}</ul>` : ""}</div>`;
     })
     .join("");
@@ -79,31 +110,69 @@ function pendingCard(pending) {
   return UI.card({ tone: "warn", html: `<strong>Onboarding is pending.</strong><ul>${list.map((l) => `<li>${l}</li>`).join("")}</ul>${UI.button("Open setup", { kind: "primary", href: "#/setup" })}` });
 }
 
+// What is left to set up, from the same checklist the agent reads
+async function setupCard() {
+  const status = await api("/api/setup/checklist");
+  const open = status.steps.filter((step) => step.state !== "done");
+  if (!open.length) return "";
+  const list = open.map((step) => `<li><strong>${esc(step.title)}</strong>: ${esc(step.detail)}</li>`).join("");
+  return UI.card({ tone: "warn", html: `<strong>Finish setting up.</strong> <span class="muted">Agents ${status.mode === "auto" ? "decide and report" : "ask you first"} (<a href="#/setup">change</a>).</span><ul>${list}</ul>${UI.button("Open setup", { kind: "primary", href: "#/setup" })}` });
+}
+
+// One project: its details, what is in flight, and its docs
+async function projectPanel(id) {
+  let item = null;
+  try { item = await call("get_item", { collection: "projects", id }); } catch { /* a folder that is only counted, not registered */ }
+  const row = (info.projects || []).find((p) => p.id === id);
+  const docs = metaOf("docs") ? (await call("list_items", { collection: "docs", project: id, limit: 50 })).items : [];
+  const details = UI.kv([
+    ["folder", row && row.path && `<code>${esc(row.path)}</code>${row.folder ? "" : ' <span class="pill warn">missing on this machine</span>'}`],
+    ["stack", item && item.fields && item.fields.stack && esc(item.fields.stack)],
+    ["repository", item && item.fields && item.fields.repository && esc(item.fields.repository)],
+    ["tracked", row ? UI.pill(row.state, row.state === "tracked" ? "ok" : "") : ""],
+  ]);
+  const docList = docs.length
+    ? `<ul class="links">${docs.map((d) => `<li><a href="${L("c/")}docs/${esc(d.id)}">${esc(d.title)}</a><div class="muted">${esc(d.description)}</div></li>`).join("")}</ul>`
+    : UI.empty("No docs for this project yet. Ask your agent to onboard it, or add one in Docs.");
+  return UI.card({ html: details }) + UI.section("Docs") + docList;
+}
+
 async function pageHome(project) {
   const briefing = await call("briefing", project ? { project } : { all_projects: true });
   const pending = briefing.onboarding;
   const projects = briefing.projects || [];
-  const select = projects.length
-    ? `<select id="project-pick" aria-label="Project"><option value="">All projects</option>${UI.options(projects.map((p) => p.project), project)}</select>`
-    : "";
   const sum = (key) => projects.reduce((n, p) => n + (p[key] || 0), 0);
   const attention = pending ? pending.unregistered.length + pending.projects_without_docs.length + pending.stale_docs.length : 0;
   const tiles = projects.length && !project
     ? UI.tiles([[projects.length, "Projects", "accent"], [sum("in_flight"), "In flight", "info"], [sum("open"), "Open", "ok"], [attention, "Needs attention", attention ? "warn" : "ok"]])
     : "";
-  const table = projects.length
+  const table = projects.length && !project
     ? UI.section("Projects") + UI.table(["Project", "In flight", "Open", "Git"], projects.map((p) => ({
         class: "link", "data-project": p.project,
         cells: [esc(p.project), p.in_flight, p.open, p.git ? `${esc(p.git.branch)}, ${p.git.uncommitted} uncommitted` : '<span class="muted">not a repository</span>'],
       })))
     : "";
   const sections = briefing.collections.filter((c) => c.states.some((s) => s.count) || c.unassigned).map(stateBlock).join("");
-  main.innerHTML = UI.header({ title: project ? project : info.workspace.name, actionsHtml: select, lead: project ? "This project's work" : "What is in flight across the workspace" })
-    + tiles + (pending ? pendingCard(pending) : "")
-    + (sections || UI.empty("Nothing is in flight yet. Add a todo from the Todos collection.")) + table;
-  const pick = document.getElementById("project-pick");
-  if (pick) pick.onchange = () => pageHome(pick.value || null);
-  on(main, "tr[data-project]", (tr) => pageHome(tr.dataset["project"]));
+  const mine = project ? projects.find((p) => p.project === project) : null;
+  const projectTiles = mine ? UI.tiles([[mine.in_flight, "In flight", "info"], [mine.open, "Open", "ok"], [mine.git ? mine.git.uncommitted : "-", "Uncommitted", mine.git && mine.git.uncommitted ? "warn" : "ok"]]) : "";
+  main.innerHTML = UI.header({
+      title: project ? project : info.workspace.name,
+      lead: project ? "Everything for this project. The sidebar keeps this filter while you move around." : "What is in flight across the workspace",
+      actionsHtml: project ? UI.button("Edit", { href: `#/edit/projects/${encodeURIComponent(project)}` }) + UI.button("Stop tracking", { kind: "danger-outline", id: "untrack" }) : "",
+    })
+    + (project ? "" : (await setupCard()))
+    + tiles + projectTiles + (pending && !project ? pendingCard(pending) : "")
+    + (sections || UI.empty(project ? "Nothing is in flight for this project yet." : "Nothing is in flight yet. Add a todo from the Todos collection."))
+    + (project ? await projectPanel(project) : table);
+  on(main, "tr[data-project]", (tr) => (location.hash = `#/p/${encodeURIComponent(tr.dataset["project"])}/home`));
+  const stop = document.getElementById("untrack");
+  if (stop) stop.onclick = guard(async () => {
+    const answer = await confirmDialog({ title: "Stop tracking this project?", bodyHtml: `“${esc(project)}” leaves the sidebar and the briefing. Its todos, docs and history stay, and its folder is not touched. You can track it again from the folder picker.`, confirm: "Stop tracking" });
+    if (!answer) return;
+    await api("/api/projects/untrack", { id: project });
+    toast("Stopped tracking");
+    location.hash = "#/home"; await refreshState(); route();
+  });
 }
 
 function stateBadge(item) {
@@ -121,46 +190,138 @@ function itemRow(item) {
   return { class: "link", "data-id": item.id, cells: [esc(item.title), stateBadge(item), `<span class="muted">${esc(item.description)}</span>`] };
 }
 
-function renderItems(meta, items, box, flow) {
-  const open = (el) => (el.onclick = () => (location.hash = `#/c/${meta.id}/${el.dataset.id}`));
+function renderItems(meta, items, box, flow, select = null) {
+  const open = (el) => (el.onclick = () => (location.hash = `${L("c/")}${meta.id}/${el.dataset.id}`));
   if (!items.length) { box.innerHTML = UI.empty("Nothing here."); return; }
   if (meta.view === "cards") {
     box.innerHTML = `<div class="cards">${items.map((i) => UI.card({ link: true, "data-id": i.id, html: `<strong>${esc(i.title)}</strong> ${stateBadge(i)}<p class="muted">${esc(i.description)}</p>` })).join("")}</div>`;
     box.querySelectorAll("[data-id]").forEach(open);
   } else if (meta.view === "links") {
-    box.innerHTML = `<ul class="links">${items.map((i) => { const u = safeUrl(i.url); return `<li><a href="#/c/${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a>${u ? ` <a class="muted" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : ""}<div class="muted">${esc(i.description)}</div></li>`; }).join("")}</ul>`;
+    box.innerHTML = `<ul class="links">${items.map((i) => { const u = safeUrl(i.url); return `<li><a href="${L("c/")}${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a>${u ? ` <a class="muted" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : ""}<div class="muted">${esc(i.description)}</div></li>`; }).join("")}</ul>`;
   } else if (meta.view === "tree") {
     const kids = (parent) => items.filter((i) => (i.parent || null) === parent);
     const ids = new Set(items.map((i) => i.id));
-    const branch = (parent) => { const list = kids(parent); return list.length ? `<ul class="tree">${list.map((i) => `<li><a href="#/c/${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a> ${stateBadge(i)}${branch(i.id)}</li>`).join("")}</ul>` : ""; };
+    const branch = (parent) => { const list = kids(parent); return list.length ? `<ul class="tree">${list.map((i) => `<li><a href="${L("c/")}${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a> ${stateBadge(i)}${branch(i.id)}</li>`).join("")}</ul>` : ""; };
     const orphans = items.filter((i) => i.parent && !ids.has(i.parent));
-    box.innerHTML = branch(null) + (orphans.length ? `<ul class="tree">${orphans.map((i) => `<li><a href="#/c/${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("")}</ul>` : "");
+    box.innerHTML = branch(null) + (orphans.length ? `<ul class="tree">${orphans.map((i) => `<li><a href="${L("c/")}${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("")}</ul>` : "");
   } else {
-    box.innerHTML = UI.table(["Title", "State", "Description"], items.map(itemRow));
+    const pick = (item) => (select ? `<input type="checkbox" data-select="${esc(item.id)}" aria-label="Select ${esc(item.title)}" ${select.selected.has(item.id) ? "checked" : ""}>` : "");
+    box.innerHTML = UI.table(select ? ["", "Title", "State", "Description"] : ["Title", "State", "Description"], items.map((i) => { const row = itemRow(i); return select ? { ...row, cells: [pick(i), ...row.cells] } : row; }));
     box.querySelectorAll("tr[data-id]").forEach(open);
+    if (select) box.querySelectorAll("input[data-select]").forEach((c) => {
+      c.onclick = (event) => event.stopPropagation(); // ticking a row must not open it
+      c.onchange = () => { c.checked ? select.selected.add(c.dataset.select) : select.selected.delete(c.dataset.select); select.onSelect(); };
+    });
   }
+}
+
+const SORTS = {
+  "": ["Default order", null],
+  title: ["Title", (a, b) => a.title.localeCompare(b.title)],
+  state: ["State", (a, b) => (a.state || "").localeCompare(b.state || "")],
+  priority: ["Priority", (a, b) => String((a.fields || {}).priority || "~").localeCompare(String((b.fields || {}).priority || "~"))],
+};
+
+// Move several items to one state in a single all-or-nothing call, after a dry run proves it would succeed
+async function bulkMove(collection, ids, state) {
+  const operations = ids.map((id) => ({ op: "move_item", arguments: { collection, id, to_state: state } }));
+  await call("batch", { operations, dry_run: true });
+  await call("batch", { operations });
 }
 
 async function pageCollection(id) {
   const meta = metaOf(id);
   if (!meta) { main.innerHTML = UI.header({ title: "Not found", lead: `There is no collection called ${id}.` }); return; }
-  const data = await call("list_items", { collection: id, limit: 100 });
+  const data = await call("list_items", { collection: id, limit: 100, ...(scope ? { project: scope } : {}) });
   const flow = flowOf(meta);
-  main.innerHTML = UI.header({ title: meta.title, lead: meta.description, actionsHtml: UI.button("New item", { kind: "primary", href: `#/new/${id}` }) })
+  const hasPriority = (meta.fields || []).some((f) => f.name === "priority");
+  const actions = (flow && meta.view !== "tree" ? UI.button("Board", { href: L(`board/${id}`) }) : "") + UI.button("New item", { kind: "primary", href: L(`new/${id}`) });
+  main.innerHTML = UI.header({ title: meta.title, lead: scope ? `${meta.description} Showing ${scope} only.` : meta.description, actionsHtml: actions })
     + `<div class="row filters"><input type="text" id="filter" placeholder="Filter this list" aria-label="Filter">
-      ${flow ? `<select id="state-filter" aria-label="State"><option value="">Any state</option>${UI.options(flow.states.map((s) => [s.id, s.title]))}</select>` : ""}</div>
+      ${flow ? `<select id="state-filter" aria-label="State"><option value="">Any state</option>${UI.options(flow.states.map((s) => [s.id, s.title]))}</select>` : ""}
+      <select id="sort" aria-label="Sort by">${UI.options(Object.entries(SORTS).filter(([k]) => k !== "priority" || hasPriority).map(([k, [label]]) => [k, k ? `Sort: ${label}` : "Sort: default"]))}</select></div>
+    <div id="bulk" class="bulk" hidden></div>
     <div id="items"></div>
-    ${data.truncated ? `<p class="muted">Showing ${data.items.length} of ${data.total}. Use search to find the rest.</p>` : ""}`;
+    ${data.truncated ? `<p class="muted">Showing ${data.items.length} of ${data.total}. Use search or a project to narrow it.</p>` : ""}`;
   const box = document.getElementById("items");
+  const selected = new Set();
+  const bulk = document.getElementById("bulk");
+  const targetsOf = () => {
+    // states every selected item may move to
+    const sets = [...selected].map((sid) => {
+      const item = data.items.find((i) => i.id === sid);
+      return new Set(flow.moves.filter((m) => (m.from === item.state || m.from === "*") && m.to !== item.state).map((m) => m.to));
+    });
+    return sets.length ? [...sets[0]].filter((t) => sets.every((x) => x.has(t))) : [];
+  };
+  const showBulk = () => {
+    bulk.hidden = !selected.size || !flow;
+    if (bulk.hidden) return;
+    const targets = targetsOf();
+    bulk.innerHTML = `<strong>${selected.size} selected</strong>
+      ${targets.length ? `<select id="bulk-state" aria-label="Move selected to">${UI.options(targets.map((t) => [t, stateTitle(flow, t)]))}</select>${UI.button("Move", { kind: "primary", id: "bulk-go" })}` : '<span class="muted">No state they can all move to.</span>'}
+      ${UI.button("Clear", { id: "bulk-clear" })}`;
+    document.getElementById("bulk-clear").onclick = () => { selected.clear(); apply(); };
+    const go = document.getElementById("bulk-go");
+    if (go) go.onclick = guard(async () => {
+      const state = document.getElementById("bulk-state").value;
+      await bulkMove(id, [...selected], state);
+      toast(`Moved ${selected.size} to ${stateTitle(flow, state)}`);
+      await refreshState(); pageCollection(id);
+    });
+  };
   const apply = () => {
     const text = document.getElementById("filter").value.toLowerCase();
     const stateSel = document.getElementById("state-filter");
     const wanted = stateSel ? stateSel.value : "";
-    renderItems(meta, data.items.filter((i) => (!wanted || i.state === wanted) && (!text || `${i.title} ${i.description}`.toLowerCase().includes(text))), box, flow);
+    const order = SORTS[document.getElementById("sort").value][1];
+    let shown = data.items.filter((i) => (!wanted || i.state === wanted) && (!text || `${i.title} ${i.description}`.toLowerCase().includes(text)));
+    if (order) shown = [...shown].sort(order);
+    renderItems(meta, shown, box, flow, flow && meta.view === "table" || (flow && !meta.view) ? { selected, onSelect: showBulk } : null);
+    showBulk();
   };
   document.getElementById("filter").oninput = apply;
+  document.getElementById("sort").onchange = apply;
   if (flow) document.getElementById("state-filter").onchange = apply;
   apply();
+}
+
+// A board: one column per state; drag a card to move it (or use its Move select). A refused move shows why.
+async function pageBoard(id) {
+  const meta = metaOf(id);
+  const flow = flowOf(meta);
+  if (!meta || !flow) { main.innerHTML = UI.header({ title: "No board", lead: "A board needs a collection with states." }); return; }
+  const data = await call("list_items", { collection: id, limit: 100, ...(scope ? { project: scope } : {}) });
+  const targetsFor = (item) => [...new Set(flow.moves.filter((m) => (m.from === item.state || m.from === "*") && m.to !== item.state).map((m) => m.to))];
+  const card = (item) => {
+    const priority = (item.fields || {}).priority;
+    const options = targetsFor(item);
+    return `<article class="kcard" draggable="true" data-id="${esc(item.id)}"><a href="${L(`c/${id}/${esc(item.id)}`)}">${esc(item.title)}</a>
+      ${priority ? UI.pill(priority) : ""}${(item.fields || {}).project && !scope ? `<span class="muted"> ${esc(item.fields.project)}</span>` : ""}
+      ${options.length ? `<select class="kmove" aria-label="Move ${esc(item.title)} to"><option value="">Move to…</option>${UI.options(options.map((t) => [t, stateTitle(flow, t)]))}</select>` : ""}</article>`;
+  };
+  main.innerHTML = UI.back(L(`c/${id}`), meta.title) + UI.header({ title: `${meta.title}: board`, lead: scope ? `Showing ${scope} only.` : "Drag a card to another column to move it, or use the Move select. Rules still apply." })
+    + `<div class="board">${flow.states.map((st) => {
+      const items = data.items.filter((i) => i.state === st.id);
+      return `<section class="col" data-state="${esc(st.id)}"><h3>${esc(st.title)} ${UI.pill(items.length)}</h3>${items.map(card).join("") || '<p class="muted empty-col">Empty</p>'}</section>`;
+    }).join("")}</div>`
+    + (data.truncated ? `<p class="muted">Showing ${data.items.length} of ${data.total}; pick a project to narrow it.</p>` : "");
+  const move = guard(async (itemId, state) => {
+    await call("move_item", { collection: id, id: itemId, to_state: state });
+    toast(`Moved to ${stateTitle(flow, state)}`);
+    await refreshState(); pageBoard(id);
+  });
+  let dragged = null;
+  main.querySelectorAll(".kcard").forEach((el) => {
+    el.ondragstart = (event) => { dragged = el.dataset.id; event.dataTransfer.setData("text/plain", dragged); el.classList.add("dragging"); };
+    el.ondragend = () => { el.classList.remove("dragging"); main.querySelectorAll(".col").forEach((c) => c.classList.remove("over")); };
+  });
+  main.querySelectorAll(".col").forEach((col) => {
+    col.ondragover = (event) => { event.preventDefault(); col.classList.add("over"); };
+    col.ondragleave = () => col.classList.remove("over");
+    col.ondrop = (event) => { event.preventDefault(); col.classList.remove("over"); const item = data.items.find((i) => i.id === dragged); if (item && item.state !== col.dataset.state) move(dragged, col.dataset.state); };
+  });
+  main.querySelectorAll(".kmove").forEach((select) => (select.onchange = () => select.value && move(select.closest(".kcard").dataset.id, select.value)));
 }
 
 async function pageItem(collection, id) {
@@ -172,37 +333,46 @@ async function pageItem(collection, id) {
     ? [...new Set(flow.moves.filter((m) => (m.from === item.state || m.from === "*") && m.to !== item.state).map((m) => m.to))]
     : [];
   const defs = new Map(((meta && meta.fields) || []).map((f) => [f.name, f]));
-  const fields = Object.entries(item.fields || {}).map(([k, v]) => [(defs.get(k) || {}).label || k, esc(Array.isArray(v) ? v.join(", ") : v)]);
+  const hasNotes = ((meta && meta.fields) || []).some((f) => f.name === "notes");
+  const fields = Object.entries(item.fields || {}).filter(([k]) => !(hasNotes && k === "notes")).map(([k, v]) => [(defs.get(k) || {}).label || k, esc(Array.isArray(v) ? v.join(", ") : v)]);
   const url = safeUrl(item.url);
   const details = [
     ["id", esc(item.id)],
-    ["parent", item.parent && `<a href="#/c/${esc(collection)}/${esc(item.parent)}">${esc(item.parent)}</a>`],
+    ["parent", item.parent && `<a href="${L("c/")}${esc(collection)}/${esc(item.parent)}">${esc(item.parent)}</a>`],
     ["url", url && `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`],
     ["path", item.path && esc(item.path)],
     ["verified", item.last_verified && esc(item.last_verified)],
     ["tags", item.tags && item.tags.length && item.tags.map((t) => UI.pill(t)).join(" ")],
     ...fields,
   ];
-  main.innerHTML = UI.back(`#/c/${collection}`, meta ? meta.title : collection)
+  main.innerHTML = UI.back(`${L("c/")}${collection}`, meta ? meta.title : collection)
     + UI.header({ title: item.title, lead: item.description, badgeHtml: stateBadge(item),
-        actionsHtml: UI.button("Edit", { href: `#/edit/${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
+        actionsHtml: UI.button("Edit", { href: `${L("edit/")}${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
     + (targets.length ? `<div class="row moves"><span class="muted">Move to</span>${targets.map((t) => UI.button(stateTitle(flow, t), { "data-move": t })).join("")}</div>` : "")
     + UI.card({ html: UI.kv(details) })
     + `<div id="doc"></div>`
-    + UI.section("Sub-items", UI.button("Add", { href: `#/new/${collection}/${id}` }))
-    + (children.length ? `<ul class="links">${children.map((c) => `<li><a href="#/c/${esc(collection)}/${esc(c.id)}">${esc(c.title)}</a> ${stateBadge(c)}</li>`).join("")}</ul>` : UI.empty("No sub-items."));
+    + (hasNotes ? UI.section("Notes") + UI.card({ html: ((item.fields || {}).notes ? `<pre class="notes">${esc(item.fields.notes)}</pre>` : '<p class="muted">No notes yet. A note records what was tried or what to do next, so the next session resumes from it.</p>')
+        + `<form id="note-form" class="row"><input type="text" id="note-text" placeholder="Add a note" aria-label="Add a note" maxlength="500" required>${UI.submit("Add note", { kind: "" })}</form>` }) : "")
+    + UI.section("Sub-items", UI.button("Add", { href: `${L("new/")}${collection}/${id}` }))
+    + (children.length ? `<ul class="links">${children.map((c) => `<li><a href="${L("c/")}${esc(collection)}/${esc(c.id)}">${esc(c.title)}</a> ${stateBadge(c)}</li>`).join("")}</ul>` : UI.empty("No sub-items."));
   on(main, "[data-move]", guard(async (b) => {
     await call("move_item", { collection, id, to_state: b.dataset.move });
     toast(`Moved to ${stateTitle(flow, b.dataset.move)}`);
     await refreshState(); pageItem(collection, id);
   }));
+  const noteForm = document.getElementById("note-form");
+  if (noteForm) noteForm.onsubmit = guard(async (event) => {
+    event.preventDefault();
+    await call("add_note", { collection, id, text: document.getElementById("note-text").value.trim() });
+    toast("Note added"); pageItem(collection, id);
+  });
   document.getElementById("delete").onclick = guard(async () => {
     const extraBox = children.length ? `<label><input type="checkbox"> Also delete its ${children.length} sub-item(s)</label>` : "";
     const answer = await confirmDialog({ title: "Delete this item?", bodyHtml: `“${esc(item.title)}” will be removed. This cannot be undone (keep <code>.keel</code> in git if you want a way back).`, confirm: "Delete", extraHtml: extraBox });
     if (!answer) return;
     await api("/api/item/delete", { collection, id, cascade: answer.cascade });
     toast("Deleted");
-    await refreshState(); location.hash = `#/c/${collection}`;
+    await refreshState(); location.hash = `${L("c/")}${collection}`;
   });
   if ((item.path || "").endsWith(".md")) showDoc(collection, id);
 }
@@ -252,11 +422,12 @@ async function pageForm(collection, id, parentPreset) {
   const meta = metaOf(collection);
   if (!meta) { main.innerHTML = UI.header({ title: "Not found" }); return; }
   const editing = Boolean(id);
-  const item = editing ? await call("get_item", { collection, id }) : { fields: {}, parent: parentPreset || "" };
+  const inProject = scope && (meta.fields || []).some((f) => f.name === "project");
+  const item = editing ? await call("get_item", { collection, id }) : { fields: inProject ? { project: scope } : {}, parent: parentPreset || "" };
   const others = (await call("list_items", { collection, limit: 100 })).items.filter((i) => i.id !== id);
   const parents = UI.options([["", "(none)"], ...others.map((i) => [i.id, i.title])], item.parent || "");
   const defs = meta.fields || [];
-  const backHref = `#/c/${collection}${editing ? "/" + id : ""}`;
+  const backHref = `${L("c/")}${collection}${editing ? "/" + id : ""}`;
   main.innerHTML = UI.back(backHref, "Back") + UI.header({ title: `${editing ? "Edit" : "New"} ${editing ? item.title : meta.title.replace(/s$/, "")}` })
     + `<form class="card form" id="item-form" autocomplete="off">`
     + UI.field({ id: "title", label: "Title", value: item.title || "", required: true })
@@ -299,7 +470,47 @@ async function pageForm(collection, id, parentPreset) {
     await call(editing ? "update_item" : "add_item", { ...args, id: newId });
     toast(editing ? "Saved" : "Created");
     await refreshState();
-    location.hash = `#/c/${collection}/${newId}`;
+    location.hash = `${L("c/")}${collection}/${newId}`;
+  });
+}
+
+// -- new collection -----------------------------------------------------------------------------------------
+
+const FIELD_TYPES = ["text", "url", "path", "number", "date", "tags", "secret"];
+
+async function pageNewCollection() {
+  const fieldRow = () => `<div class="row field-row"><input type="text" data-fname placeholder="name (letters, digits, _)" pattern="[a-z][a-z0-9_]*" aria-label="Field name">
+    <select data-ftype aria-label="Field type">${UI.options(FIELD_TYPES)}</select>
+    <label><input type="checkbox" data-freq> required</label>${UI.button("Remove", { "data-fremove": true })}</div>`;
+  const workflows = [["", "(no states)"], ...(info.workflows || []).map((w) => [w.id, w.title || w.id])];
+  main.innerHTML = UI.back("#/home", "Back") + UI.header({ title: "New collection", lead: "A collection is a kind of thing you track: test accounts, product links, API references. Give it fields for what you want to record about each one." })
+    + `<form class="card form" id="collection-form" autocomplete="off">`
+    + UI.field({ id: "c-title", label: "Title", required: true, placeholder: "Product links" })
+    + UI.field({ id: "c-id", label: "Id", star: true, placeholder: "made from the title", pattern: "[a-z0-9][a-z0-9\\-]*", hint: "Lowercase letters, digits and hyphens. Fixed once created." })
+    + UI.field({ id: "c-description", label: "Description", type: "textarea", required: true, hint: "What belongs here. Your agent reads this to decide what to put in it." })
+    + UI.field({ id: "c-view", label: "Shown as", type: "select", optionsHtml: UI.options([["table", "Table"], ["cards", "Cards"], ["links", "Links"], ["tree", "Tree (items with parents)"]]) })
+    + UI.field({ id: "c-workflow", label: "States", type: "select", optionsHtml: UI.options(workflows), hint: "Pick a workflow to give items states you can move them through." })
+    + UI.field({ id: "c-sensitive", label: "Sensitive (titles are kept out of the briefing)", type: "checkbox" })
+    + `<h3>Fields</h3><div id="field-rows">${fieldRow()}</div><p>${UI.button("Add a field", { id: "add-field" })}</p>`
+    + `<div class="row">${UI.submit("Create")}${UI.button("Cancel", { href: "#/home" })}</div></form>`;
+  const rows = document.getElementById("field-rows");
+  const wire = () => rows.querySelectorAll("[data-fremove]").forEach((b) => (b.onclick = () => b.closest(".field-row").remove()));
+  wire();
+  document.getElementById("add-field").onclick = () => { rows.insertAdjacentHTML("beforeend", fieldRow()); wire(); };
+  let touched = false;
+  document.getElementById("c-id").oninput = () => (touched = true);
+  document.getElementById("c-title").oninput = (e) => { if (!touched) document.getElementById("c-id").value = slugify(e.target.value); };
+  document.getElementById("collection-form").onsubmit = guard(async (event) => {
+    event.preventDefault();
+    const fields = [...rows.querySelectorAll(".field-row")].map((r) => ({ name: r.querySelector("[data-fname]").value.trim(), type: r.querySelector("[data-ftype]").value, required: r.querySelector("[data-freq]").checked })).filter((f) => f.name);
+    const args = { id: document.getElementById("c-id").value.trim() || slugify(document.getElementById("c-title").value), title: document.getElementById("c-title").value.trim(), description: document.getElementById("c-description").value.trim(), view: document.getElementById("c-view").value, sensitive: document.getElementById("c-sensitive").checked };
+    if (fields.length) args.fields = fields;
+    const workflow = document.getElementById("c-workflow").value;
+    if (workflow) args.workflow = workflow;
+    await call("add_collection", args);
+    toast("Collection created");
+    await refreshState();
+    location.hash = `#/c/${args.id}`;
   });
 }
 
@@ -330,7 +541,7 @@ async function pageImport() {
       ${r.warnings && r.warnings.length ? `<ul>${r.warnings.map((w) => `<li>${UI.pill("warning", "warn")} ${esc(w)}</li>`).join("")}</ul>` : ""}
       ${!r.applied && (r.created.length || r.updated.length) ? UI.button("Import now", { kind: "primary", id: "imp-go" }) : ""}` });
     const go = document.getElementById("imp-go");
-    if (go) go.onclick = guard(async () => { await run(true); await refreshState(); renderNav("#/import"); });
+    if (go) go.onclick = guard(async () => { await run(true); await refreshState(); renderNav("import"); });
     if (r.applied) toast("Imported");
   };
   document.getElementById("import-form").onsubmit = guard(async (event) => { event.preventDefault(); await run(false); });
@@ -475,7 +686,7 @@ async function pageReports() {
 async function pageSearch(query) {
   const result = await call("search", { query, limit: 20 });
   main.innerHTML = UI.header({ title: "Search", lead: `${result.count} result(s) for “${query}”` })
-    + (result.hits.length ? `<ul class="links">${result.hits.map((h) => `<li><a href="#/c/${esc(h.collection)}/${esc(h.id)}">${esc(h.title)}</a> ${UI.pill(h.collection)}<div class="muted">${esc(h.description)}</div></li>`).join("")}</ul>` : UI.empty("Nothing matched. Try fewer or different words."));
+    + (result.hits.length ? `<ul class="links">${result.hits.map((h) => `<li><a href="${L("c/")}${esc(h.collection)}/${esc(h.id)}">${esc(h.title)}</a> ${UI.pill(h.collection)}<div class="muted">${esc(h.description)}</div></li>`).join("")}</ul>` : UI.empty("Nothing matched. Try fewer or different words."));
 }
 
 // -- setup wizard --------------------------------------------------------------------------------------------
@@ -515,7 +726,7 @@ async function pageSetup() {
     const paths = [...main.querySelectorAll("input[data-path]:not(:disabled):checked")].map((i) => i.dataset.path);
     const result = await api("/api/setup/discover", { paths });
     toast(`Registered ${result.created} project(s)`);
-    await refreshState(); renderNav("#/setup"); pageSetup();
+    await refreshState(); renderNav("setup"); pageSetup();
   });
   on(main, "[data-preview]", guard(async (b) => {
     const preview = await api(`/api/setup/agent?what=${b.dataset.preview}`);
@@ -570,15 +781,23 @@ async function pageHelp(name) {
 
 async function route() {
   const hash = location.hash || "#/home";
-  const parts = hash.slice(2).split("/").map(decodeURIComponent);
+  let parts = hash.slice(2).split("/").map(decodeURIComponent);
+  const before = scope;
+  scope = null;
+  if (parts[0] === "p" && parts[1]) { scope = parts[1]; parts = parts.slice(2); }
+  if (!parts.length) parts = ["home"];
   try {
     if (!info) await refreshState();
+    else if (info.workspace && (scope !== before || !info.counts)) await refreshScope();
     if (!info.workspace && parts[0] !== "help") { await pageSetup(); return; }
-    renderNav("#/" + (["c", "new", "edit"].includes(parts[0]) && parts[1] ? `c/${parts[1]}` : parts[0]));
+    const key = ["c", "new", "edit", "board"].includes(parts[0]) && parts[1] ? `c/${parts[1]}` : parts[0];
+    renderNav(key);
     renderHealth();
-    if (parts[0] === "home") await pageHome(null);
+    if (parts[0] === "home") await pageHome(scope);
     else if (parts[0] === "c" && parts[2]) await pageItem(parts[1], parts[2]);
     else if (parts[0] === "c") await pageCollection(parts[1]);
+    else if (parts[0] === "board") await pageBoard(parts[1]);
+    else if (parts[0] === "new" && parts[1] === "collection") await pageNewCollection();
     else if (parts[0] === "new") await pageForm(parts[1], null, parts[2]);
     else if (parts[0] === "edit") await pageForm(parts[1], parts[2]);
     else if (parts[0] === "import") await pageImport();
@@ -587,7 +806,7 @@ async function route() {
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
     else if (parts[0] === "help") await pageHelp(parts[1]);
-    else await pageHome(null);
+    else await pageHome(scope);
     main.focus({ preventScroll: true });
   } catch (error) {
     main.innerHTML = UI.header({ title: "Something went wrong", lead: error.message });

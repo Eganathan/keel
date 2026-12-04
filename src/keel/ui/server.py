@@ -31,15 +31,16 @@ from keel.connectors import (
     secret_variable,
     targets,
 )
-from keel.discover import discover
+from keel.discover import discover, overview, track_folder, untrack
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError
 from keel.importers import checklist_items, docs_items, import_warnings, run_import
 from keel.minimd import to_html
 from keel.presets import install_tracker
-from keel.projects import PROJECTS, project_dir
+from keel.projects import PROJECTS, SKIP, belongs_to, project_dir, project_paths
 from keel.report import reports_dir
 from keel.secrets import SecretRef
+from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
 
@@ -196,6 +197,116 @@ def api_discover_apply(state: State, _q: dict[str, list[str]], body: Any) -> dic
         "unchanged": len(report.unchanged),
         "problems": report.problems,
     }
+
+
+def api_projects(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """Every project and found folder, with what is in flight and open in each."""
+    ws = state.workspace()
+    counts = {
+        p["project"]: p
+        for p in Toolbox(ws, client="ui")
+        .call("briefing", {"all_projects": True})
+        .get("projects", [])
+    }
+    rows = []
+    for row in overview(ws):
+        known = counts.get(str(row["id"]), {})
+        rows.append({**row, "in_flight": known.get("in_flight", 0), "open": known.get("open", 0)})
+    return {
+        "root": ws.projects_root,
+        "auto": ws.projects_auto,
+        "projects": rows,
+    }
+
+
+def api_counts(state: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """Items per collection, optionally only those of one project."""
+    ws = state.workspace()
+    project = (query.get("project") or [""])[0]
+    paths = project_paths(ws)
+    if project and project not in paths:
+        raise ApiError(404, "no such project")
+    counts: dict[str, int] = {}
+    for collection in ws.list_collections(skip_invalid=True):
+        items = ws.list_items(collection.id, skip_invalid=True)
+        counts[collection.id] = sum(
+            1 for i in items if not project or belongs_to(i, project, paths)
+        )
+    return {"project": project or None, "counts": counts}
+
+
+def api_fs(state: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    """The folders inside the project folder, for the folder picker. Names only, never file contents; hidden and
+    dependency folders are left out and nothing outside the project folder can be listed."""
+    ws = state.workspace()
+    base = project_dir(ws).resolve()
+    relative = (query.get("path") or [""])[0].strip().strip("/")
+    folder = (base / relative).resolve()
+    try:
+        folder.relative_to(base)
+    except ValueError:
+        raise ApiError(400, "that folder is outside the project folder") from None
+    if not folder.is_dir():
+        raise ApiError(404, "no such folder")
+    tracked = {i.path.strip("/") for i in ws.list_items(PROJECTS, skip_invalid=True) if i.path}
+    folders = []
+    for entry in sorted(folder.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name in SKIP:
+            continue
+        try:
+            entry.resolve().relative_to(base)
+        except ValueError:  # a link that leads out of the project folder: not offered
+            continue
+        path = (folder / entry.name).relative_to(base).as_posix()
+        folders.append(
+            {
+                "name": entry.name,
+                "path": path,
+                "repository": (entry / ".git").exists(),
+                "tracked": path in tracked,
+            }
+        )
+    here = "" if folder == base else folder.relative_to(base).as_posix()
+    parent = None if not here else ("/".join(here.split("/")[:-1]))
+    return {"path": here, "parent": parent, "folders": folders, "base": base.name}
+
+
+def api_projects_track(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    paths = body.get("paths")
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+        raise ApiError(400, "paths must be a list of folders")
+    audit = Audit(ws.root / "local" / "audit.jsonl")
+    tracked = []
+    for path in paths[:50]:
+        candidate = track_folder(ws, path)
+        if candidate is not None:
+            tracked.append(candidate.id)
+            audit.record("track_project", True, PROJECTS, candidate.id, "ui")
+    return {"tracked": tracked}
+
+
+def api_projects_untrack(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    project = str(body.get("id", ""))
+    untrack(ws, project)
+    Audit(ws.root / "local" / "audit.jsonl").record(
+        "untrack_project", True, PROJECTS, project, "ui"
+    )
+    return {"ok": True}
+
+
+def api_checklist(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
+    return setup_status(state.workspace())
+
+
+def api_setup_mode(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    ws.set_agent_setup(str(body.get("mode", "")))
+    Audit(ws.root / "local" / "audit.jsonl").record(
+        "set_setup_mode", True, None, ws.agent_setup, "ui"
+    )
+    return {"mode": ws.agent_setup}
 
 
 def _plans(state: State, what: str) -> tuple[Path, Any]:
@@ -507,6 +618,10 @@ GET_ROUTES = {
     "/api/setup/status": api_status,
     "/api/setup/discover": api_discover,
     "/api/setup/agent": api_agent_preview,
+    "/api/setup/checklist": api_checklist,
+    "/api/projects": api_projects,
+    "/api/counts": api_counts,
+    "/api/fs": api_fs,
     "/api/help": api_help_list,
     "/api/doc": api_doc,
     "/api/connectors": api_connectors,
@@ -523,6 +638,9 @@ POST_ROUTES = {
     "/api/setup/init": api_init,
     "/api/setup/discover": api_discover_apply,
     "/api/setup/agent": api_agent_apply,
+    "/api/setup/mode": api_setup_mode,
+    "/api/projects/track": api_projects_track,
+    "/api/projects/untrack": api_projects_untrack,
 }
 
 
