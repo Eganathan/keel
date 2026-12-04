@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from keel import modes
 from keel.agents import plan_agent_files
 from keel.assets import asset_statuses
 from keel.briefing import onboarding
@@ -133,6 +134,26 @@ def _wiring(step_id: str, title: str, what: str, why: str) -> StepFn:
     return step
 
 
+def _modes(ws: Workspace) -> Step:
+    title = "Your modes"
+    if (modes.modes_dir(ws.root) / modes.NONE_MARKER).is_file():
+        return Step("modes", title, "done", "You chose not to generate mode commands.")
+    project = project_dir(ws)
+    outputs = modes.plan_outputs(project, ws.root)
+    if not any(o.state == "missing" for o in outputs):
+        return Step("modes", title, "done", "Mode commands and the AGENTS.md section are in place.")
+    return Step(
+        "modes",
+        title,
+        "decide",
+        "Modes (plan, review, audit, dev ...) are ready but not yet generated as commands for your agents.",
+        question="Generate the Claude Code commands and an AGENTS.md section for your modes, or none?",
+        options=["generate", "none (do not ask again)"],
+        default="generate",
+        action={"command": "keel modes sync --write"},
+    )
+
+
 def _docs(ws: Workspace) -> Step:
     title = "Project docs"
     pending = onboarding(ws, None, project_paths(ws))
@@ -182,10 +203,19 @@ STEPS: list[StepFn] = [
         "mcp",
         "The agent cannot call Keel's tools until the server is registered in .mcp.json.",
     ),
+    _modes,
     _docs,
     _health,
 ]
-CHEAP = {"workspace", "projects", "agent-files", "hook", "mcp", "docs"}  # all but the doctor
+CHEAP = {
+    "workspace",
+    "projects",
+    "agent-files",
+    "hook",
+    "mcp",
+    "modes",
+    "docs",
+}  # all but the doctor
 
 
 def setup_steps(ws: Workspace, *, cheap: bool = False) -> list[Step]:

@@ -38,6 +38,9 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     ):
         one = sub.add_parser(name, parents=parents, help=text)
         one.add_argument("id", help="the mode id")
+    sub.add_parser(
+        "none", parents=parents, help="do not generate mode commands here (settles the setup step)"
+    )
     sync = sub.add_parser(
         "sync", parents=parents, help="generate the Claude Code commands and the AGENTS.md section"
     )
@@ -69,6 +72,11 @@ def run(args: argparse.Namespace, root: Path, project: Path) -> int:
     elif command == "reject":
         modes.reject(root, args.id)
         print(f"set aside the draft {args.id} (kept in .keel/modes/.drafts/.rejected/)")
+    elif command == "none":
+        marker = modes.modes_dir(root) / modes.NONE_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("No generated mode commands in this project.\n", encoding="utf-8")
+        print("noted: Keel will not ask about generating mode commands again")
     elif command == "sync":
         return _sync(root, project, write=args.write)
     else:  # pragma: no cover - argparse limits the choices

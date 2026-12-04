@@ -43,6 +43,7 @@ MAX_RULES = 10
 MAX_CONTEXT = 10
 MCP_SERVER = "keel"  # the name Claude Code shows MCP tools under: mcp__<server>__<tool>
 NATIVE_WRITE_TOOLS = ("Edit", "Write", "NotebookEdit")
+NONE_MARKER = ".none"  # a person chose not to generate mode outputs: the setup step is settled
 SECTION_BEGIN = "<!-- keel-modes:begin -->"
 SECTION_END = "<!-- keel-modes:end -->"
 

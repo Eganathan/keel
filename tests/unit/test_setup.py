@@ -32,7 +32,7 @@ def test_a_fresh_hub_lists_what_is_left(hub: Workspace) -> None:
     status = setup_status(hub)
     found = steps(hub)
     assert [s["id"] for s in status["steps"]] == [
-        "workspace", "projects", "agent-files", "hook", "mcp", "docs", "health"
+        "workspace", "projects", "agent-files", "hook", "mcp", "modes", "docs", "health"
     ]  # fmt: skip
     assert found["workspace"]["state"] == "done"
     assert found["projects"]["state"] == "decide" and found["projects"]["default"] == "all"
@@ -112,7 +112,7 @@ def test_setup_command_shows_the_checklist_and_sets_the_mode(
 
 
 def test_every_step_is_data_a_new_feature_adds_one_function() -> None:
-    assert len(STEPS) == 7 and all(callable(s) for s in STEPS)
+    assert len(STEPS) == 8 and all(callable(s) for s in STEPS)
 
 
 def test_setup_and_the_mcp_registration_work_before_a_workspace_exists(
@@ -128,3 +128,16 @@ def test_setup_and_the_mcp_registration_work_before_a_workspace_exists(
     assert main(["init-agent", "--write", "mcp"]) == 0
     assert '"mcp"' in (tmp_path / ".mcp.json").read_text() and not (tmp_path / ".keel").exists()
     assert main(["setup", "--mode", "auto"]) == 1  # a mode needs a workspace
+
+
+def test_the_modes_step_is_a_decision_until_modes_are_generated_or_declined(hub: Workspace) -> None:
+    assert steps(hub)["modes"]["state"] == "decide"
+    assert steps(hub)["modes"]["default"] == "generate"
+    assert main(["modes", "sync", "--write", "--workspace", str(hub.root)]) == 0
+    assert steps(hub)["modes"]["state"] == "done"
+
+
+def test_declining_modes_settles_the_step_and_writes_no_command(hub: Workspace) -> None:
+    assert main(["modes", "none", "--workspace", str(hub.root)]) == 0
+    assert steps(hub)["modes"]["state"] == "done"
+    assert not (hub.root.parent / ".claude" / "commands").exists()
