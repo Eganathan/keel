@@ -6,7 +6,7 @@ One standard place for what a project tracks (todos, root-cause analyses, releas
 
 Why bother: without it, an agent starts every session knowing nothing about your backlog, your release state or where your docs are. With it, the agent asks the workspace, and the rules you set (a todo cannot be tested until it has a changelog entry) apply to the agent as much as to you.
 
-**Status: alpha (0.1.0a3), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Also: actions (saved scripts and listeners you approve), `confirm` and hooks on Keel events. Not yet: hooks for Claude Code events, inbound messages, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
+**Status: alpha (0.1.0a4), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Also: actions (saved scripts and listeners you approve), `confirm` and hooks on Keel events. Telegram for Claude Code (notify and reply, set up once for every project) and a size-capped log (`keel log`). Not yet: other Claude Code hooks, inbound messages beyond Telegram, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
 
 ## The web UI
 
@@ -121,6 +121,42 @@ The reading is the agent's job. With the session hook installed, the briefing sa
 3. registers each file as a docs item with the paths it `watches`, and calls `mark_verified`, which records the commit it is true as of.
 
 From then on the briefing flags a doc as stale when a commit touched one of its watched paths after that commit, and the agent refreshes it from the git history and verifies it again. Nothing in a project's own source is ever changed. Workspaces made before this feature get the new docs fields with `keel preset tracker`.
+
+## Hear from Claude Code on Telegram, once for every project
+
+Set this up once for your machine and every project, new ones included, uses it. When Claude Code stops, needs you or hits an
+error, a short message arrives on your phone, and a reply continues the same session.
+
+```sh
+export KEEL_TELEGRAM_TOKEN=...        # your own bot's token, from @BotFather (or save it in the keychain)
+# send your bot any message once, so Keel can find your chat
+keel extensions add telegram --token-env KEEL_TELEGRAM_TOKEN
+```
+
+That checks the bot, finds your chat, sends a test message and adds three hooks (`Stop`, `Notification`, `StopFailure`) to your own
+`~/.claude/settings.json` (a backup is kept; your other hooks are untouched). Open `/hooks` in Claude Code once, or restart it.
+
+- **What you get:** `✅ hub/main · 17:42` with "Done." (or `--detail full` for Claude's last reply, `❓` when it ended on a question).
+- **Replying:** after a stop the hook waits (up to 30 minutes, `--listen-minutes`) for your reply and hands it to Claude as its
+  next instruction. A reply sent when nothing is waiting is kept in that project's inbox until its next stop.
+- **It never holds your session hostage.** It waits only while you are away from the keyboard (`--listen-when always` waits after
+  every stop), stops waiting the moment you touch the keyboard or mouse, does not wait while background agents or commands of that
+  session are still running (a waiting hook would hold their reports back), ends on Esc, and has a hard time limit that ends
+  before Claude Code would kill it. On a system that cannot tell whether you are there (anything but macOS) it treats you as away.
+- **Which project:** every message names its project. A reply to a message goes to that message's project; `@hub do the docs` goes
+  to `hub`; a plain message goes to the one project waiting (or the last one that pinged you), and if several are waiting Keel asks
+  which. Only messages from your own chat are read.
+- **When something looks stuck:** `keel log` shows what Keel recorded, newest last (`--level warn` for trouble only). The hook
+  writes a line for each step: the stop, the ping, why it did or did not wait, a reply delivered, an error. The log is about
+  20 KB: new lines push the oldest out. It holds facts, never your messages, tokens or file contents. `keel doctor` mentions
+  errors from the last day.
+- **Per project:** `keel extensions off telegram --here` mutes one project; `keel extensions pause` stops everything on the machine;
+  `keel extensions remove telegram` takes the hooks out again.
+- **Privacy:** the token is only ever a reference (`env:NAME` or `keychain:NAME`). Telegram bot chats are not end to end encrypted:
+  keep `status` unless you are happy with Claude's replies passing through Telegram. A failing hook never stops Claude Code; it
+  writes to `~/.config/keel/telegram.log`.
+- **One poller per bot:** a bot's messages can only be read by one program at a time, so switch off any other Telegram listener that
+  uses the same bot (or give Keel its own bot).
 
 ## Send messages: Telegram, Cliq and email
 

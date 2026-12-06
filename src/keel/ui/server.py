@@ -9,6 +9,7 @@ MCP server, as client `ui`, so the same rules, masking and audit apply.
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import os
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__, quicklinks, secret_status
+from keel import __version__, logbook, quicklinks, secret_status
 from keel.agents import plan_agent_files, write_plans
 from keel.briefing import project_counts
 from keel.connector_checks import (
@@ -1024,6 +1025,14 @@ class Handler(BaseHTTPRequestHandler):
         except KeelError as error:
             self._json(_status_of(error), {"error": str(error), "code": _code_of(error)})
         except Exception as error:  # a bug: say so, without details
+            with contextlib.suppress(Exception):
+                folder = self.server.state.folder  # type: ignore[attr-defined]
+                logbook.workspace_log(folder).error(
+                    "ui",
+                    "request failed unexpectedly",
+                    path=self.path.split("?")[0],
+                    type=type(error).__name__,
+                )
             self._json(500, {"error": f"unexpected error ({type(error).__name__})"})
 
 

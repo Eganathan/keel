@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from keel import frontmatter
+from keel import frontmatter, logbook
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.spec import validate
 from keel.stamp import read_stamp, stamp
@@ -472,6 +472,15 @@ def run(
         result = RunResult(False, None, f"could not start: {error.strerror or error}", None)
     result.duration_ms = round((time.perf_counter() - started) * 1000)
     result.action = action_id
+    if record and not result.ok:
+        logbook.workspace_log(root).warn(
+            "actions",
+            "action failed",
+            id=action_id,
+            ms=result.duration_ms,
+            exit=result.exit_code,
+            error=(result.error or "")[:120],
+        )
     if record:  # a check's test runs are not uses
         _count(root, action_id, result.ok)
         Audit(root / "local" / "audit.jsonl").record(

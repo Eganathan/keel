@@ -85,6 +85,24 @@ class FakeTelegram:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.replies: dict[str, tuple[int, dict[str, Any]]] = {}
+        self.updates: list[dict[str, Any]] = []  # what getUpdates hands out, by update_id
+        self.next_message_id = 100
+
+    def say(self, text: str, *, chat: int = 42, reply_to: int | None = None) -> None:
+        """A message from a person to the bot, as it would arrive."""
+        number = len(self.updates) + 1
+        message: dict[str, Any] = {
+            "message_id": 1000 + number,
+            "chat": {"id": chat, "type": "private"},
+            "text": text,
+            "date": 1_700_000_000 + number,
+        }
+        if reply_to is not None:
+            message["reply_to_message"] = {"message_id": reply_to}
+        self.updates.append({"update_id": number, "message": message})
+
+    def sent(self, method: str = "sendMessage") -> list[dict[str, Any]]:
+        return [payload for name, payload in self.calls if name == method]
 
     def reply(self, method: str, status: int, document: dict[str, Any]) -> None:
         self.replies[method] = (status, document)
@@ -99,7 +117,23 @@ def start_fake_telegram() -> tuple[FakeTelegram, str, Callable[[], None]]:
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             method = self.path.rsplit("/", 1)[-1]
             state.calls.append((method, json.loads(body or b"{}")))
-            status, document = state.replies.get(method, (200, {"ok": True, "result": {}}))
+            payload = state.calls[-1][1]
+            if method == "getUpdates" and method not in state.replies:
+                start = int(payload.get("offset", 0))
+                found = [u for u in state.updates if u["update_id"] >= start]
+                status, document = 200, {"ok": True, "result": found}
+            elif (
+                method == "sendMessage"
+                and method not in state.replies
+                and state.updates is not None
+            ):
+                state.next_message_id += 1
+                status, document = (
+                    200,
+                    {"ok": True, "result": {"message_id": state.next_message_id}},
+                )
+            else:
+                status, document = state.replies.get(method, (200, {"ok": True, "result": {}}))
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

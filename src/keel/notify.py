@@ -1,0 +1,722 @@
+"""Telegram for Claude Code, set up once for the machine.
+
+When Claude Code stops, needs you, or fails, a small message goes to your Telegram chat. A reply continues the same
+session: the Stop hook waits for it and hands it back to Claude as the next instruction. Everything lives in the user's
+own folder (`~/.config/keel/`, or `$KEEL_HOME`), not in a project, so a new project needs no setup, and the hook works in
+a folder that has no Keel workspace at all.
+
+Several projects can wait at once, so a message must reach only the one it is meant for:
+
+- a reply to a ping goes to the project that sent that ping;
+- `@project text` goes to that project;
+- an unaddressed message goes to the one project waiting, or (none waiting) to the last project that pinged, and when
+  several wait it asks which, and delivers to none;
+- a message for a project with no session waiting is kept in its inbox and handed over at that project's next stop.
+
+Only messages from the configured chat are read; any other chat's are dropped. The token is a reference (`env:NAME` or
+`keychain:NAME`), never stored here. The hook never raises: a failure goes to `telegram.log` and Claude carries on.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from keel import logbook
+from keel.connector_checks import _telegram_problem
+from keel.connectors import SendError, _check_url, split_text, tls_context
+from keel.errors import KeelError, ValidationError
+from keel.secrets import SecretRef, resolve
+
+try:  # one poller at a time; without fcntl (Windows) the sessions simply do not share polling
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
+
+CONFIG = "telegram.json"
+STATE = "telegram"
+LOG = "telegram.log"
+HOOK_MARK = "hook claude"
+EVENTS = ("Stop", "Notification", "StopFailure")
+MAX_SENT = 500
+MAX_REPLY = 3500
+LONG_POLL = (
+    5  # seconds one getUpdates may wait: short, so a person coming back is noticed within seconds
+)
+BACKGROUND_SECONDS = (
+    60  # a task output written this recently means background work is still running
+)
+API_TIMEOUT = 8  # a ping must not hold Claude up
+TEMP_ROOTS = [Path(tempfile.gettempdir()), Path("/tmp"), Path("/private/tmp")]
+
+
+def user_dir() -> Path:
+    """The machine-wide Keel folder: `$KEEL_HOME`, or `~/.config/keel`."""
+    configured = os.environ.get("KEEL_HOME")
+    return Path(configured) if configured else Path.home() / ".config" / "keel"
+
+
+def claude_settings_path() -> Path:
+    """The user's own Claude Code settings file (`$KEEL_CLAUDE_SETTINGS` overrides it, for tests)."""
+    configured = os.environ.get("KEEL_CLAUDE_SETTINGS")
+    return Path(configured) if configured else Path.home() / ".claude" / "settings.json"
+
+
+# -- configuration -----------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Config:
+    token_ref: str
+    chat_id: str
+    api_base: str | None = None
+    detail: str = "status"  # status: only that it finished; full: the last reply too
+    listen_minutes: int = 30  # how long a stop waits for a reply (0: do not wait)
+    muted: list[str] = field(default_factory=list)  # project folders that stay silent
+    listen_when: str = (
+        "away"  # away: wait for a reply only while nobody is at the keyboard; always: every stop
+    )
+    away_seconds: int = 90  # no keyboard or mouse for this long counts as away
+
+
+def _write(path: Path, text: str, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.chmod(mode)
+    temporary.replace(path)
+
+
+def _read_json(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def save_config(home: Path, config: Config) -> None:
+    SecretRef.parse(config.token_ref)  # a reference, or it is refused
+    if config.detail not in {"status", "full"}:
+        raise ValidationError("detail is status or full")
+    if config.listen_when not in {"away", "always"}:
+        raise ValidationError("listen_when is away or always")
+    document = {k: v for k, v in asdict(config).items() if v not in (None, [])}
+    _write(home / CONFIG, json.dumps(document, indent=2) + "\n")
+
+
+def load_config(home: Path) -> Config | None:
+    document = _read_json(home / CONFIG, None)
+    if not isinstance(document, dict) or "token_ref" not in document or "chat_id" not in document:
+        return None
+    known = {k: v for k, v in document.items() if k in Config.__dataclass_fields__}
+    return Config(**known)
+
+
+def set_muted(home: Path, folder: str, muted: bool) -> None:
+    config = load_config(home)
+    if config is None:
+        raise ValidationError("Telegram is not set up: keel extensions add telegram")
+    path = str(Path(folder).resolve())
+    others = [m for m in config.muted if m != path]
+    config.muted = [*others, path] if muted else others
+    save_config(home, config)
+
+
+def set_paused(home: Path, paused: bool) -> None:
+    flag = home / STATE / "paused"
+    if paused:
+        _write(flag, "paused\n")
+    else:
+        flag.unlink(missing_ok=True)
+
+
+def is_paused(home: Path) -> bool:
+    return (home / STATE / "paused").exists()
+
+
+def note(home: Path, level: str, what: str, **facts: object) -> None:
+    """One line in the log (see `keel.logbook`): facts only, never message text. Never raises."""
+    getattr(logbook.Log(home / "keel.log"), level)("telegram", what, **facts)
+
+
+def idle_seconds() -> float | None:
+    """Seconds since the last keyboard or mouse input, or None when this system cannot say (then a person is treated
+    as away, because waiting is what was asked for)."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.run(  # noqa: S603, S607 - fixed arguments
+            ["ioreg", "-c", "IOHIDSystem"], capture_output=True, timeout=3, check=False
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(rb'"HIDIdleTime"\s*=\s*(\d+)', out)
+    return int(found.group(1)) / 1e9 if found else None
+
+
+def person_is_here(config: Config) -> bool:
+    if config.listen_when == "always":
+        return False
+    idle = idle_seconds()
+    return idle is not None and idle < config.away_seconds
+
+
+def background_active(payload: dict[str, Any]) -> bool:
+    """Whether this session has background agents or commands still running (a task output file written in the last
+    minute). A Stop hook that waits holds back their reports, which then only arrive after pressing Esc."""
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not session:
+        return False
+    newest = 0.0
+    for base in TEMP_ROOTS:
+        try:
+            for path in base.glob(f"claude-*/*/{session}/tasks/*.output"):
+                newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            continue
+    return newest > 0 and time.time() - newest < BACKGROUND_SECONDS
+
+
+def hook_budget_seconds(config: Config) -> int:
+    """How long one hook run may take in all. Claude Code kills a hook at `listen_minutes * 60 + 60`; this ends first."""
+    return config.listen_minutes * 60 + 30 if config.listen_minutes > 0 else 25
+
+
+# -- Telegram --------------------------------------------------------------------------------------------------------
+
+
+class Api:
+    """The few Bot API calls the hook needs. A failure is a SendError whose text holds no token."""
+
+    def __init__(self, config: Config, token: str) -> None:
+        self.base = (config.api_base or "https://api.telegram.org").rstrip("/")
+        self.token = token
+
+    @staticmethod
+    def _problem(method: str, code: int) -> str:
+        if method == "getUpdates" and code == 409:
+            return (
+                "another program is reading this bot's messages (another listener, or a webhook is set): "
+                "stop it, or give Keel its own bot"
+            )
+        return _telegram_problem(code)
+
+    def call(self, method: str, payload: dict[str, Any], timeout: float = 15) -> Any:
+        url = f"{self.base}/bot{self.token}/{method}"
+        _check_url(url)
+        request = urllib.request.Request(  # noqa: S310 - the scheme was checked above
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=timeout, context=tls_context()
+            ) as response:  # noqa: S310
+                document = json.loads(response.read(2_000_000) or b"{}")
+        except urllib.error.HTTPError as error:
+            raise SendError(self._problem(method, error.code)) from None
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            raise SendError("Telegram could not be reached from this machine") from None
+        if not document.get("ok"):
+            raise SendError(self._problem(method, int(document.get("error_code", 0))))
+        return document.get("result")
+
+
+def open_api(config: Config) -> Api:
+    return Api(config, resolve(SecretRef.parse(config.token_ref)))
+
+
+def slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "project"
+
+
+def project_of(cwd: str) -> str:
+    """The project's name: the folder that holds its `.keel` (looking upward), else the folder itself."""
+    start = Path(cwd).resolve()
+    for folder in (start, *start.parents):
+        if (folder / ".keel" / "keel.config.json").is_file():
+            return folder.name
+    return start.name
+
+
+def branch_of(cwd: str) -> str | None:
+    try:
+        done = subprocess.run(  # noqa: S603, S607 - fixed arguments
+            ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name = done.stdout.strip()
+    return name if done.returncode == 0 and name and name != "HEAD" else None
+
+
+# -- state: what was sent, what is waiting, what is queued ---------------------------------------------------------------
+
+
+def _state(home: Path, *parts: str) -> Path:
+    return home.joinpath(STATE, *parts)
+
+
+def _remember_sent(home: Path, ids: list[int], key: str) -> None:
+    sent = _read_json(_state(home, "sent.json"), {})
+    for message_id in ids:
+        sent[str(message_id)] = key
+    sent = dict(list(sent.items())[-MAX_SENT:])
+    _write(_state(home, "sent.json"), json.dumps(sent))
+    _write(_state(home, "last.json"), json.dumps({"key": key}))
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError, ValueError):
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def register_waiting(home: Path, key: str, minutes: float) -> None:
+    until = time.time() + minutes * 60 + 30
+    _write(_state(home, "waiting", f"{key}.json"), json.dumps({"pid": os.getpid(), "until": until}))
+
+
+def unregister_waiting(home: Path, key: str) -> None:
+    _state(home, "waiting", f"{key}.json").unlink(missing_ok=True)
+
+
+def waiting_projects(home: Path) -> list[str]:
+    """The projects with a live session waiting for a reply, by name."""
+    found = []
+    folder = _state(home, "waiting")
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        entry = _read_json(path, {})
+        if (
+            isinstance(entry, dict)
+            and float(entry.get("until", 0)) > time.time()
+            and _alive(int(entry.get("pid", 0)))
+        ):
+            found.append(path.stem)
+    return found
+
+
+def _queue(home: Path, key: str, text: str) -> None:
+    path = _state(home, "inbox", f"{key}.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"text": text, "at": time.time()}) + "\n")
+
+
+def take_inbox(home: Path, key: str) -> list[str]:
+    """What was said to a project while no session of it was waiting, once each."""
+    path = _state(home, "inbox", f"{key}.jsonl")
+    if not path.is_file():
+        return []
+    taken = path.with_suffix(f".{os.getpid()}.taken")
+    try:
+        path.replace(
+            taken
+        )  # whoever renames it first owns it: two sessions cannot both receive a message
+    except OSError:
+        return []
+    texts = []
+    for line in taken.read_text(encoding="utf-8").splitlines():
+        entry = _read_json_text(line)
+        if isinstance(entry, dict) and isinstance(entry.get("text"), str):
+            texts.append(entry["text"])
+    taken.unlink(missing_ok=True)
+    return texts
+
+
+def _read_json_text(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+# -- sending -----------------------------------------------------------------------------------------------------------
+
+
+def send(
+    config: Config, home: Path, key: str | None, text: str, api: Api | None = None
+) -> list[int]:
+    """Send `text` to the chat (split if long). Remembers each message id as `key`'s, so a reply to it finds `key`."""
+    api = api or open_api(config)
+    ids: list[int] = []
+    for piece in split_text(text):
+        sent = api.call(
+            "sendMessage", {"chat_id": config.chat_id, "text": piece}, timeout=API_TIMEOUT
+        )
+        if isinstance(sent, dict) and "message_id" in sent:
+            ids.append(int(sent["message_id"]))
+    if key is not None and ids:
+        _remember_sent(home, ids, key)
+    return ids
+
+
+# -- receiving and routing --------------------------------------------------------------------------------------------
+
+
+def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None:
+    message = update.get("message")
+    if (
+        not isinstance(message, dict)
+        or str((message.get("chat") or {}).get("id")) != config.chat_id
+    ):
+        return  # another chat's message is nobody's business
+    text = str(message.get("text") or "").strip()
+    if not text:
+        return
+    sent = _read_json(_state(home, "sent.json"), {})
+    replied = (message.get("reply_to_message") or {}).get("message_id")
+    if replied is not None and str(replied) in sent:
+        _queue(home, sent[str(replied)], text)
+        return
+    named = re.match(r"^@([A-Za-z0-9._-]+)\s+(.*)$", text, re.S)
+    if named:
+        _queue(home, slug(named.group(1)), named.group(2).strip())
+        return
+    waiting = waiting_projects(home)
+    if len(waiting) == 1:
+        _queue(home, waiting[0], text)
+    elif len(waiting) > 1:
+        names = ", ".join(f"@{w}" for w in waiting)
+        send(
+            config,
+            home,
+            None,
+            f"Several sessions are waiting ({names}). Start your message with the project, "
+            "for example @" + waiting[0] + " and then the instruction, or reply to its message.",
+            api,
+        )
+    else:
+        last = _read_json(_state(home, "last.json"), {}).get("key")
+        if last:
+            _queue(home, last, text)
+
+
+@contextlib.contextmanager
+def _poll_lock(home: Path) -> Iterator[bool]:
+    """True for the one process that may poll Telegram now (two pollers would steal each other's updates)."""
+    if fcntl is None:  # pragma: no cover
+        yield True
+        return
+    path = _state(home, "poll.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = None) -> bool:
+    """Read new messages and file each in the right project's inbox. Returns False when another process is polling."""
+    with _poll_lock(home) as mine:
+        if not mine:
+            return False
+        api = api or open_api(config)
+        offset = int(_read_json(_state(home, "offset.json"), {}).get("offset", 0))
+        updates = (
+            api.call(
+                "getUpdates",
+                {"offset": offset, "timeout": timeout, "allowed_updates": ["message"]},
+                timeout=timeout + 10,
+            )
+            or []
+        )
+        for update in updates:
+            _route(config, home, api, update)
+            offset = max(offset, int(update.get("update_id", 0)) + 1)
+            _write(
+                _state(home, "offset.json"), json.dumps({"offset": offset})
+            )  # after each: a crash never repeats one
+        return True
+
+
+def wait_for_reply(
+    config: Config, home: Path, key: str, minutes: float, tick: float = 1.0, api: Api | None = None
+) -> tuple[list[str], str]:
+    """Wait up to `minutes` for something said to project `key`. Returns the texts and why it stopped: `reply`,
+    `timeout`, or `back` (a person returned to the keyboard, so the session is theirs again). Registers as waiting so an
+    unaddressed message can find this session, and always unregisters, even when interrupted."""
+    api = api or open_api(config)
+    deadline = time.time() + minutes * 60
+    register_waiting(home, key, minutes)
+    try:
+        while True:
+            texts = take_inbox(home, key)
+            if texts:
+                return texts, "reply"
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return [], "timeout"
+            if person_is_here(config):
+                return [], "back"
+            polled = poll_once(
+                config,
+                home,
+                timeout=min(LONG_POLL, max(0, int(remaining))) if tick >= 1 else 0,
+                api=api,
+            )
+            texts = take_inbox(home, key)
+            if texts:
+                return texts, "reply"
+            if not polled or tick < 1:
+                time.sleep(min(tick, max(0.0, remaining)))
+    finally:
+        unregister_waiting(home, key)
+
+
+# -- the hook ----------------------------------------------------------------------------------------------------------
+
+
+def last_reply(payload: dict[str, Any]) -> str:
+    """Claude's last message: given by the hook, or read from the end of the transcript."""
+    given = payload.get("last_assistant_message")
+    if isinstance(given, str) and given.strip():
+        return given.strip()
+    path = payload.get("transcript_path")
+    if not isinstance(path, str):
+        return ""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        entry = _read_json_text(line)
+        message = entry.get("message") if isinstance(entry, dict) else None
+        if (
+            isinstance(entry, dict)
+            and entry.get("type") == "assistant"
+            and isinstance(message, dict)
+        ):
+            content = message.get("content")
+            if isinstance(content, str):
+                return content.strip()
+            parts = [
+                b.get("text", "")
+                for b in content or []
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            if any(p.strip() for p in parts):
+                return "\n".join(p.strip() for p in parts if p.strip())
+    return ""
+
+
+def _header(icon: str, cwd: str) -> str:
+    where = project_of(cwd)
+    branch = branch_of(cwd)
+    when = datetime.datetime.now().strftime("%H:%M")
+    return f"{icon} {where}" + (f"/{branch}" if branch else "") + f" · {when}"
+
+
+def _ping(config: Config, home: Path, payload: dict[str, Any], api: Api) -> str:
+    cwd = str(payload.get("cwd") or os.getcwd())
+    key = slug(project_of(cwd))
+    event = payload.get("hook_event_name")
+    if event == "Notification":
+        text = _header("⏸", cwd) + "\n\n" + (str(payload.get("message") or "needs you"))
+    elif event == "StopFailure":
+        text = _header("⚠️", cwd) + "\n\nThe turn ended on an error."
+    else:
+        reply = last_reply(payload)
+        icon = "❓" if reply.rstrip().endswith("?") else "✅"
+        text = _header(icon, cwd) + (
+            f"\n\n{reply[:MAX_REPLY]}" if config.detail == "full" and reply else "\n\nDone."
+        )
+    send(config, home, key, text, api)
+    return key
+
+
+def _block(texts: list[str], key: str) -> dict[str, Any]:
+    said = "\n\n".join(texts)
+    return {
+        "decision": "block",
+        "reason": f"The user replied from Telegram (project {key}). Treat this as their next instruction:\n\n{said}",
+    }
+
+
+def handle(
+    payload: dict[str, Any],
+    home: Path | None = None,
+    *,
+    tick: float = 1.0,
+    wait_minutes: float | None = None,
+) -> dict[str, Any] | None:
+    """Run one Claude Code hook event. Returns what to print for Claude Code (or None), and never raises."""
+    home = home or user_dir()
+    event = str(payload.get("hook_event_name"))
+    started = time.time()
+    try:
+        config = load_config(home)
+        cwd = str(payload.get("cwd") or os.getcwd())
+        if (
+            config is None
+            or is_paused(home)
+            or str(Path(cwd).resolve()) in config.muted
+            or event not in EVENTS
+        ):
+            return None
+        key = slug(project_of(cwd))
+        note(
+            home,
+            "info",
+            f"hook {event}",
+            project=key,
+            session=str(payload.get("session_id", ""))[:8],
+        )
+        api = open_api(config)
+        _ping(config, home, payload, api)
+        note(home, "info", "ping sent", project=key, ms=round((time.time() - started) * 1000))
+        if event != "Stop":
+            return None
+        with contextlib.suppress(KeelError):
+            poll_once(
+                config, home, timeout=0, api=api
+            )  # route what arrived while nobody was waiting
+        queued = take_inbox(home, key)
+        if queued:
+            note(home, "info", "reply delivered", project=key, source="inbox", messages=len(queued))
+            _acknowledge(config, home, key, api)
+            return _block(queued, key)
+        minutes = config.listen_minutes if wait_minutes is None else wait_minutes
+        if minutes <= 0:
+            return None
+        if background_active(payload):
+            note(home, "info", "not waiting", project=key, why="background work is running")
+            return None
+        if person_is_here(config):
+            note(
+                home,
+                "info",
+                "not waiting",
+                project=key,
+                why="you are at the keyboard",
+                idle=idle_seconds(),
+            )
+            return None
+        note(home, "info", "waiting for a reply", project=key, minutes=minutes)
+        texts, outcome = wait_for_reply(config, home, key, minutes, tick=tick, api=api)
+        if outcome == "back":
+            note(home, "info", "you came back, stopped waiting", project=key)
+        elif outcome == "timeout":
+            note(home, "info", "no reply in time", project=key)
+        if texts:
+            note(
+                home,
+                "info",
+                "reply delivered",
+                project=key,
+                source="live",
+                messages=len(texts),
+                ms=round((time.time() - started) * 1000),
+            )
+            _acknowledge(config, home, key, api)
+            return _block(texts, key)
+    except (KeelError, OSError, ValueError) as error:  # a failing notifier must never stop Claude
+        note(home, "error", f"{event} failed", error=str(error))
+    return None
+
+
+def _acknowledge(config: Config, home: Path, key: str, api: Api) -> None:
+    with contextlib.suppress(KeelError):
+        send(config, home, key, f"📨 passed on to {key}", api)
+
+
+# -- Claude Code settings -------------------------------------------------------------------------------------------------
+
+
+def _is_ours(command: Any) -> bool:
+    return isinstance(command, str) and command.rstrip().endswith(" " + HOOK_MARK)
+
+
+def _settings(existing: str) -> dict[str, Any]:
+    try:
+        settings: Any = json.loads(existing) if existing.strip() else {}
+    except json.JSONDecodeError as error:
+        raise ValueError("settings.json is not valid JSON; fix it by hand first") from error
+    if not isinstance(settings, dict):
+        raise ValueError("settings.json is not a JSON object; fix it by hand first")
+    return settings
+
+
+def install_hooks(existing: str, keel: str, listen_minutes: int) -> str:
+    """The Claude Code settings text with Keel's three notify hooks added once, beside the user's own. Anything it does
+    not understand is refused (ValueError), never overwritten."""
+    settings = _settings(existing)
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(
+            "settings.json has a hooks entry that is not an object; fix it by hand first"
+        )
+    command = f"{keel} {HOOK_MARK}"
+    for event in EVENTS:
+        groups = hooks.setdefault(event, [])
+        if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
+            raise ValueError(f"settings.json has a {event} entry that is not a list of groups")
+        if any(
+            _is_ours(h.get("command"))
+            for g in groups
+            for h in g.get("hooks", [])
+            if isinstance(h, dict)
+        ):
+            continue
+        timeout = listen_minutes * 60 + 60 if event == "Stop" else 20
+        groups.append({"hooks": [{"type": "command", "command": command, "timeout": timeout}]})
+    return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+def remove_hooks(existing: str) -> str:
+    """The settings text without Keel's notify hooks; the user's own entries stay."""
+    settings = _settings(existing)
+    hooks = settings.get("hooks")
+    if isinstance(hooks, dict):
+        for event in list(hooks):
+            groups = hooks[event]
+            if not isinstance(groups, list):
+                continue
+            kept = []
+            for group in groups:
+                if not isinstance(group, dict):
+                    kept.append(group)
+                    continue
+                inner = [
+                    h
+                    for h in group.get("hooks", [])
+                    if not (isinstance(h, dict) and _is_ours(h.get("command")))
+                ]
+                if inner:
+                    kept.append({**group, "hooks": inner})
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
+        if not hooks:
+            del settings["hooks"]
+    return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"

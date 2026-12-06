@@ -16,6 +16,7 @@ import json
 import os
 import shlex
 import time
+import traceback
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -24,7 +25,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import actions, feedback, modes
+from keel import actions, feedback, logbook, modes
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -85,6 +86,12 @@ from keel.workflow import Workflow
 LIST_LIMIT = 50
 LIST_MAX = 100
 SEARCH_LIMIT = 50
+
+
+def _where(error: BaseException) -> str:
+    """The file and line an error came from, for the log: a place, never a value."""
+    frames = traceback.extract_tb(error.__traceback__)
+    return f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "?"
 
 
 class ToolError(KeelError):
@@ -286,6 +293,13 @@ class Toolbox:
             raise self._scrubbed_error(error) from error
         except Exception as error:  # a bug, not a user mistake: say so without exposing details
             self._record(spec, args, ok=False)
+            logbook.workspace_log(self.workspace.root).error(
+                "tools",
+                "tool failed unexpectedly",
+                tool=name,
+                type=type(error).__name__,
+                at=_where(error),
+            )
             raise ToolError(
                 f"{name} failed unexpectedly ({type(error).__name__})", code="internal"
             ) from error

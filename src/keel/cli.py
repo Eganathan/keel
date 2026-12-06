@@ -15,7 +15,16 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from keel import __version__, actions_cli, feedback, modes_cli, quicklinks, secret_status
+from keel import (
+    __version__,
+    actions_cli,
+    extensions_cli,
+    feedback,
+    log_cli,
+    modes_cli,
+    quicklinks,
+    secret_status,
+)
 from keel import modes as modes_mod
 from keel.agents import (
     agents_md_block,
@@ -746,6 +755,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     modes_cli.register(commands, [common, readable])
     actions_cli.register(commands, [common, readable])
+    extensions_cli.register(commands, [common, readable])
+    log_cli.register(commands, [common, readable])
 
     ui = commands.add_parser(
         "ui",
@@ -2068,6 +2079,11 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "upgrade": _cmd_upgrade,
     "modes": _cmd_modes,
     "actions": _cmd_actions,
+    "extensions": lambda args: extensions_cli.run(args),
+    "hook": lambda args: extensions_cli.run_hook(args),
+    "log": lambda args: log_cli.run(
+        args, log_cli.workspace_or_none(lambda: _workspace_folder(args.workspace))
+    ),
     "run": _cmd_actions,
     "batch": _cmd_batch,
 }

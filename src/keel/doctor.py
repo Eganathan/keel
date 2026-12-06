@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import actions
+from keel import actions, logbook
 from keel.assets import asset_problems
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
@@ -392,4 +392,16 @@ def diagnose(
         pass
     for issue in actions.problems(path):
         run.report.findings.append(Finding("warning", issue.code, issue.where, issue.message))
+    recent = logbook.workspace_log(path).count(
+        level="error", since_hours=24
+    ) + logbook.user_log().count(level="error", since_hours=24)
+    if recent:
+        run.report.findings.append(
+            Finding(
+                "warning",
+                "log-errors",
+                "keel.log",
+                f"{recent} error{'s' if recent != 1 else ''} logged in the last day: keel log --level error",
+            )
+        )
     return run.report
