@@ -96,3 +96,31 @@ def test_an_upgraded_workspace_opens_and_is_healthy(old: Path) -> None:
     ws = Workspace.open(old)
     assert sum(len(ws.list_items(c.id)) for c in ws.list_collections()) > 0
     assert diagnose(old).errors == 0
+
+
+A3 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a3"
+
+
+def test_a_workspace_made_by_the_first_frozen_release_is_current_and_healthy(
+    tmp_path: Path,
+) -> None:
+    """The a3 fixture was made by 0.1.0a3, the first release of format 1. Every later Keel must open it as it is."""
+    shutil.copytree(A3, tmp_path / "p")
+    root = tmp_path / "p" / ".keel"
+    assert workspace_format(root) == 1 and pending(root) == []
+    before = documents(root)
+    upgrade(root)  # nothing to do: it must not touch a current workspace
+    assert documents(root) == before
+    report = diagnose(root).to_document()
+    assert report["errors"] == 0, report
+    assert [i.id for i in Workspace.open(root).list_items("todos")] == [
+        "add-login"
+    ]  # it opens and reads
+
+
+def test_the_example_actions_in_the_fixture_are_found_and_wait_for_approval(tmp_path: Path) -> None:
+    from keel import actions
+
+    shutil.copytree(A3, tmp_path / "p")
+    rows = actions.listing(tmp_path / "p" / ".keel")
+    assert {r.id: r.status for r in rows} == {"daily": "unapproved", "stacking-guard": "unapproved"}

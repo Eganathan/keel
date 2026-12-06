@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "id": "changelog",
+  "title": "Changelog",
+  "description": "What changed: one row per change, with its date, type, release and status.",
+  "view": "table",
+  "sensitive": false,
+  "fields": [
+    {
+      "name": "date",
+      "label": "Date",
+      "type": "date",
+      "required": false
+    },
+    {
+      "name": "type",
+      "label": "Type",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "project",
+      "label": "Project",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "version",
+      "label": "Version",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "entry",
+      "label": "Now entry",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "todo",
+      "label": "Backlog item",
+      "type": "text",
+      "required": false
+    },
+    {
+      "name": "plan",
+      "label": "Plan or analysis",
+      "type": "path",
+      "required": false
+    },
+    {
+      "name": "priority",
+      "label": "Priority",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "workflow": "changelog"
+}

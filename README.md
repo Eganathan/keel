@@ -4,7 +4,7 @@
 
 Keel keeps the todos, bugs, releases, docs and rules of all your projects in one hidden folder next to them. You use it from a web page or a terminal; your agent (Claude Code first, any MCP client works) uses the same data through tools. The agent starts every session already knowing what is in flight, follows the rules you set, and cannot do the risky things you have not allowed.
 
-> **Status: alpha (0.1.0a2), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is an early alpha: data formats may still change between alphas (`keel upgrade` brings a workspace forward and backs it up first), and some features are missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
+> **Status: alpha (0.1.0a3), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is an early alpha: data formats may still change between alphas (`keel upgrade` brings a workspace forward and backs it up first), and some features are missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
 
 ## A look at it
 
@@ -188,7 +188,7 @@ Everything, with options and examples, is in the [full guide](https://github.com
 
 ## What is not there yet
 
-- **Inbound messages** (replying in Telegram to drive a session), actions, and sprints with carry-over.
+- **Inbound messages** (replying in Telegram to drive a session), hooks for Claude Code events (planned for 0.1.0a4), and sprints.
 - **Editing a collection's fields from the web page** (creating one works).
 - **A session-start hook for agents other than Claude Code.** Others are told to call the briefing first, which is less reliable.
 - **A hosted, multi-user version** with a full audit trail. Keel is local first.
