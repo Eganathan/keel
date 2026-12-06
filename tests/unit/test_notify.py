@@ -465,3 +465,75 @@ def test_a_rejection_says_what_telegram_answered_and_the_shape_sent(
     with pytest.raises(Exception) as caught:
         notify.open_api(cfg, home).call("getMe", {})
     assert "Unauthorized" in str(caught.value) and TOKEN not in str(caught.value)
+
+
+# -- the time-tested niceties: duration, limit icon, reaction, and saying so when it stops listening ----------------------
+
+
+def transcript(tmp_path: Path, started_seconds_ago: int) -> str:
+    import datetime as dt
+
+    began = (dt.datetime.now(dt.UTC) - dt.timedelta(seconds=started_seconds_ago)).isoformat()
+    lines = [
+        {
+            "type": "user",
+            "timestamp": began,
+            "message": {"role": "user", "content": "please do the thing"},
+        },
+        {
+            "type": "assistant",
+            "timestamp": began,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+        },
+    ]
+    path = tmp_path / "turn.jsonl"
+    path.write_text("\n".join(json.dumps(x) for x in lines))
+    return str(path)
+
+
+def test_the_header_says_how_long_the_turn_took(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "hub"), transcript_path=transcript(tmp_path, 4 * 60 + 5)))
+    assert "· 4m ·" in fake[0].sent()[0]["text"]
+
+
+def test_a_limit_error_gets_its_own_icon(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = project(tmp_path, "hub")
+    quick(
+        home,
+        {"hook_event_name": "StopFailure", "cwd": cwd, "error": "rate limit reached, try later"},
+    )
+    assert "⏳" in fake[0].sent()[0]["text"] and "⚠️" not in fake[0].sent()[0]["text"]
+
+
+def test_a_delivered_reply_gets_the_eyes_reaction_on_the_persons_own_message(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    fake[0].say("please continue", reply_to=101)
+    out = quick(home, stop(project(tmp_path, "hub")), minutes=0.2)
+    assert out is not None
+    [reaction] = fake[0].sent("setMessageReaction")
+    assert reaction["chat_id"] == CHAT and reaction["message_id"] == 1001
+    assert reaction["reaction"] == [{"type": "emoji", "emoji": "👀"}]
+
+
+def test_giving_up_is_said_out_loud_and_says_what_happens_to_later_messages(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, listen_minutes=5)
+    assert quick(home, stop(project(tmp_path, "hub")), minutes=0.02) is None
+    last = fake[0].sent()[-1]["text"]
+    assert "stopped listening" in last and "hub" in last and "next stop" in last
+
+
+def test_coming_back_to_the_keyboard_does_not_send_a_giving_up_message(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_config(home, listen_minutes=5)
+    readings = iter([10_000.0, 10_000.0, 2.0])
+    monkeypatch.setattr(notify, "idle_seconds", lambda: next(readings, 2.0))
+    quick(home, stop(project(tmp_path, "hub")), minutes=5)
+    assert all("stopped listening" not in p["text"] for p in fake[0].sent())

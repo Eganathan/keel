@@ -381,15 +381,16 @@ def waiting_projects(home: Path) -> list[str]:
     return found
 
 
-def _queue(home: Path, key: str, text: str) -> None:
+def _queue(home: Path, key: str, text: str, message_id: int | None = None) -> None:
     path = _state(home, "inbox", f"{key}.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"text": text, "at": time.time()}) + "\n")
+        handle.write(json.dumps({"text": text, "id": message_id, "at": time.time()}) + "\n")
 
 
-def take_inbox(home: Path, key: str) -> list[str]:
-    """What was said to a project while no session of it was waiting, once each."""
+def take_inbox_items(home: Path, key: str) -> list[dict[str, Any]]:
+    """What was said to a project while no session of it was waiting, once each: `{"text", "id"}` (the id is the
+    person's own Telegram message, so it can be marked as seen)."""
     path = _state(home, "inbox", f"{key}.jsonl")
     if not path.is_file():
         return []
@@ -400,13 +401,17 @@ def take_inbox(home: Path, key: str) -> list[str]:
         )  # whoever renames it first owns it: two sessions cannot both receive a message
     except OSError:
         return []
-    texts = []
+    items = []
     for line in taken.read_text(encoding="utf-8").splitlines():
         entry = _read_json_text(line)
         if isinstance(entry, dict) and isinstance(entry.get("text"), str):
-            texts.append(entry["text"])
+            items.append({"text": entry["text"], "id": entry.get("id")})
     taken.unlink(missing_ok=True)
-    return texts
+    return items
+
+
+def take_inbox(home: Path, key: str) -> list[str]:
+    return [i["text"] for i in take_inbox_items(home, key)]
 
 
 def _read_json_text(text: str) -> Any:
@@ -447,20 +452,21 @@ def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None
     ):
         return  # another chat's message is nobody's business
     text = str(message.get("text") or "").strip()
+    mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
     if not text:
         return
     sent = _read_json(_state(home, "sent.json"), {})
     replied = (message.get("reply_to_message") or {}).get("message_id")
     if replied is not None and str(replied) in sent:
-        _queue(home, sent[str(replied)], text)
+        _queue(home, sent[str(replied)], text, mid)
         return
     named = re.match(r"^@([A-Za-z0-9._-]+)\s+(.*)$", text, re.S)
     if named:
-        _queue(home, slug(named.group(1)), named.group(2).strip())
+        _queue(home, slug(named.group(1)), named.group(2).strip(), mid)
         return
     waiting = waiting_projects(home)
     if len(waiting) == 1:
-        _queue(home, waiting[0], text)
+        _queue(home, waiting[0], text, mid)
     elif len(waiting) > 1:
         names = ", ".join(f"@{w}" for w in waiting)
         send(
@@ -474,7 +480,7 @@ def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None
     else:
         last = _read_json(_state(home, "last.json"), {}).get("key")
         if last:
-            _queue(home, last, text)
+            _queue(home, last, text, mid)
 
 
 @contextlib.contextmanager
@@ -523,7 +529,7 @@ def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = No
 
 def wait_for_reply(
     config: Config, home: Path, key: str, minutes: float, tick: float = 1.0, api: Api | None = None
-) -> tuple[list[str], str]:
+) -> tuple[list[dict[str, Any]], str]:
     """Wait up to `minutes` for something said to project `key`. Returns the texts and why it stopped: `reply`,
     `timeout`, or `back` (a person returned to the keyboard, so the session is theirs again). Registers as waiting so an
     unaddressed message can find this session, and always unregisters, even when interrupted."""
@@ -532,7 +538,7 @@ def wait_for_reply(
     register_waiting(home, key, minutes)
     try:
         while True:
-            texts = take_inbox(home, key)
+            texts = take_inbox_items(home, key)
             if texts:
                 return texts, "reply"
             remaining = deadline - time.time()
@@ -546,7 +552,7 @@ def wait_for_reply(
                 timeout=min(LONG_POLL, max(0, int(remaining))) if tick >= 1 else 0,
                 api=api,
             )
-            texts = take_inbox(home, key)
+            texts = take_inbox_items(home, key)
             if texts:
                 return texts, "reply"
             if not polled or tick < 1:
@@ -591,11 +597,56 @@ def last_reply(payload: dict[str, Any]) -> str:
     return ""
 
 
-def _header(icon: str, cwd: str) -> str:
+def turn_seconds(payload: dict[str, Any]) -> float | None:
+    """How long the turn that just ended took: from the last thing the person typed (in the transcript) until now."""
+    path = payload.get("transcript_path")
+    if not isinstance(path, str):
+        return None
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        entry = _read_json_text(line)
+        message = entry.get("message") if isinstance(entry, dict) else None
+        if not (
+            isinstance(entry, dict) and entry.get("type") == "user" and isinstance(message, dict)
+        ):
+            continue
+        content = message.get("content")
+        typed = isinstance(content, str) or any(
+            isinstance(b, dict) and b.get("type") == "text" for b in content or []
+        )
+        if not typed:
+            continue  # a tool's result, not the person
+        try:
+            began = datetime.datetime.fromisoformat(
+                str(entry.get("timestamp", "")).replace("Z", "+00:00")
+            )
+        except ValueError:
+            return None
+        return max(0.0, (datetime.datetime.now(datetime.UTC) - began).total_seconds())
+    return None
+
+
+def _took(seconds: float | None) -> str:
+    if seconds is None or seconds < 60:
+        return ""
+    minutes = int(seconds // 60)
+    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02d}m"
+
+
+def _header(icon: str, cwd: str, seconds: float | None = None) -> str:
     where = project_of(cwd)
     branch = branch_of(cwd)
     when = datetime.datetime.now().strftime("%H:%M")
-    return f"{icon} {where}" + (f"/{branch}" if branch else "") + f" · {when}"
+    took = _took(seconds)
+    return (
+        f"{icon} {where}"
+        + (f"/{branch}" if branch else "")
+        + (f" · {took}" if took else "")
+        + f" · {when}"
+    )
 
 
 def _ping(config: Config, home: Path, payload: dict[str, Any], api: Api) -> str:
@@ -605,11 +656,16 @@ def _ping(config: Config, home: Path, payload: dict[str, Any], api: Api) -> str:
     if event == "Notification":
         text = _header("⏸", cwd) + "\n\n" + (str(payload.get("message") or "needs you"))
     elif event == "StopFailure":
-        text = _header("⚠️", cwd) + "\n\nThe turn ended on an error."
+        limited = any(
+            w in json.dumps(payload, default=str).lower() for w in ("limit", "quota", "rate")
+        )
+        text = _header("⏳" if limited else "⚠️", cwd) + (
+            "\n\nA usage limit was reached." if limited else "\n\nThe turn ended on an error."
+        )
     else:
         reply = last_reply(payload)
         icon = "❓" if reply.rstrip().endswith("?") else "✅"
-        text = _header(icon, cwd) + (
+        text = _header(icon, cwd, turn_seconds(payload)) + (
             f"\n\n{reply[:MAX_REPLY]}" if config.detail == "full" and reply else "\n\nDone."
         )
     send(config, home, key, text, api)
@@ -662,11 +718,11 @@ def handle(
             poll_once(
                 config, home, timeout=0, api=api
             )  # route what arrived while nobody was waiting
-        queued = take_inbox(home, key)
+        queued = take_inbox_items(home, key)
         if queued:
             note(home, "info", "reply delivered", project=key, source="inbox", messages=len(queued))
-            _acknowledge(config, home, key, api)
-            return _block(queued, key)
+            _acknowledge(config, home, key, api, queued)
+            return _block([i["text"] for i in queued], key)
         minutes = config.listen_minutes if wait_minutes is None else wait_minutes
         if minutes <= 0:
             return None
@@ -684,29 +740,53 @@ def handle(
             )
             return None
         note(home, "info", "waiting for a reply", project=key, minutes=minutes)
-        texts, outcome = wait_for_reply(config, home, key, minutes, tick=tick, api=api)
+        items, outcome = wait_for_reply(config, home, key, minutes, tick=tick, api=api)
         if outcome == "back":
             note(home, "info", "you came back, stopped waiting", project=key)
         elif outcome == "timeout":
             note(home, "info", "no reply in time", project=key)
-        if texts:
+            with contextlib.suppress(KeelError):
+                send(
+                    config,
+                    home,
+                    key,
+                    f"⌛ No reply in {max(1, round(minutes))} min: stopped listening for {key}. "
+                    "Anything you send now waits for its next stop.",
+                    api,
+                )
+        if items:
             note(
                 home,
                 "info",
                 "reply delivered",
                 project=key,
                 source="live",
-                messages=len(texts),
+                messages=len(items),
                 ms=round((time.time() - started) * 1000),
             )
-            _acknowledge(config, home, key, api)
-            return _block(texts, key)
+            _acknowledge(config, home, key, api, items)
+            return _block([i["text"] for i in items], key)
     except (KeelError, OSError, ValueError) as error:  # a failing notifier must never stop Claude
         note(home, "error", f"{event} failed", error=str(error))
     return None
 
 
-def _acknowledge(config: Config, home: Path, key: str, api: Api) -> None:
+def _acknowledge(
+    config: Config, home: Path, key: str, api: Api, items: list[dict[str, Any]]
+) -> None:
+    """Show the person it arrived: an eyes reaction on their own message, and a short line."""
+    for item in items:
+        if isinstance(item.get("id"), int):
+            with contextlib.suppress(KeelError):
+                api.call(
+                    "setMessageReaction",
+                    {
+                        "chat_id": config.chat_id,
+                        "message_id": item["id"],
+                        "reaction": [{"type": "emoji", "emoji": "👀"}],
+                    },
+                    timeout=API_TIMEOUT,
+                )
     with contextlib.suppress(KeelError):
         send(config, home, key, f"📨 passed on to {key}", api)
 
