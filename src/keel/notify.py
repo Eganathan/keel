@@ -102,6 +102,9 @@ class Config:
         "away"  # away: wait for a reply only while nobody is at the keyboard; always: every stop
     )
     away_seconds: int = 90  # no keyboard or mouse for this long counts as away
+    always_until: float = (
+        0.0  # "always" is for testing at the desk: it counts only until this time (epoch seconds)
+    )
     permissions: bool = False  # ask Allow / Deny on Telegram for permission prompts while away
 
 
@@ -200,8 +203,19 @@ def idle_seconds() -> float | None:
     return int(found.group(1)) / 1e9 if found else None
 
 
+ALWAYS_SECONDS = 3600  # "always" lasts an hour, then the setting is away again
+
+
+def effective_listen_when(config: Config) -> str:
+    """`away` or `always`. "Always" holds the terminal after every stop, so it only counts until its end time: a
+    config that says always with no end time, or one that has passed, means away."""
+    if config.listen_when == "always" and time.time() < config.always_until:
+        return "always"
+    return "away"
+
+
 def person_is_here(config: Config) -> bool:
-    if config.listen_when == "always":
+    if effective_listen_when(config) == "always":
         return False
     idle = idle_seconds()
     return idle is not None and idle < config.away_seconds

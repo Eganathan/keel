@@ -327,7 +327,7 @@ def test_the_wait_ends_the_moment_the_person_comes_back(
 def test_listen_when_always_ignores_whether_anyone_is_there(
     home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    use_config(home, listen_minutes=5, listen_when="always")
+    use_config(home, listen_minutes=5, listen_when="always", always_until=time.time() + 600)
     monkeypatch.setattr(notify, "idle_seconds", lambda: 1.0)
     fake[0].say("keep going", reply_to=101)
     out = quick(home, stop(project(tmp_path, "hub")), minutes=0.2)
@@ -990,3 +990,36 @@ def test_a_status_only_ping_stays_plain_text(
     quick(home, stop(project(tmp_path, "hub")))
     [sent] = fake[0].sent()
     assert "parse_mode" not in sent and "<" not in sent["text"]
+
+
+# -- "always" is for testing at the desk: it must not be able to stay on --------------------------------------------------
+
+
+def test_always_without_an_end_time_counts_as_away(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A config left on "always" (as older versions wrote it) must stop holding the terminal."""
+    use_config(home, listen_when="always")  # no end time
+    cfg = notify.load_config(home)
+    assert cfg is not None
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 2.0)  # someone is at the keyboard
+    assert notify.effective_listen_when(cfg) == "away" and notify.person_is_here(cfg) is True
+
+
+def test_always_lasts_until_its_end_time_and_then_goes_back_to_away(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 2.0)
+    use_config(home, listen_when="always", always_until=time.time() + 600)
+    cfg = notify.load_config(home)
+    assert cfg is not None and notify.effective_listen_when(cfg) == "always"
+    assert (
+        notify.person_is_here(cfg) is False
+    )  # at the keyboard, but "always" is on: it still waits
+    use_config(home, always_until=time.time() - 1)
+    cfg = notify.load_config(home)
+    assert (
+        cfg is not None
+        and notify.effective_listen_when(cfg) == "away"
+        and notify.person_is_here(cfg) is True
+    )

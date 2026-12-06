@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import getpass
 import json
 import os
@@ -292,6 +293,7 @@ def _add(args: argparse.Namespace, home: Path) -> int:
         detail=args.detail,
         listen_minutes=max(0, args.listen_minutes),
         listen_when=args.listen_when,
+        always_until=time.time() + notify.ALWAYS_SECONDS if args.listen_when == "always" else 0.0,
         permissions=args.permissions,
     )
     token = ""
@@ -414,10 +416,13 @@ def _status(home: Path) -> int:
             print("  some are missing: run keel extensions add telegram again")
     else:
         print(f"Claude Code hooks: NOT installed in {path}: run keel extensions add telegram")
+    always_now = notify.effective_listen_when(config) == "always"
     when = (
-        "only while you are away from the keyboard"
-        if config.listen_when == "away"
-        else "after every stop"
+        "after every stop (testing mode, until "
+        + datetime.datetime.fromtimestamp(config.always_until).strftime("%H:%M")
+        + ", then back to away)"
+        if always_now
+        else "only while you are away from the keyboard"
     )
     minutes = (
         f"waits up to {config.listen_minutes} minute{'s' if config.listen_minutes != 1 else ''} for your reply, {when}"
@@ -428,7 +433,7 @@ def _status(home: Path) -> int:
         f"after Claude stops: sends a ping ({'its last reply' if config.detail == 'full' else 'status only'}), {minutes}"
     )
     idle = notify.idle_seconds()
-    if config.listen_when == "away" and config.listen_minutes:
+    if not always_now and config.listen_minutes:
         if idle is None:
             print("  this system cannot tell whether you are at the keyboard, so you count as away")
         elif notify.person_is_here(config):
@@ -569,6 +574,16 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             file=sys.stderr,
         )
         return 1
+    if changes.get("listen_when") == "always":
+        config.always_until = time.time() + notify.ALWAYS_SECONDS
+        print(
+            "always: it waits for your reply after every stop, for the next hour only, then goes back to away."
+        )
+        print(
+            "        (a waiting hook holds the terminal until you press Esc: use it only to test)"
+        )
+    elif changes.get("listen_when") == "away":
+        config.always_until = 0.0
     for key, value in changes.items():
         setattr(
             config,

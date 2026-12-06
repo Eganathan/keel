@@ -143,7 +143,7 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 - **Replying:** after a stop the hook waits (up to 30 minutes, `--listen-minutes`) for your reply and hands it to Claude as its
   next instruction. A reply sent when nothing is waiting is kept in that project's inbox until its next stop. When your message arrives it gets 👀; when it reaches Claude it becomes 👌, and while Claude works the chat shows "typing". There is no extra message.
 - **It never holds your session hostage.** It waits only while you are away from the keyboard (`--listen-when always` waits after
-  every stop), stops waiting the moment you touch the keyboard or mouse, does not wait while background agents or commands of that
+  every stop, for one hour only, to test at your desk), stops waiting the moment you touch the keyboard or mouse, does not wait while background agents or commands of that
   session are still running (a waiting hook would hold their reports back), ends on Esc, and has a hard time limit that ends
   before Claude Code would kill it. On a system that cannot tell whether you are there (anything but macOS) it treats you as away.
 - **Allow / Deny on your phone (opt in):** `keel extensions set telegram --permissions on` makes a permission prompt arrive as a message with Allow and Deny buttons while you are away; your tap answers Claude Code. Nobody answering, you coming back to the keyboard, an error or Esc all leave the normal prompt in the terminal, and it never allows anything on its own. Only taps from your own chat count.

@@ -452,3 +452,24 @@ def test_permission_prompts_are_turned_on_and_off_with_one_setting(
     assert "PermissionRequest" not in json.loads(path.read_text())["hooks"]
     config = notify.load_config(tmp / "home")
     assert config is not None and config.permissions is False
+
+
+def test_setting_always_says_it_ends_by_itself_and_stores_when(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    import time as _time
+
+    _, _, tmp = connected(env)
+    capsys.readouterr()
+    assert main(["extensions", "set", "telegram", "--listen-when", "always"]) == 0
+    assert "for the next hour" in capsys.readouterr().out
+    config = notify.load_config(tmp / "home")
+    assert config is not None and 3300 < config.always_until - _time.time() <= 3600
+    assert main(["extensions", "set", "telegram", "--listen-when", "away"]) == 0
+    config = notify.load_config(tmp / "home")
+    assert config is not None and config.listen_when == "away" and config.always_until == 0
+    capsys.readouterr()
+    main(["extensions", "set", "telegram", "--listen-when", "always"])
+    capsys.readouterr()
+    main(["extensions", "status"])
+    assert "until" in capsys.readouterr().out  # status says when it goes back
