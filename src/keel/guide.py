@@ -73,6 +73,8 @@ def _actions(_: Workspace, __: dict[str, Any]) -> list[str]:
         "  with the result), `script` (small, readable, any of .py, .sh, .js) and `args` (text names it takes).",
         "- The script gets one JSON document on stdin (`action`, `args`, `event`, `workspace`) and prints JSON or text;",
         "  `KEEL_WORKSPACE` is set. It runs with the user's permissions, so no network or deletes unless that is the point.",
+        "- Give it `tests` (cases of name, args, expect) so it can be checked: once the user approves it, `keel actions",
+        "  check <id>` runs them. `keel actions new <id>` starts from a small one that already passes.",
         "- A new or changed action does nothing until the user approves it (`keel actions approve <id>` or the Actions",
         "  page in `keel ui`). You cannot approve, remove or delete one; say what you saved and how to approve it.",
         "- A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with",

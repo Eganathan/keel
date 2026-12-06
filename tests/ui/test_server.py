@@ -1068,3 +1068,18 @@ def test_revoking_and_removing_an_action_from_the_page(live: Client, project: Pa
     assert live.get("/api/actions")[1]["actions"] == []
     assert not (project / ".keel" / "actions" / "hello.md").exists()
     assert live.post("/api/actions/remove", {"id": "hello"})[0] == 404
+
+
+def test_an_approved_action_without_arguments_has_a_run_button_that_runs_it(
+    live: Client, project: Path
+) -> None:
+    _write_action(project)
+    assert live.get("/api/actions")[1]["actions"][0]["runnable"] is False
+    assert live.post("/api/actions/run", {"id": "hello"})[0] == 409  # not approved: nothing runs
+    sha = live.get("/api/actions/one?id=hello")[1]["sha"]
+    live.post("/api/actions/approve", {"id": "hello", "sha": sha})
+    assert live.get("/api/actions")[1]["actions"][0]["runnable"] is True
+    status, result = live.post("/api/actions/run", {"id": "hello"})
+    assert status == 200 and result["ok"] is True and "hi" in json.dumps(result["output"])
+    row = live.get("/api/actions")[1]["actions"][0]
+    assert row["runs"] == 1 and row["failures"] == 0

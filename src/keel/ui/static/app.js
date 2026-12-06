@@ -973,8 +973,9 @@ async function pageActions() {
   const row = (r) => {
     const [label, kind] = ACTION_STATUS[r.status] || [r.status, ""];
     const listens = r.listens.length ? ` · listens to ${r.listens.map(esc).join(", ")}${r.mode === "block" ? " (can block)" : ""}` : "";
-    const used = r.runs ? `ran ${r.runs}×` : "never run";
+    const used = r.runs ? `ran ${r.runs}×${r.failures ? `, ${r.failures} failed` : ""}${r.last_run ? `, last ${esc(r.last_run.slice(0, 10))}` : ""}` : "never run";
     const buttons = (r.status === "invalid" ? "" : UI.button(r.status === "approved" ? "View" : "Review", { "data-review": r.id }))
+      + (r.runnable ? UI.button("Run", { kind: "primary", "data-run": r.id }) : "")
       + (r.status === "approved" ? UI.button("Switch off", { "data-off": r.id }) : "")
       + UI.button("Delete", { kind: "danger", "data-remove": r.id });
     return UI.card({ html: `<div class="row"><strong>${esc(r.title)}</strong> <code>${esc(r.id)}</code> ${UI.pill(label, kind)}${r.tier ? UI.pill(r.tier) : ""}<span class="spacer"></span>${buttons}</div>
@@ -996,6 +997,15 @@ async function pageActions() {
       toast(`Approved ${id}`);
       await pageActions();
     }));
+  }));
+  on(main, "[data-run]", guard(async (el) => {
+    const id = el.dataset.run;
+    const box = document.getElementById(`review-${id}`);
+    el.disabled = true;
+    const result = await api("/api/actions/run", { id });
+    const shown = result.ok ? (result.output && result.output.text !== undefined ? result.output.text : JSON.stringify(result.output, null, 2)) : `Failed: ${result.error}`;
+    box.innerHTML = `<pre class="code">${esc(String(shown))}</pre><p class="muted">${result.ms} ms</p>`;
+    el.disabled = false;
   }));
   on(main, "[data-off]", guard(async (el) => {
     await api("/api/actions/revoke", { id: el.dataset.off });

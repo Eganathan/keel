@@ -28,6 +28,11 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$",
       "description": "The script, in the same folder as this file. Run by extension: .py, .sh, .js; anything else must be executable. Optional: a action may be only instructions."
     },
+    "tests": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\\.json$",
+      "description": "A JSON file next to this one with the action's own tests: a list of cases, each {name, args, event, expect: {ok, output, contains}}. `keel actions check` runs them once the action is approved. Optional."
+    },
     "args": {
       "type": "array",
       "maxItems": 10,

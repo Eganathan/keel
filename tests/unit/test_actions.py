@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -393,3 +394,81 @@ def test_sync_writes_commands_and_remove_needs_a_person(
     )  # no terminal here, as in an agent's shell
     assert code == 2 and "a person does it" in err
     assert (root / "actions" / "echo.md").is_file()
+
+
+# -- check: the action's own tests, and a scaffold that passes them --------------------------------------------------
+
+CASES: list[dict[str, Any]] = [
+    {"name": "greets by name", "args": {"name": "Keel"}, "expect": {"output": {"hello": "Keel"}}},
+    {"name": "has a default", "expect": {"contains": "world"}},
+]
+
+
+def with_tests(root: Path, cases: list[dict[str, Any]] = CASES) -> None:
+    put(root, manifest=MANIFEST.replace("timeout: 5\n", "timeout: 5\ntests: echo.tests.json\n"))
+    (root / "actions" / "echo.tests.json").write_text(json.dumps(cases), encoding="utf-8")
+
+
+def test_check_reads_the_files_and_the_script_without_running_anything(root: Path) -> None:
+    put(root, script="print('unfinished'\n")  # a syntax error
+    report = actions.check(root, "echo")
+    assert not report.ok
+    assert any("syntax" in line.text for line in report.lines if not line.ok)
+    assert not (root / "local" / "action-usage.json").exists()  # nothing ran
+
+
+def test_the_declared_tests_run_only_once_a_person_has_approved(root: Path) -> None:
+    with_tests(root)
+    report = actions.check(root, "echo")
+    assert report.ok and any("approve" in line.text for line in report.lines)
+    assert not any("greets by name" in line.text for line in report.lines)
+    actions.approve(root, "echo", by="tester")
+    report = actions.check(root, "echo")
+    assert report.ok
+    assert sum("passed" in line.text for line in report.lines) == 2
+
+
+def test_a_failing_declared_test_is_reported_with_what_it_got(root: Path) -> None:
+    with_tests(
+        root, [{"name": "wrong", "args": {"name": "A"}, "expect": {"output": {"hello": "B"}}}]
+    )
+    actions.approve(root, "echo", by="tester")
+    report = actions.check(root, "echo")
+    assert not report.ok
+    failed = [line.text for line in report.lines if not line.ok]
+    assert any("wrong" in text and "'A'" in text for text in failed)
+
+
+def test_check_runs_do_not_count_as_uses(root: Path) -> None:
+    with_tests(root)
+    actions.approve(root, "echo", by="tester")
+    actions.check(root, "echo")
+    assert not (root / "local" / "action-usage.json").exists()
+
+
+def test_the_tests_file_is_part_of_what_a_person_approves(root: Path) -> None:
+    with_tests(root)
+    actions.approve(root, "echo", by="tester")
+    (root / "actions" / "echo.tests.json").write_text("[]", encoding="utf-8")
+    assert actions.get(root, "echo").status == "changed"
+
+
+def test_new_action_scaffolds_files_that_pass_check_once_approved(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = keel_actions(root, capsys, "new", "tidy", "--on", "after_add")
+    assert code == 0 and "actions/tidy.md" in out
+    row = actions.get(root, "tidy")
+    assert row.action is not None and row.action.on == ("after_add",) and row.status == "unapproved"
+    actions.approve(root, "tidy", by="tester")
+    assert actions.check(root, "tidy").ok
+    code, _, err = keel_actions(root, capsys, "new", "tidy")
+    assert code == 1 and "already exists" in err
+
+
+def test_check_from_the_command_line_exits_nonzero_when_it_fails(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put(root, script="def broken(:\n")
+    code, out, _ = keel_actions(root, capsys, "check", "echo")
+    assert code == 1 and "syntax" in out

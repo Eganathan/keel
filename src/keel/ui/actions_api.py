@@ -40,7 +40,11 @@ def _row(row: actions.Listed) -> dict[str, Any]:
         "listens": list(action.on) if action else [],
         "mode": action.mode if action else None,
         "runs": row.runs,
+        "failures": row.failures,
         "last_run": row.last_run,
+        "runnable": bool(
+            row.status == "approved" and action is not None and not action.on and not action.args
+        ),
     }
 
 
@@ -92,9 +96,23 @@ def api_action_remove(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True, "removed": removed, "commands": _sync(root)}
 
 
+def api_action_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """A button: run an approved action that takes no arguments. It is the person's own click, so it is not
+    subject to the agent's outbound switch, but only an approved action runs."""
+    root = state.workspace().root
+    result = actions.run(root, _id(body), client="ui")
+    return {
+        "ok": result.ok,
+        "output": result.output,
+        "error": result.error,
+        "ms": result.duration_ms,
+    }
+
+
 GET = {"/api/actions": api_actions, "/api/actions/one": api_action}
 POST = {
     "/api/actions/approve": api_action_approve,
     "/api/actions/revoke": api_action_revoke,
     "/api/actions/remove": api_action_remove,
+    "/api/actions/run": api_action_run,
 }

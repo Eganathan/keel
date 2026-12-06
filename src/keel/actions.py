@@ -75,6 +75,7 @@ class Action:
     on: tuple[str, ...] = ()
     match: tuple[str, ...] = ()
     mode: str = "advise"
+    tests: str | None = None
 
     @property
     def script(self) -> Path | None:
@@ -92,6 +93,11 @@ class Action:
             found = [
                 self.manifest,
                 *([self.script] if self.script is not None and self.script.is_file() else []),
+                *(
+                    [self.folder / self.tests]
+                    if self.tests and (self.folder / self.tests).is_file()
+                    else []
+                ),
             ]
         return found[:MAX_FILES]
 
@@ -106,6 +112,7 @@ class Listed:
     problem: str | None = None
     runs: int = 0
     last_run: str | None = None
+    failures: int = 0
 
 
 @dataclass
@@ -153,7 +160,7 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
     """A action from the text of its Markdown file. Raises ValidationError, with the reason."""
     values, body = frontmatter.split(text, "action file")
     document: dict[str, Any] = {"id": action_id}
-    for key in ("title", "description", "tier", "run", "mode"):
+    for key in ("title", "description", "tier", "run", "mode", "tests"):
         if key in values:
             document[key] = frontmatter.as_text(values, key)
     for key in ("args", "on", "match"):
@@ -167,6 +174,7 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
         "description",
         "tier",
         "run",
+        "tests",
         "mode",
         "args",
         "on",
@@ -206,6 +214,7 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
         on=tuple(document.get("on", ())),
         match=tuple(document.get("match", ())),
         mode=document.get("mode", "advise"),
+        tests=document.get("tests"),
     )
 
 
@@ -287,6 +296,7 @@ def listing(root: Path) -> list[Listed]:
                 None,
                 int(seen.get("runs", 0)),
                 seen.get("last_run"),
+                int(seen.get("failures", 0)),
             )
         )
     return rows
@@ -391,6 +401,7 @@ def run(
     *,
     client: str = "cli",
     cap: int | None = None,
+    record: bool = True,
 ) -> RunResult:
     """Run an approved action's script. Refuses anything not approved as it is now. Never raises for the script's own
     failure: that is a result with `ok` false, because a action must not be able to break the caller."""
@@ -458,15 +469,16 @@ def run(
         result = RunResult(False, None, f"could not start: {error.strerror or error}", None)
     result.duration_ms = round((time.perf_counter() - started) * 1000)
     result.action = action_id
-    _count(root, action_id, result.ok)
-    Audit(root / "local" / "audit.jsonl").record(
-        "run_action",
-        result.ok,
-        ACTIONS,
-        action_id,
-        client,
-        f"{result.duration_ms} ms, exit {result.exit_code}",
-    )
+    if record:  # a check's test runs are not uses
+        _count(root, action_id, result.ok)
+        Audit(root / "local" / "audit.jsonl").record(
+            "run_action",
+            result.ok,
+            ACTIONS,
+            action_id,
+            client,
+            f"{result.duration_ms} ms, exit {result.exit_code}",
+        )
     return result
 
 
@@ -576,7 +588,7 @@ def session_sections(root: Path, *, client: str = "hook") -> list[dict[str, Any]
 
 def _manifest_text(fields: dict[str, Any], instructions: str) -> str:
     lines = ["---"]
-    for key in ("title", "description", "tier", "run", "mode"):
+    for key in ("title", "description", "tier", "run", "tests", "mode"):
         if fields.get(key):
             value = str(fields[key])
             if "\n" in value:
@@ -596,6 +608,7 @@ def draft(
     fields: dict[str, Any],
     instructions: str,
     script: str | None = None,
+    tests: list[dict[str, Any]] | None = None,
     *,
     replace: bool = False,
 ) -> Listed:
@@ -609,6 +622,9 @@ def draft(
         fields.setdefault("run", f"{action_id}.py")
     elif fields.get("run"):
         raise ValidationError("run names a script: give the script text with it")
+    if tests is not None:
+        _check_cases(tests)
+        fields["tests"] = f"{action_id}.tests.json"
     folder = actions_dir(root)
     manifest = folder / f"{action_id}.md"
     if any(i == action_id for i, _ in _manifests(root)) and not replace:
@@ -621,6 +637,8 @@ def draft(
     folder.mkdir(parents=True, exist_ok=True)
     if script is not None and action.script is not None:
         _atomic(action.script, script)
+    if tests is not None and action.tests is not None:
+        _atomic(folder / action.tests, json.dumps(tests, indent=2) + "\n")
     _atomic(manifest, text)
     return get(root, action_id)
 
@@ -763,6 +781,161 @@ def remove(root: Path, action_id: str) -> list[str]:
         "remove_action", True, ACTIONS, action_id, actor_name("cli"), ", ".join(removed)
     )
     return removed
+
+
+# -- check: what can be said about an action without trusting it, and with its own tests once approved ---------------
+
+MAX_CASES = 20
+
+
+@dataclass
+class CheckLine:
+    ok: bool
+    text: str
+
+
+@dataclass
+class CheckReport:
+    lines: list[CheckLine]
+
+    @property
+    def ok(self) -> bool:
+        return all(line.ok for line in self.lines)
+
+
+def _check_cases(cases: Any) -> list[dict[str, Any]]:
+    if not isinstance(cases, list) or not cases or len(cases) > MAX_CASES:
+        raise ValidationError(f"tests are a list of 1 to {MAX_CASES} cases")
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("name"), str):
+            raise ValidationError("each test case is an object with a name")
+        unknown = set(case) - {"name", "args", "event", "expect"}
+        if unknown:
+            raise ValidationError(
+                f"test {case['name']!r}: unknown keys {', '.join(sorted(unknown))}"
+            )
+        args = case.get("args", {})
+        if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
+            raise ValidationError(f"test {case['name']!r}: args are text values")
+        expect = case.get("expect", {})
+        if not isinstance(expect, dict) or set(expect) - {"ok", "output", "contains"}:
+            raise ValidationError(f"test {case['name']!r}: expect takes ok, output and contains")
+    return cases
+
+
+def _syntax(script: Path) -> str | None:
+    """A reason the script cannot be read, or None. Never runs the script."""
+    if script.suffix == ".py":
+        try:
+            compile(script.read_text(encoding="utf-8"), script.name, "exec")
+        except (SyntaxError, ValueError) as error:
+            return f"syntax error in {script.name}: {error}"
+    elif script.suffix == ".sh":
+        done = subprocess.run(  # noqa: S603 - bash -n only parses
+            ["bash", "-n", str(script)], capture_output=True, text=True, check=False
+        )
+        if done.returncode != 0:
+            return f"syntax error in {script.name}: {done.stderr.strip()[:200]}"
+    elif script.suffix in (".js", ".mjs", ".cjs") and shutil.which("node"):
+        done = subprocess.run(  # noqa: S603 - node --check only parses
+            ["node", "--check", str(script)], capture_output=True, text=True, check=False
+        )
+        if done.returncode != 0:
+            return f"syntax error in {script.name}: {done.stderr.strip()[:200]}"
+    return None
+
+
+def _matches(expected: Any, got: Any) -> bool:
+    if isinstance(expected, dict) and isinstance(got, dict):
+        return all(k in got and _matches(v, got[k]) for k, v in expected.items())
+    return bool(expected == got)
+
+
+def check(root: Path, action_id: str) -> CheckReport:
+    """Say whether an action is sound. Always: the manifest, the files and the script's syntax, none of it run.
+    Once a person has approved it: also its declared tests, which run the script (without counting as uses)."""
+    row = get(root, action_id)
+    lines: list[CheckLine] = []
+    action = row.action
+    if action is None:
+        return CheckReport([CheckLine(False, f"not a valid action: {row.problem}")])
+    lines.append(CheckLine(True, f"manifest is valid (tier {action.tier})"))
+    if action.script is not None:
+        if not action.script.is_file():
+            lines.append(CheckLine(False, f"the script {action.run} is not there"))
+        else:
+            problem = _syntax(action.script)
+            lines.append(
+                CheckLine(problem is None, problem or f"{action.run} reads without syntax errors")
+            )
+    cases: list[dict[str, Any]] = []
+    if action.tests:
+        path = action.folder / action.tests
+        try:
+            cases = _check_cases(json.loads(path.read_text(encoding="utf-8")))
+            lines.append(CheckLine(True, f"{len(cases)} declared tests in {action.tests}"))
+        except (OSError, ValueError, ValidationError) as error:
+            lines.append(CheckLine(False, f"{action.tests}: {error}"))
+    else:
+        lines.append(CheckLine(True, "no declared tests (add tests: <file>.json to the manifest)"))
+    if not cases or not all(line.ok for line in lines):
+        return CheckReport(lines)
+    if row.status != "approved":
+        lines.append(
+            CheckLine(
+                True,
+                f"tests not run: a person reads and approves it first (keel actions approve {action_id})",
+            )
+        )
+        return CheckReport(lines)
+    for case in cases:
+        result = run(
+            root, action_id, case.get("args"), case.get("event"), client="check", record=False
+        )
+        expect = case.get("expect", {})
+        problems: list[str] = []
+        if result.ok != expect.get("ok", True):
+            problems.append(f"ok was {result.ok}" + (f" ({result.error})" if result.error else ""))
+        if "output" in expect and not _matches(expect["output"], result.output):
+            problems.append(f"expected output {expect['output']!r}, got {result.output!r}")
+        if "contains" in expect and str(expect["contains"]) not in json.dumps(result.output):
+            problems.append(f"output has no {expect['contains']!r}: {result.output!r}")
+        lines.append(
+            CheckLine(
+                not problems,
+                f"{case['name']}: " + ("passed" if not problems else "; ".join(problems)),
+            )
+        )
+    return CheckReport(lines)
+
+
+SCAFFOLD_SCRIPT = """import json
+import sys
+
+document = json.load(sys.stdin)  # {"action", "args", "event", "workspace"}
+print(json.dumps({"text": "hello from __ID__"}))
+"""
+
+
+def scaffold(root: Path, action_id: str, on: tuple[str, ...] = ()) -> Listed:
+    """A small action that already passes `check` once approved: edit the files rather than start from nothing."""
+    fields: dict[str, Any] = {
+        "title": action_id.replace("-", " ").capitalize(),
+        "description": "Describe when to use it: this is what an agent sees in the library.",
+        "tier": "read",
+        "args": [],
+        "timeout": 10,
+    }
+    if on:
+        fields["on"] = list(on)
+    return draft(
+        root,
+        action_id,
+        fields,
+        "Say what to do with the result.",
+        SCAFFOLD_SCRIPT.replace("__ID__", action_id),
+        [{"name": "runs", "expect": {"ok": True}}],
+    )
 
 
 @dataclass

@@ -666,6 +666,7 @@ class Toolbox:
             {k: args[k] for k in keys if k in args},
             args.get("instructions", ""),
             args.get("script"),
+            args.get("tests"),
             replace=bool(args.get("replace")),
         )
         return {

@@ -44,6 +44,19 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     ):
         one = sub.add_parser(name, parents=parents, help=text)
         one.add_argument("id", help="the action id")
+    checked = sub.add_parser(
+        "check",
+        parents=parents,
+        help="check an action: its files and script, and its own tests once approved",
+    )
+    checked.add_argument("id", help="the action id")
+    made = sub.add_parser(
+        "new", parents=parents, help="start a new action from a small one that already passes check"
+    )
+    made.add_argument("id", help="the new action's id (lowercase letters, digits, dashes)")
+    made.add_argument(
+        "--on", action="append", default=[], metavar="EVENT", help="an event it listens to (repeat)"
+    )
     sub.add_parser(
         "sync",
         parents=parents,
@@ -84,6 +97,22 @@ def run(args: argparse.Namespace, root: Path) -> int:
         return 0
     if command == "remove":
         return _remove(root, args.id)
+    if command == "check":
+        report = actions.check(root, args.id)
+        for line in report.lines:
+            print(f"{'ok  ' if line.ok else 'FAIL'} {line.text}")
+        return 0 if report.ok else 1
+    if command == "new":
+        try:
+            row = actions.scaffold(root, args.id, tuple(args.on))
+        except ConflictError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(
+            f"created .keel/actions/{row.id}.md and its script and tests; edit them, then "
+            f"keel actions approve {row.id} and keel actions check {row.id}"
+        )
+        return 0
     if command == "sync":
         _sync(root)
         return 0

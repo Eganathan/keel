@@ -113,3 +113,15 @@ def test_the_briefing_lists_runnable_actions_in_a_few_lines(box: Toolbox) -> Non
 
 def test_no_library_section_when_there_are_no_actions(box: Toolbox) -> None:
     assert "library" not in box.call("briefing", {})
+
+
+def test_a_drafted_action_can_carry_its_own_tests(box: Toolbox) -> None:
+    cases = [
+        {"name": "says hi", "args": {"who": "Keel"}, "expect": {"output": {"text": "hi Keel"}}}
+    ]
+    box.call("draft_action", {**DRAFT, "tests": cases})
+    assert (box.workspace.root / "actions" / "greet.tests.json").is_file()
+    plugins_ = actions.get(box.workspace.root, "greet")
+    assert plugins_.action is not None and plugins_.action.tests == "greet.tests.json"
+    actions.approve(box.workspace.root, "greet", by="person")
+    assert actions.check(box.workspace.root, "greet").ok
