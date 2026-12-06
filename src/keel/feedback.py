@@ -125,20 +125,35 @@ def search(repo: str, text: str, run: Runner | None = None) -> list[Match] | Non
 def prefilled_link(repo: str, title: str, body: str, label: str | None = None) -> str:
     link = f"https://github.com/{repo}/issues/new?title={quote(title)}&body={quote(body)}"
     if label:
-        link += f"&labels={quote(label)}"
+        link += f"&labels={quote(github_label(label))}"
     return link if len(link) <= MAX_LINK else link[:MAX_LINK].rsplit("%", 1)[0]
 
 
+GITHUB_LABELS = {
+    "bug": "bug",
+    "idea": "enhancement",
+    "docs": "documentation",
+}  # ours -> the ones GitHub repositories have
+
+
+def github_label(label: str) -> str:
+    return GITHUB_LABELS.get(label, label)
+
+
 def create(repo: str, title: str, body: str, label: str | None, run: Runner | None = None) -> str:
-    """File the issue with `gh` and return its address."""
+    """File the issue with `gh` and return its address. If the repository has no such label, file it without one
+    rather than lose the report."""
     run = run or _run
     command = ["gh", "issue", "create", "--repo", repo, "--title", title, "--body-file", "-"]
-    if label:
-        command += ["--label", label]
-    done = run(command, body)
+    done = run([*command, *(["--label", github_label(label)] if label else [])], body)
+    if done.returncode != 0 and label and "label" in (done.stderr or "").lower():
+        done = run(command, body)
     if done.returncode != 0:
+        reason = " ".join((done.stderr or "").split())[:160]
         raise ValidationError(
-            "gh could not create the issue; check that you are signed in (gh auth status)"
+            "gh could not create the issue"
+            + (f" ({reason})" if reason else "")
+            + ": check that you are signed in (gh auth status)"
         )
     return done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
 

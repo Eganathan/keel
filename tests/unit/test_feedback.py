@@ -9,6 +9,7 @@ import pytest
 
 from keel import feedback
 from keel.cli import main
+from keel.errors import ValidationError
 from keel.presets import install_tracker
 from keel.store import Workspace
 from keel.tools import Toolbox, ToolError
@@ -225,3 +226,46 @@ def test_search_and_repo_commands(
     assert "acme/keel-fork" in capsys.readouterr().out
     assert main(["feedback", "repo", *where(ws), "default"]) == 0
     assert feedback.DEFAULT_REPO in capsys.readouterr().out
+
+
+# -- the labels offered must exist on GitHub, and a refusal must say why ----------------------------------------------------
+
+
+def _done(code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+def test_the_labels_offered_are_mapped_to_the_ones_the_repository_has() -> None:
+    seen: list[list[str]] = []
+
+    def run(command: Sequence[str], body: str | None) -> subprocess.CompletedProcess[str]:
+        seen.append(list(command))
+        return _done(0, "https://github.com/x/y/issues/1\n")
+
+    feedback.create("x/y", "T", "B", "idea", run)
+    feedback.create("x/y", "T", "B", "docs", run)
+    feedback.create("x/y", "T", "B", "bug", run)
+    assert [c[c.index("--label") + 1] for c in seen] == ["enhancement", "documentation", "bug"]
+    assert "labels=enhancement" in feedback.prefilled_link("x/y", "T", "B", "idea")
+
+
+def test_a_label_the_repository_lacks_does_not_lose_the_report() -> None:
+    attempts: list[list[str]] = []
+
+    def run(command: Sequence[str], body: str | None) -> subprocess.CompletedProcess[str]:
+        attempts.append(list(command))
+        if "--label" in command:
+            return _done(1, "", "could not add label: 'enhancement' not found")
+        return _done(0, "https://github.com/x/y/issues/2\n")
+
+    assert feedback.create("x/y", "T", "B", "idea", run).endswith("/issues/2")
+    assert len(attempts) == 2 and "--label" not in attempts[1]
+
+
+def test_a_refusal_says_what_github_said_not_only_to_check_the_sign_in() -> None:
+    def run(command: Sequence[str], body: str | None) -> subprocess.CompletedProcess[str]:
+        return _done(1, "", "HTTP 403: Resource not accessible by personal access token")
+
+    with pytest.raises(ValidationError) as caught:
+        feedback.create("x/y", "T", "B", None, run)
+    assert "403" in str(caught.value) and "gh auth status" in str(caught.value)
