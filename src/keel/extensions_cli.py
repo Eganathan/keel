@@ -6,18 +6,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import json
 import shutil
 import signal
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from keel import notify
 from keel.connectors import SendError
 from keel.errors import KeelError, ValidationError
-from keel.secrets import SecretRef
 
+PENDING_REF = "file:pending"  # until the token is checked and saved
 BUILT_IN = {
     "telegram": "a message when Claude Code stops or needs you, and replies that continue the session"
 }
@@ -35,13 +37,14 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     sub.add_parser("list", parents=parents, help="what is available and installed (the default)")
     add = sub.add_parser("add", parents=parents, help="set an extension up")
     add.add_argument("name", choices=sorted(BUILT_IN))
-    where = add.add_mutually_exclusive_group(required=True)
+    where = add.add_mutually_exclusive_group()
     where.add_argument(
         "--token-env", metavar="NAME", help="the environment variable holding the bot token"
     )
     where.add_argument(
         "--token-keychain", metavar="NAME", help="or the keychain entry (service keel) holding it"
     )
+    add.add_argument("--wait-seconds", type=int, default=120, help=argparse.SUPPRESS)
     add.add_argument(
         "--chat-id", help="your chat id (found from a message you sent the bot, if left out)"
     )
@@ -168,24 +171,85 @@ def _title(chat: dict[str, Any]) -> str:
     return str(chat.get("title") or name or chat.get("username") or chat.get("id"))
 
 
+def _ask_token(
+    base: str | None, home: Path
+) -> tuple[notify.Api, notify.Config, dict[str, Any]] | None:
+    """Ask for the bot token (nothing is shown as it is typed), check it with Telegram, up to three tries."""
+    for attempt in range(3):
+        raw = getpass.getpass(
+            "Paste your bot's token (from @BotFather: /newbot, or /mybots then API Token). Nothing is shown: "
+        )
+        token = notify.clean_token(raw)
+        if not token:
+            continue
+        config = notify.Config(token_ref=PENDING_REF, chat_id="", api_base=base)
+        api = notify.Api(config, token)
+        try:
+            return api, config, api.call("getMe", {}) or {}
+        except SendError as error:
+            left = 2 - attempt
+            print(
+                f"That token did not work ({error}). Copy the whole token from @BotFather again."
+                + (f" {left} tries left." if left else ""),
+                file=sys.stderr,
+            )
+    return None
+
+
+def _wait_for_chat(
+    api: notify.Api, bot: dict[str, Any], seconds: int
+) -> tuple[list[dict[str, Any]], int]:
+    link = f"https://t.me/{bot['username']}" if bot.get("username") else "your bot in Telegram"
+    print(
+        f"Now open {link} and send it any message (for example: hi). Waiting up to {seconds} seconds..."
+    )
+    deadline = time.time() + seconds
+    while True:
+        chats, last = _find_chats(api)
+        if chats or time.time() >= deadline:
+            return chats, last
+        time.sleep(min(2.0, max(0.1, deadline - time.time())))
+
+
 def _add(args: argparse.Namespace, home: Path) -> int:
-    ref = f"env:{args.token_env}" if args.token_env else f"keychain:{args.token_keychain}"
-    SecretRef.parse(ref)
+    token_ref: str | None = None
+    if args.token_env:
+        token_ref = f"env:{args.token_env}"
+    elif args.token_keychain:
+        token_ref = f"keychain:{args.token_keychain}"
+    interactive = token_ref is None
+    if interactive and not sys.stdin.isatty():
+        print(
+            "it needs your bot's token, which only you should type: run it yourself in a terminal "
+            "(keel extensions add telegram), or give --token-env NAME / --token-keychain NAME.",
+            file=sys.stderr,
+        )
+        return 1
     config = notify.Config(
-        token_ref=ref,
+        token_ref=token_ref or PENDING_REF,
         chat_id=args.chat_id or "",
         api_base=args.api_base,
         detail=args.detail,
         listen_minutes=max(0, args.listen_minutes),
         listen_when=args.listen_when,
     )
+    token = ""
     try:
-        api = notify.open_api(config)
-        bot = api.call("getMe", {}) or {}
+        if interactive:
+            found = _ask_token(args.api_base, home)
+            if found is None:
+                return 1
+            api, _, bot = found
+            token = api.token
+        else:
+            api = notify.open_api(config, home)
+            bot = api.call("getMe", {}) or {}
         print(f"bot: @{bot.get('username', '?')} ({bot.get('first_name', '')})".rstrip())
         last = 0
         if not args.chat_id:
-            chats, last = _find_chats(api)
+            chats, last = (
+                _wait_for_chat(api, bot, args.wait_seconds) if interactive else _find_chats(api)
+            )
             if not chats:
                 print(
                     "Telegram shows no message to the bot yet: send your bot a message (any text), then run this again.",
@@ -204,10 +268,12 @@ def _add(args: argparse.Namespace, home: Path) -> int:
         notify.send(
             config, home, None, "✅ Keel is connected. You will hear from Claude Code here.", api
         )
-        print("test message sent")
+        print("test message sent: check your phone")
     except (SendError, KeelError) as error:
         print(f"could not set Telegram up: {error}", file=sys.stderr)
         return 1
+    if interactive:
+        config.token_ref = notify.save_token(home, token)
     notify.save_config(home, config)
     if last:  # the message used to find the chat is not an instruction
         notify._write(home / notify.STATE / "offset.json", json.dumps({"offset": last + 1}))
@@ -262,9 +328,7 @@ def run(args: argparse.Namespace) -> int:
         if command == "test":
             config = notify.load_config(home)
             if config is None:
-                raise ValidationError(
-                    "Telegram is not set up: keel extensions add telegram --token-env NAME"
-                )
+                raise ValidationError("Telegram is not set up: run keel extensions add telegram")
             notify.send(config, home, None, "✅ Keel test message.")
             print("sent")
             return 0

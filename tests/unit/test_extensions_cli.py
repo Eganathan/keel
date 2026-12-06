@@ -196,3 +196,98 @@ def test_esc_ends_a_waiting_hook_cleanly_and_leaves_nothing_behind(
     assert process.wait(timeout=5) == 0
     assert not waiting.exists()
     assert "interrupted" in (tmp / "home" / "keel.log").read_text()
+
+
+# -- the one-command setup: nothing to export, nothing to save by hand --------------------------------------------
+
+
+def ask(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
+    """Answer the hidden token prompt (and a choice, if asked) in order."""
+    given = list(answers)
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": given.pop(0))
+    monkeypatch.setattr("builtins.input", lambda prompt="": given.pop(0))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    return given
+
+
+def test_one_command_asks_for_the_token_waits_for_a_message_and_does_everything(
+    env: tuple[FakeTelegram, str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import threading
+
+    state, base, tmp = env
+    state.reply(
+        "getMe", 200, {"ok": True, "result": {"id": 1, "first_name": "Bot", "username": "my_bot"}}
+    )
+    ask(monkeypatch, f"  {TOKEN}\n")
+    threading.Timer(
+        0.4, lambda: state.say("hi")
+    ).start()  # the person opens the bot and writes to it
+    code = main(
+        [
+            "extensions",
+            "add",
+            "telegram",
+            "--api-base",
+            base,
+            "--wait-seconds",
+            "10",
+            "--listen-minutes",
+            "1",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0 and "my_bot" in out and "t.me/my_bot" in out and TOKEN not in out
+    config = notify.load_config(tmp / "home")
+    assert config is not None and config.chat_id == "42" and config.token_ref == "file:telegram.key"
+    token_file = tmp / "home" / "telegram.key"
+    assert (
+        token_file.read_text().strip() == TOKEN
+        and oct(token_file.stat().st_mode & 0o777) == "0o600"
+    )
+    assert TOKEN not in (tmp / "home" / "telegram.json").read_text()
+    assert "connected" in state.sent()[-1]["text"].lower()
+    assert set(json.loads((tmp / "claude" / "settings.json").read_text())["hooks"]) == {
+        "Stop",
+        "Notification",
+        "StopFailure",
+    }
+
+
+def test_a_wrong_token_is_asked_for_again_in_plain_words(
+    env: tuple[FakeTelegram, str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state, base, tmp = env
+    state.reply("getMe", 401, {"ok": False, "error_code": 401})
+    ask(monkeypatch, "wrong-1", "wrong-2", "wrong-3")
+    assert main(["extensions", "add", "telegram", "--api-base", base, "--wait-seconds", "1"]) == 1
+    err = capsys.readouterr().err
+    assert err.count("BotFather") >= 2 and "wrong-" not in err
+    assert not (tmp / "home" / "telegram.key").exists() and notify.load_config(tmp / "home") is None
+
+
+def test_without_a_terminal_and_without_a_token_it_says_what_to_run(
+    env: tuple[FakeTelegram, str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
+    assert main(["extensions", "add", "telegram"]) == 1
+    assert "run it yourself in a terminal" in capsys.readouterr().err
+
+
+def test_no_message_in_time_leaves_nothing_half_installed(
+    env: tuple[FakeTelegram, str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state, base, tmp = env
+    state.reply("getMe", 200, {"ok": True, "result": {"username": "my_bot"}})
+    ask(monkeypatch, TOKEN)
+    assert main(["extensions", "add", "telegram", "--api-base", base, "--wait-seconds", "1"]) == 1
+    assert "send your bot a message" in capsys.readouterr().err.lower()
+    assert not (tmp / "home" / "telegram.key").exists() and not (tmp / "claude").exists()

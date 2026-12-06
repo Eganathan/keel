@@ -99,10 +99,9 @@ keel projects --auto                          # or: every folder there is a proj
 <p>From then on the briefing flags a doc as stale when a commit touched one of its watched paths after that commit, and the agent refreshes it from the git history and verifies it again. Nothing in a project&#x27;s own source is ever changed. Workspaces made before this feature get the new docs fields with <code>keel preset tracker</code>.</p>
 <h2 id="hear-from-claude-code-on-telegram-once-for-every-project">Hear from Claude Code on Telegram, once for every project</h2>
 <p>Set this up once for your machine and every project, new ones included, uses it. When Claude Code stops, needs you or hits an error, a short message arrives on your phone, and a reply continues the same session.</p>
-<pre><code>export KEEL_TELEGRAM_TOKEN=...        # your own bot's token, from @BotFather (or save it in the keychain)
-# send your bot any message once, so Keel can find your chat
-keel extensions add telegram --token-env KEEL_TELEGRAM_TOKEN
+<pre><code>keel extensions add telegram
 </code></pre>
+<p>It asks for your bot&#x27;s token (make a bot in Telegram with @BotFather: <code>/newbot</code>; the token is shown only as you paste it, nothing appears on screen), then tells you to open the bot and send it any message, and does the rest. The token is kept in <code>~/.config/keel/telegram.key</code>, readable only by you, outside every project and never committed. Prefer your own store? <code>--token-env NAME</code> or <code>--token-keychain NAME</code> use that instead.</p>
 <p>That checks the bot, finds your chat, sends a test message and adds three hooks (<code>Stop</code>, <code>Notification</code>, <code>StopFailure</code>) to your own <code>~/.claude/settings.json</code> (a backup is kept; your other hooks are untouched). Open <code>/hooks</code> in Claude Code once, or restart it.</p>
 <ul><li><strong>What you get:</strong> <code>✅ hub/main · 17:42</code> with &quot;Done.&quot; (or <code>--detail full</code> for Claude&#x27;s last reply, <code>❓</code> when it ended on a question).</li><li><strong>Replying:</strong> after a stop the hook waits (up to 30 minutes, <code>--listen-minutes</code>) for your reply and hands it to Claude as its</li></ul>
 <p>next instruction. A reply sent when nothing is waiting is kept in that project&#x27;s inbox until its next stop.</p>

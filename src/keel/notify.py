@@ -107,8 +107,24 @@ def _read_json(path: Path, default: Any) -> Any:
         return default
 
 
+FILE_REF = re.compile(r"^file:[a-z0-9][a-z0-9._-]{0,40}$")
+KEY_FILE = "telegram.key"  # the name of the file, not a value
+
+
+def _check_ref(ref: str) -> None:
+    if not FILE_REF.match(ref):
+        SecretRef.parse(ref)  # env:NAME or keychain:NAME, or it is refused
+
+
+def save_token(home: Path, token: str) -> str:
+    """Keep the bot token in a file only its owner can read, in the user's own Keel folder (never in a project, never
+    committed), and return the reference to it. The same protection as `~/.ssh` and `gh`'s own token file."""
+    _write(home / KEY_FILE, clean_token(token) + "\n", mode=0o600)
+    return f"file:{KEY_FILE}"
+
+
 def save_config(home: Path, config: Config) -> None:
-    SecretRef.parse(config.token_ref)  # a reference, or it is refused
+    _check_ref(config.token_ref)  # a reference, or it is refused
     if config.detail not in {"status", "full"}:
         raise ValidationError("detail is status or full")
     if config.listen_when not in {"away", "always"}:
@@ -248,7 +264,15 @@ def clean_token(value: str) -> str:
     return token
 
 
-def open_api(config: Config) -> Api:
+def open_api(config: Config, home: Path | None = None) -> Api:
+    if FILE_REF.match(config.token_ref):
+        path = (home or user_dir()) / config.token_ref.split(":", 1)[1]
+        try:
+            return Api(config, clean_token(path.read_text(encoding="utf-8")))
+        except OSError:
+            raise ValidationError(
+                f"the token file {path.name} is missing: run keel extensions add telegram again"
+            ) from None
     return Api(config, clean_token(resolve(SecretRef.parse(config.token_ref))))
 
 
@@ -372,7 +396,7 @@ def send(
     config: Config, home: Path, key: str | None, text: str, api: Api | None = None
 ) -> list[int]:
     """Send `text` to the chat (split if long). Remembers each message id as `key`'s, so a reply to it finds `key`."""
-    api = api or open_api(config)
+    api = api or open_api(config, home)
     ids: list[int] = []
     for piece in split_text(text):
         sent = api.call(
@@ -451,7 +475,7 @@ def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = No
     with _poll_lock(home) as mine:
         if not mine:
             return False
-        api = api or open_api(config)
+        api = api or open_api(config, home)
         offset = int(_read_json(_state(home, "offset.json"), {}).get("offset", 0))
         updates = (
             api.call(
@@ -476,7 +500,7 @@ def wait_for_reply(
     """Wait up to `minutes` for something said to project `key`. Returns the texts and why it stopped: `reply`,
     `timeout`, or `back` (a person returned to the keyboard, so the session is theirs again). Registers as waiting so an
     unaddressed message can find this session, and always unregisters, even when interrupted."""
-    api = api or open_api(config)
+    api = api or open_api(config, home)
     deadline = time.time() + minutes * 60
     register_waiting(home, key, minutes)
     try:
@@ -602,7 +626,7 @@ def handle(
             project=key,
             session=str(payload.get("session_id", ""))[:8],
         )
-        api = open_api(config)
+        api = open_api(config, home)
         _ping(config, home, payload, api)
         note(home, "info", "ping sent", project=key, ms=round((time.time() - started) * 1000))
         if event != "Stop":

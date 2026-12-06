@@ -4,7 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
-(nothing yet)
+- **Telegram setup is one command**: `keel extensions add telegram` asks for the bot's token (hidden), checks it with Telegram (three tries, in plain words), waits for you to message the bot, sends a test message and installs the hooks. The token is kept in a file only you can read in `~/.config/keel/` (or use `--token-env` / `--token-keychain`), and a token pasted with spaces, quotes, `NAME=` or a `bot` prefix is cleaned before use.
 
 ## [0.1.0a4] - 2026-12-06
 

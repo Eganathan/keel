@@ -128,10 +128,13 @@ Set this up once for your machine and every project, new ones included, uses it.
 error, a short message arrives on your phone, and a reply continues the same session.
 
 ```sh
-export KEEL_TELEGRAM_TOKEN=...        # your own bot's token, from @BotFather (or save it in the keychain)
-# send your bot any message once, so Keel can find your chat
-keel extensions add telegram --token-env KEEL_TELEGRAM_TOKEN
+keel extensions add telegram
 ```
+
+It asks for your bot's token (make a bot in Telegram with @BotFather: `/newbot`; the token is shown only as you paste it, nothing
+appears on screen), then tells you to open the bot and send it any message, and does the rest. The token is kept in
+`~/.config/keel/telegram.key`, readable only by you, outside every project and never committed. Prefer your own store?
+`--token-env NAME` or `--token-keychain NAME` use that instead.
 
 That checks the bot, finds your chat, sends a test message and adds three hooks (`Stop`, `Notification`, `StopFailure`) to your own
 `~/.claude/settings.json` (a backup is kept; your other hooks are untouched). Open `/hooks` in Claude Code once, or restart it.
