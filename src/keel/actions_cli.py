@@ -25,17 +25,17 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         "actions",
         parents=parents,
         help="extensions: a Markdown file and a script in .keel/actions/ (list, show, approve, run)",
-        description="A action is a Markdown file (what it is, and what an agent should do with it) and usually a script. "
+        description="An action is a Markdown file (what it is, and what an agent should do with it) and usually a script. "
         "It does nothing until a person approves the exact files; change either file and it stops until approved "
-        "again. Approving needs a terminal (or the web page): an agent can write a action but not approve one.",
+        "again. Approving needs a terminal (or the web page): an agent can write an action but not approve one.",
     )
     sub = parser.add_subparsers(dest="actions_command")
     sub.add_parser(
         "list", parents=parents, help="list the actions and where each stands (the default)"
     )
     for name, text in (
-        ("show", "what a action is, and the files an approval would cover"),
-        ("approve", "read a action's files and approve them (a person's action, at a terminal)"),
+        ("show", "what an action is, and the files an approval would cover"),
+        ("approve", "read an action's files and approve them (a person's action, at a terminal)"),
         ("revoke", "switch an approved action off (its slash command goes with it)"),
         (
             "remove",

@@ -1,12 +1,12 @@
 """Actions: a Markdown file and, usually, a script, that extend what Keel does for one workspace.
 
-A action lives in `.keel/actions/` as `<id>.md` (and its script beside it), or as a folder `<id>/action.md` with the
+An action lives in `.keel/actions/` as `<id>.md` (and its script beside it), or as a folder `<id>/action.md` with the
 script and any helper files. The frontmatter is the manifest (see `spec/schemas/action.schema.json`); the body is the
 instruction an agent reads. The files are the user's own data: an upgrade never rewrites them.
 
-One rule governs everything: **a action does nothing until a person approves the exact files.** Approval is the hash of
+One rule governs everything: **an action does nothing until a person approves the exact files.** Approval is the hash of
 the manifest and the script (every file of a folder action), kept per machine in `local/actions.json`, because a
-action that arrives in git is someone else's code until you have looked at it. An agent may write a action, but it has
+action that arrives in git is someone else's code until you have looked at it. An agent may write an action, but it has
 no way to approve one: the command asks at a terminal, and the web page is the person's own browser. Edit either file
 afterwards and the action stops running until it is approved again; `keel doctor` says so.
 
@@ -104,7 +104,7 @@ class Action:
 
 @dataclass(frozen=True)
 class Listed:
-    """A action as `keel actions` shows it: the action (or why it is not one) and where it stands."""
+    """An action as `keel actions` shows it: the action (or why it is not one) and where it stands."""
 
     id: str
     status: str  # approved | unapproved | changed | invalid | no-script
@@ -153,11 +153,11 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
-# -- reading a action ---------------------------------------------------------------------------------------------
+# -- reading an action ---------------------------------------------------------------------------------------------
 
 
 def parse(action_id: str, text: str, manifest: Path) -> Action:
-    """A action from the text of its Markdown file. Raises ValidationError, with the reason."""
+    """An action from the text of its Markdown file. Raises ValidationError, with the reason."""
     values, body = frontmatter.split(text, "action file")
     document: dict[str, Any] = {"id": action_id}
     for key in ("title", "description", "tier", "run", "mode", "tests"):
@@ -404,7 +404,7 @@ def run(
     record: bool = True,
 ) -> RunResult:
     """Run an approved action's script. Refuses anything not approved as it is now. Never raises for the script's own
-    failure: that is a result with `ok` false, because a action must not be able to break the caller."""
+    failure: that is a result with `ok` false, because an action must not be able to break the caller."""
     from keel.tools import (  # imported here: the tools import the doctor, which lists actions
         Audit,
         actor_name,
@@ -441,6 +441,9 @@ def run(
         "KEEL_WORKSPACE": str(root),
         "KEEL_PLUGIN": action_id,
         "KEEL_ACTOR": actor_name(client),
+        "KEEL_CHECK": "0"
+        if record
+        else "1",  # a script that writes should not, when it is only being checked
     }
     started = time.perf_counter()
     result: RunResult
@@ -535,7 +538,7 @@ def dispatch(
     root: Path, event: str, document: dict[str, Any], *, client: str = "cli"
 ) -> list[Outcome]:
     """Run every approved action that listens to `event` and matches `document`, in name order. Nothing here raises for
-    a action's own failure. A script that is itself running as a action starts no listeners (no loops)."""
+    an action's own failure. A script that is itself running as an action starts no listeners (no loops)."""
     if os.environ.get("KEEL_PLUGIN"):
         return []
     outcomes: list[Outcome] = []
@@ -612,8 +615,8 @@ def draft(
     *,
     replace: bool = False,
 ) -> Listed:
-    """Write a action's Markdown file (and script) from what an agent drafted. Nothing is written unless the whole
-    action is valid, and the action is never approved here: it waits for a person. Replacing a action that was
+    """Write an action's Markdown file (and script) from what an agent drafted. Nothing is written unless the whole
+    action is valid, and the action is never approved here: it waits for a person. Replacing an action that was
     approved switches it off, because the approval was of the old files."""
     fields = {**fields}
     if script is not None:
@@ -665,7 +668,7 @@ def library(root: Path, shown: int = 5) -> dict[str, Any] | None:
 
 
 def prompt_name(action_id: str) -> str:
-    """The MCP prompt (and so the slash command) of a action."""
+    """The MCP prompt (and so the slash command) of an action."""
     return f"run-{action_id}"
 
 

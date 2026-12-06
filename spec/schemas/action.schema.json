@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:keel:spec:action:v1",
   "title": "Action manifest",
-  "description": "The frontmatter of a action's Markdown file (.keel/actions/<id>.md, or <id>/action.md), as a document. A action is that file plus an optional script in any language next to it; the body of the file is the instruction an agent reads. A action does nothing until a person approves the hash of its files, and stops again if either file changes. Action files are the user's own data: an upgrade never rewrites them, and new optional keys may be added without a format change.",
+  "description": "The frontmatter of an action's Markdown file (.keel/actions/<id>.md, or <id>/action.md), as a document. An action is that file plus an optional script in any language next to it; the body of the file is the instruction an agent reads. An action does nothing until a person approves the hash of its files, and stops again if either file changes. Action files are the user's own data: an upgrade never rewrites them, and new optional keys may be added without a format change.",
   "type": "object",
   "required": ["id", "title", "description", "tier"],
   "additionalProperties": false,
@@ -26,7 +26,7 @@
     "run": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$",
-      "description": "The script, in the same folder as this file. Run by extension: .py, .sh, .js; anything else must be executable. Optional: a action may be only instructions."
+      "description": "The script, in the same folder as this file. Run by extension: .py, .sh, .js; anything else must be executable. Optional: an action may be only instructions."
     },
     "tests": {
       "type": "string",

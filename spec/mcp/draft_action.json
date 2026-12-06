@@ -1,6 +1,6 @@
 {
   "name": "draft_action",
-  "description": "Save a script for later use as a action: a Markdown file (title, when to use it, what it does, the instructions to follow) and the script beside it, in .keel/actions/. Use it when the user asks for a reusable script or listener. Nothing is written unless the whole action is valid, and it does nothing until the user approves it with `keel actions approve <id>` (you cannot). The script reads one JSON document on stdin ({action, args, event, workspace}) and prints JSON or text; it runs with the user's permissions, so keep it small, readable and honest about its `tier` (read: only looks; write: changes files or the workspace; outbound: sends something off the machine). A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with `match` (key=value: collection, project, from, to, id); a before_ listener must have no side effects. Existing actions are not overwritten unless `replace` is true, which switches an approved one off until approved again.",
+  "description": "Save a script for later use as an action: a Markdown file (title, when to use it, what it does, the instructions to follow) and the script beside it, in .keel/actions/. Use it when the user asks for a reusable script or listener. Nothing is written unless the whole action is valid, and it does nothing until the user approves it with `keel actions approve <id>` (you cannot). The script reads one JSON document on stdin ({action, args, event, workspace}) and prints JSON or text; it runs with the user's permissions, so keep it small, readable and honest about its `tier` (read: only looks; write: changes files or the workspace; outbound: sends something off the machine). A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with `match` (key=value: collection, project, from, to, id); a before_ listener must have no side effects. Existing actions are not overwritten unless `replace` is true, which switches an approved one off until approved again.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -24,7 +24,7 @@
       "script": {
         "type": "string",
         "maxLength": 512000,
-        "description": "The script's text. Optional: a action may be only instructions."
+        "description": "The script's text. Optional: an action may be only instructions."
       },
       "run": {
         "type": "string",

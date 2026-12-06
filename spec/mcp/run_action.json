@@ -1,6 +1,6 @@
 {
   "name": "run_action",
-  "description": "Run an approved action (a saved script) with the text arguments it declares, and return its output. A action that is not approved, or has changed since it was approved, is refused: a person approves it, you cannot. A action that sends things off the machine is refused while outbound is off. The action runs with the user's permissions: use it as its Markdown says.",
+  "description": "Run an approved action (a saved script) with the text arguments it declares, and return its output. An action that is not approved, or has changed since it was approved, is refused: a person approves it, you cannot. An action that sends things off the machine is refused while outbound is off. The action runs with the user's permissions: use it as its Markdown says.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
