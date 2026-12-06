@@ -436,3 +436,32 @@ def test_a_token_pasted_with_stray_characters_is_cleaned_before_use(
 ) -> None:
     for pasted in (f"  {TOKEN}\n", f'"{TOKEN}"', f"bot{TOKEN}", f"TELEGRAM_BOT_TOKEN={TOKEN}"):
         assert notify.clean_token(pasted) == TOKEN, pasted
+
+
+def test_the_token_is_found_inside_whatever_was_pasted() -> None:
+    junk = [
+        f"\x1b[200~{TOKEN}\x1b[201~",  # a terminal's bracketed-paste markers
+        f"export TELEGRAM_BOT_TOKEN='{TOKEN}'\n",
+        f"https://api.telegram.org/bot{TOKEN}/getMe",
+        f"​{TOKEN} ",  # an invisible space or two from a web page
+        f"Use this token to access the HTTP API:\n{TOKEN}\nKeep your token secure",
+    ]
+    for pasted in junk:
+        assert notify.clean_token(pasted) == TOKEN, repr(pasted)
+
+
+def test_the_shape_of_a_token_can_be_said_without_saying_the_token() -> None:
+    shape = notify.token_shape(TOKEN)
+    assert "6 digits" in shape and "colon" in shape and TOKEN not in shape and "FAKE" not in shape
+    assert "no colon" in notify.token_shape("abcdef")
+
+
+def test_a_rejection_says_what_telegram_answered_and_the_shape_sent(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    fake[0].reply("getMe", 401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
+    cfg = notify.load_config(home)
+    assert cfg is not None
+    with pytest.raises(Exception) as caught:
+        notify.open_api(cfg, home).call("getMe", {})
+    assert "Unauthorized" in str(caught.value) and TOKEN not in str(caught.value)

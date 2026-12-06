@@ -245,7 +245,17 @@ class Api:
             ) as response:  # noqa: S310
                 document = json.loads(response.read(2_000_000) or b"{}")
         except urllib.error.HTTPError as error:
-            raise SendError(self._problem(method, error.code)) from None
+            said = ""
+            with contextlib.suppress(Exception):
+                said = str(json.loads(error.read(2000)).get("description", ""))[:80]
+            raise SendError(
+                self._problem(method, error.code)
+                + (
+                    f" (Telegram says: {said}, code {error.code})"
+                    if said
+                    else f" (code {error.code})"
+                )
+            ) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             raise SendError("Telegram could not be reached from this machine") from None
         if not document.get("ok"):
@@ -253,15 +263,32 @@ class Api:
         return document.get("result")
 
 
+_TOKEN = re.compile(r"(\d{5,12}):([A-Za-z0-9_-]{20,})")
+
+
 def clean_token(value: str) -> str:
-    """A bot token as BotFather gives it (`123456:ABC...`), from what was pasted: without spaces, a newline, quotes, a
-    `NAME=` prefix or a leading `bot` (the form used in API addresses)."""
-    token = value.strip().strip("\"'").strip()
+    """A bot token as BotFather gives it (`123456:ABC...`), found inside whatever was pasted: with spaces, quotes, a
+    `NAME=` prefix, a leading `bot`, a whole API address, a terminal's paste markers or invisible characters around it."""
+    found = _TOKEN.search(value)
+    if found:
+        return found.group(0)
+    token = "".join(
+        ch for ch in value if ch.isprintable() and not ch.isspace()
+    )  # nothing recognisable: just tidy it
+    token = token.strip("\"'")
     if "=" in token:
-        token = token.rsplit("=", 1)[1].strip().strip("\"'")
+        token = token.rsplit("=", 1)[1].strip("\"'")
     if token.lower().startswith("bot") and token[3:4].isdigit():
         token = token[3:]
     return token
+
+
+def token_shape(token: str) -> str:
+    """What a token looks like, never the token: its length, and the digits, colon and characters it is made of."""
+    head, colon, tail = token.partition(":")
+    if not colon:
+        return f"{len(token)} characters with no colon (a bot token has one)"
+    return f"{len(token)} characters: {len(head)} digits, a colon, {len(tail)} more"
 
 
 def open_api(config: Config, home: Path | None = None) -> Api:
