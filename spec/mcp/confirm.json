@@ -1,0 +1,23 @@
+{
+  "name": "confirm",
+  "description": "Confirm that work which sat in testing works for real: its changelog rows (status testing) become live, the todos they name move from testing to done, and a release in testing whose version matches moves to live. With nothing chosen it only lists what is waiting. Choose with `match` (a keyword in the title, description, todo or version), `version`, `project`, or `all` (say it outright to confirm everything). `dry_run` shows what would change. The result names the stale docs of the confirmed projects first: ask the user whether to refresh them. Ask the user which work is confirmed before calling this with a choice.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "match": { "type": "string", "minLength": 1, "maxLength": 100 },
+      "version": { "type": "string", "minLength": 1, "maxLength": 50 },
+      "project": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+      "all": { "type": "boolean" },
+      "dry_run": { "type": "boolean" }
+    },
+    "required": []
+  }
+}

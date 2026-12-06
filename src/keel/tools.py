@@ -42,7 +42,7 @@ from keel.discover import discover, ensure_registered, track
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.flow import overflow
-from keel.freshness import project_of_item
+from keel.freshness import project_of_item, stale_docs
 from keel.gitinfo import head
 from keel.ids import slug
 from keel.lifecycle import add_note, finish, start
@@ -637,6 +637,109 @@ class Toolbox:
                 "next": "call setup_status and follow its mode",
             }
         return result
+
+    def _tool_confirm(self, args: dict[str, Any]) -> dict[str, Any]:
+        ws = self.workspace
+        try:
+            has_status = any(f.name == "status" for f in ws.get_collection("changelog").fields)
+        except NotFoundError:
+            has_status = False
+        if not has_status:
+            raise NotFoundError(
+                "confirm needs a changelog collection with a status field (the tracker preset has one)"
+            )
+        pending = [i for i in ws.list_items("changelog") if i.fields.get("status") == "testing"]
+        if args.get("project"):
+            pending = [i for i in pending if i.fields.get("project") == args["project"]]
+        listed = [
+            {
+                "id": i.id,
+                "title": i.title,
+                "project": i.fields.get("project"),
+                "version": i.fields.get("version"),
+                "todo": i.fields.get("todo"),
+            }
+            for i in pending
+        ]
+        chosen = bool(args.get("match") or args.get("version") or args.get("all"))
+        if not chosen:
+            return {
+                "applied": False,
+                "pending": listed,
+                "confirmed": [],
+                "releases": [],
+                "stale_docs": [],
+                "notes": [],
+                "next": "ask the user which of these are confirmed, then call confirm with match, version or all",
+            }
+        if args.get("version"):
+            pending = [i for i in pending if str(i.fields.get("version")) == args["version"]]
+        if args.get("match"):
+            needle = args["match"].casefold()
+            pending = [
+                i
+                for i in pending
+                if needle
+                in " ".join(
+                    str(v)
+                    for v in (i.title, i.description, i.fields.get("todo"), i.fields.get("version"))
+                ).casefold()
+            ]
+        dry = bool(args.get("dry_run"))
+        confirmed: list[dict[str, Any]] = []
+        notes: list[str] = []
+        for row in pending:
+            todo_id = row.fields.get("todo")
+            moved: str | None = None
+            if not dry:
+                self._invoke(
+                    "update_item",
+                    {"collection": "changelog", "id": row.id, "fields": {"status": "live"}},
+                )
+            if isinstance(todo_id, str) and todo_id:
+                try:
+                    if ws.get_item("todos", todo_id).state == "testing":
+                        if not dry:
+                            self._invoke(
+                                "move_item",
+                                {"collection": "todos", "id": todo_id, "to_state": "done"},
+                            )
+                        moved = todo_id
+                    else:
+                        notes.append(f"todo {todo_id} is not in testing, so it was left as it is")
+                except KeelError as error:
+                    notes.append(f"todo {todo_id} was not moved: {error}")
+            confirmed.append({"changelog": row.id, "todo": moved})
+        releases: list[str] = []
+        versions = {str(i.fields.get("version")) for i in pending if i.fields.get("version")}
+        if args.get("version"):
+            versions.add(args["version"])
+        try:
+            for release in ws.list_items("releases"):
+                if release.state == "testing" and str(release.fields.get("version")) in versions:
+                    if not dry:
+                        self._invoke(
+                            "move_item",
+                            {"collection": "releases", "id": release.id, "to_state": "live"},
+                        )
+                    releases.append(release.id)
+        except NotFoundError:
+            pass
+        projects = {str(i.fields.get("project")) for i in pending if i.fields.get("project")}
+        stale = [d.to_document() for p in sorted(projects) for d in stale_docs(ws, p)]
+        return {
+            "applied": not dry and bool(confirmed),
+            "pending": listed,
+            "confirmed": confirmed,
+            "releases": releases,
+            "stale_docs": stale,
+            "notes": notes,
+            "next": (
+                "these docs may now be out of date: ask the user whether to refresh them"
+                if stale
+                else "done: tell the user in one line per item"
+            ),
+        }
 
     def _tool_list_actions(self, _: dict[str, Any]) -> dict[str, Any]:
         rows = actions.listing(self.workspace.root)

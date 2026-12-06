@@ -664,6 +664,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="copy a key into a field",
     )
 
+    confirm = commands.add_parser(
+        "confirm",
+        parents=[common, readable],
+        help="confirm work that sat in testing: changelog rows go live, their todos done (no choice lists what waits)",
+    )
+    confirm.add_argument(
+        "match", nargs="?", help="a keyword in the title, description, todo or version"
+    )
+    confirm.add_argument("--version", help="confirm this version's rows and its release")
+    confirm.add_argument("--project", help="only this project")
+    confirm.add_argument("--all", action="store_true", help="confirm everything waiting")
+    confirm.add_argument(
+        "--dry-run", action="store_true", help="say what would change, change nothing"
+    )
     doctor = commands.add_parser(
         "doctor", parents=[common, readable], help="check the workspace files for problems"
     )
@@ -1829,6 +1843,23 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _confirm_lines(data: dict[str, Any]) -> list[str]:
+    lines = [f"stale doc: {d['id']} ({d['project']}): {d['reason']}" for d in data["stale_docs"]]
+    if not data["confirmed"]:
+        lines += [
+            f"waiting: {p['id']} ({p['project'] or '-'} {p['version'] or '-'}): {p['title']}"
+            for p in data["pending"]
+        ]
+        return lines or ["nothing is waiting in testing"]
+    verb = "confirmed" if data["applied"] else "would confirm"
+    for c in data["confirmed"]:
+        lines.append(
+            f"{verb}: {c['changelog']}" + (f" (todo {c['todo']} done)" if c["todo"] else "")
+        )
+    lines += [f"{verb}: release {r} live" for r in data["releases"]]
+    return [*lines, *data["notes"]]
+
+
 def _cmd_with_toolbox(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     box = Toolbox(workspace, client="cli")
@@ -1865,6 +1896,21 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             _emit(data, args.json, lambda d: _grouped_lines(d, args))
         else:
             _emit(data, args.json, _shaped(args, lambda d: d["items"]) or _list_lines)
+    elif args.command == "confirm":
+        params = {
+            k: v
+            for k, v in {
+                "match": args.match,
+                "version": args.version,
+                "project": args.project,
+            }.items()
+            if v
+        }
+        if args.all:
+            params["all"] = True
+        if args.dry_run:
+            params["dry_run"] = True
+        _emit(box.call("confirm", params), args.json, _confirm_lines)
     elif args.command == "show":
         item = box.call("get_item", {"collection": args.collection, "id": args.id})
         _emit(project(item, _fields(args)), args.json, _item_lines)

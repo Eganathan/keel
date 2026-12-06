@@ -181,7 +181,7 @@ def _recipes(_: Workspace, schema: dict[str, Any]) -> list[str]:
     if _has(schema, "changelog", "todo", "status"):
         lines += [
             '- A changelog row for finished work: `keel add changelog <id> --title "..." --description "..." '
-            "--field todo=<todo id> --field status=dev` (status moves to live later with `keel update`).",
+            "--field todo=<todo id> --field status=testing`. When the user says work is confirmed, call `confirm` (no arguments lists what waits; then `match`, `version` or `all`).",
         ]
     if _has(schema, "rcas", "project"):
         lines += [
