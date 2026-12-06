@@ -237,8 +237,19 @@ class Api:
         return document.get("result")
 
 
+def clean_token(value: str) -> str:
+    """A bot token as BotFather gives it (`123456:ABC...`), from what was pasted: without spaces, a newline, quotes, a
+    `NAME=` prefix or a leading `bot` (the form used in API addresses)."""
+    token = value.strip().strip("\"'").strip()
+    if "=" in token:
+        token = token.rsplit("=", 1)[1].strip().strip("\"'")
+    if token.lower().startswith("bot") and token[3:4].isdigit():
+        token = token[3:]
+    return token
+
+
 def open_api(config: Config) -> Api:
-    return Api(config, resolve(SecretRef.parse(config.token_ref)))
+    return Api(config, clean_token(resolve(SecretRef.parse(config.token_ref))))
 
 
 def slug(name: str) -> str:

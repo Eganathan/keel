@@ -429,3 +429,10 @@ def test_an_update_is_never_delivered_twice(
     notify.poll_once(cfg, home, timeout=0)
     assert notify.take_inbox(home, "hub") == ["once"]
     assert notify.take_inbox(home, "hub") == []
+
+
+def test_a_token_pasted_with_stray_characters_is_cleaned_before_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for pasted in (f"  {TOKEN}\n", f'"{TOKEN}"', f"bot{TOKEN}", f"TELEGRAM_BOT_TOKEN={TOKEN}"):
+        assert notify.clean_token(pasted) == TOKEN, pasted
