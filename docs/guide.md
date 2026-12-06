@@ -139,13 +139,14 @@ appears on screen), then tells you to open the bot and send it any message, and 
 That checks the bot, finds your chat, sends a test message and adds three hooks (`Stop`, `Notification`, `StopFailure`) to your own
 `~/.claude/settings.json` (a backup is kept; your other hooks are untouched). Open `/hooks` in Claude Code once, or restart it.
 
-- **What you get:** `✅ hub/main · 17:42` with "Done." (or `--detail full` for Claude's last reply, `❓` when it ended on a question).
+- **What you get:** `✅ hub/main · 4m · 17:42` (the turn's length; `⏳` for a usage limit, `⚠️` for an error) with "Done." (or `--detail full` for Claude's last reply, `❓` when it ended on a question).
 - **Replying:** after a stop the hook waits (up to 30 minutes, `--listen-minutes`) for your reply and hands it to Claude as its
   next instruction. A reply sent when nothing is waiting is kept in that project's inbox until its next stop.
 - **It never holds your session hostage.** It waits only while you are away from the keyboard (`--listen-when always` waits after
   every stop), stops waiting the moment you touch the keyboard or mouse, does not wait while background agents or commands of that
   session are still running (a waiting hook would hold their reports back), ends on Esc, and has a hard time limit that ends
   before Claude Code would kill it. On a system that cannot tell whether you are there (anything but macOS) it treats you as away.
+- **Commands from your phone:** send `/help` to see them. `/status` (keyboard, battery, who is waiting), `/todos` (the next five open todos, most urgent first) and `/keep` (listen for another full window) are answered by Keel at once without waking Claude. Any other `/name` runs the project's own approved Keel action of that name, or its `.claude/commands/name.md`, in the session, with the words after it as arguments (`/daily`, `/sync the api docs`). An unknown one is answered and never passed on.
 - **Which project:** every message names its project. A reply to a message goes to that message's project; `@hub do the docs` goes
   to `hub`; a plain message goes to the one project waiting (or the last one that pinged you), and if several are waiting Keel asks
   which. Only messages from your own chat are read.

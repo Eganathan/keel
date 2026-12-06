@@ -537,3 +537,123 @@ def test_coming_back_to_the_keyboard_does_not_send_a_giving_up_message(
     monkeypatch.setattr(notify, "idle_seconds", lambda: next(readings, 2.0))
     quick(home, stop(project(tmp_path, "hub")), minutes=5)
     assert all("stopped listening" not in p["text"] for p in fake[0].sent())
+
+
+# -- /commands from the phone: local ones answered at once, others run as the project's own actions or commands ----------
+
+
+def hub_with_workspace(tmp_path: Path) -> str:
+    from keel import actions
+    from keel.presets import install_tracker
+    from keel.store import Workspace
+
+    cwd = tmp_path / "hub"
+    cwd.mkdir()
+    ws = Workspace.init(cwd / ".keel", "Hub")
+    install_tracker(ws)
+    for todo, priority in (("later", "P2"), ("urgent", "P0"), ("soon", "P1")):
+        from tests.helpers import make_item
+
+        ws.add_item(
+            make_item(
+                todo,
+                collection="todos",
+                title=todo.title(),
+                fields={"project": "hub", "priority": priority},
+            )
+        )
+    folder = ws.root / "actions"
+    folder.mkdir()
+    (folder / "daily.md").write_text(
+        "---\ntitle: Daily\ndescription: The focus.\ntier: read\nrun: daily.py\n---\nShow the focus as it is.\n"
+    )
+    (folder / "daily.py").write_text("print('{}')\n")
+    actions.approve(ws.root, "daily", by="t")
+    commands = cwd / ".claude" / "commands"
+    commands.mkdir(parents=True)
+    (commands / "sync.md").write_text(
+        "---\ndescription: Sync the docs\n---\nCheck the docs against the code. Focus: $ARGUMENTS\n"
+    )
+    return str(cwd)
+
+
+def ping_and_say(
+    home: Path, fake: tuple[FakeTelegram, str], cwd: str, text: str, **kw: Any
+) -> None:
+    quick(home, stop(cwd))  # the ping teaches Keel where this project lives (message 101, 102...)
+    fake[0].say(text, **kw)
+
+
+def test_help_lists_what_can_be_run_without_waking_claude(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = hub_with_workspace(tmp_path)
+    ping_and_say(home, fake, cwd, "/help", reply_to=101)
+    notify.poll_once(notify.load_config(home), home, timeout=0)  # type: ignore[arg-type]
+    answer = fake[0].sent()[-1]["text"]
+    assert "/daily" in answer and "/sync" in answer and "/todos" in answer and "/status" in answer
+    assert notify.take_inbox(home, "hub") == []  # answered by Keel; Claude was not asked
+
+
+def test_todos_shows_the_next_ones_with_the_most_urgent_first(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = hub_with_workspace(tmp_path)
+    ping_and_say(home, fake, cwd, "/todos", reply_to=101)
+    notify.poll_once(notify.load_config(home), home, timeout=0)  # type: ignore[arg-type]
+    answer = fake[0].sent()[-1]["text"]
+    assert answer.index("urgent") < answer.index("soon") < answer.index("later")
+    assert "P0" in answer
+
+
+def test_status_says_what_the_machine_and_the_sessions_are_doing(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = hub_with_workspace(tmp_path)
+    ping_and_say(home, fake, cwd, "/status", reply_to=101)
+    notify.poll_once(notify.load_config(home), home, timeout=0)  # type: ignore[arg-type]
+    answer = fake[0].sent()[-1]["text"]
+    assert "keyboard" in answer and "hub" in answer
+
+
+def test_an_action_runs_as_a_command_and_claude_is_told_how(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = hub_with_workspace(tmp_path)
+    ping_and_say(home, fake, cwd, "/daily now please", reply_to=101)
+    out = quick(home, stop(cwd))
+    assert out is not None
+    reason = out["reason"]
+    assert (
+        "/daily" in reason
+        and "run_action" in reason
+        and "Show the focus as it is." in reason
+        and "now please" in reason
+    )
+
+
+def test_a_project_command_file_is_used_with_its_arguments(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = hub_with_workspace(tmp_path)
+    ping_and_say(home, fake, cwd, "/sync the api docs", reply_to=101)
+    out = quick(home, stop(cwd))
+    assert (
+        out is not None and "Check the docs against the code. Focus: the api docs" in out["reason"]
+    )
+
+
+def test_an_unknown_command_is_answered_and_not_passed_to_claude(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    cwd = hub_with_workspace(tmp_path)
+    ping_and_say(home, fake, cwd, "/nonsense", reply_to=101)
+    notify.poll_once(notify.load_config(home), home, timeout=0)  # type: ignore[arg-type]
+    assert "don't know /nonsense" in fake[0].sent()[-1]["text"]
+    assert notify.take_inbox(home, "hub") == []
+
+
+def test_keep_extends_a_wait_that_is_about_to_end(home: Path) -> None:
+    notify.post_control(home, "hub", "keep")
+    assert notify.take_control(home, "hub") == ["keep"]
+    assert notify.take_control(home, "hub") == []

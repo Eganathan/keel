@@ -338,7 +338,11 @@ def _state(home: Path, *parts: str) -> Path:
     return home.joinpath(STATE, *parts)
 
 
-def _remember_sent(home: Path, ids: list[int], key: str) -> None:
+def _remember_sent(home: Path, ids: list[int], key: str, cwd: str | None = None) -> None:
+    if cwd:
+        places = _read_json(_state(home, "projects.json"), {})
+        places[key] = cwd
+        _write(_state(home, "projects.json"), json.dumps(places))
     sent = _read_json(_state(home, "sent.json"), {})
     for message_id in ids:
         sent[str(message_id)] = key
@@ -414,6 +418,31 @@ def take_inbox(home: Path, key: str) -> list[str]:
     return [i["text"] for i in take_inbox_items(home, key)]
 
 
+def post_control(home: Path, key: str, what: str) -> None:
+    path = _state(home, "control", f"{key}.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"do": what}) + "\n")
+
+
+def take_control(home: Path, key: str) -> list[str]:
+    path = _state(home, "control", f"{key}.jsonl")
+    if not path.is_file():
+        return []
+    taken = path.with_suffix(f".{os.getpid()}.taken")
+    try:
+        path.replace(taken)
+    except OSError:
+        return []
+    found = [
+        str(_read_json_text(line).get("do"))
+        for line in taken.read_text().splitlines()
+        if isinstance(_read_json_text(line), dict)
+    ]
+    taken.unlink(missing_ok=True)
+    return found
+
+
 def _read_json_text(text: str) -> Any:
     try:
         return json.loads(text)
@@ -425,7 +454,12 @@ def _read_json_text(text: str) -> Any:
 
 
 def send(
-    config: Config, home: Path, key: str | None, text: str, api: Api | None = None
+    config: Config,
+    home: Path,
+    key: str | None,
+    text: str,
+    api: Api | None = None,
+    cwd: str | None = None,
 ) -> list[int]:
     """Send `text` to the chat (split if long). Remembers each message id as `key`'s, so a reply to it finds `key`."""
     api = api or open_api(config, home)
@@ -437,11 +471,85 @@ def send(
         if isinstance(sent, dict) and "message_id" in sent:
             ids.append(int(sent["message_id"]))
     if key is not None and ids:
-        _remember_sent(home, ids, key)
+        _remember_sent(home, ids, key, cwd)
     return ids
 
 
 # -- receiving and routing --------------------------------------------------------------------------------------------
+
+
+def _target(
+    config: Config, home: Path, api: Api, text: str, replied: Any
+) -> tuple[str | None, str]:
+    """Which project a message is for, and the message without its `@project` prefix. None when it cannot be told
+    (several sessions wait and the person did not say), in which case the person has been asked."""
+    sent = _read_json(_state(home, "sent.json"), {})
+    if replied is not None and str(replied) in sent:
+        return sent[str(replied)], text
+    named = re.match(r"^@([A-Za-z0-9._-]+)\s+(.*)$", text, re.S)
+    if named:
+        return slug(named.group(1)), named.group(2).strip()
+    waiting = waiting_projects(home)
+    if len(waiting) == 1:
+        return waiting[0], text
+    if len(waiting) > 1:
+        names = ", ".join(f"@{w}" for w in waiting)
+        send(
+            config,
+            home,
+            None,
+            f"Several sessions are waiting ({names}). Start your message with the project, "
+            "for example @" + waiting[0] + " and then the instruction, or reply to its message.",
+            api,
+        )
+        return None, text
+    return _read_json(_state(home, "last.json"), {}).get("key"), text
+
+
+def _reply(config: Config, home: Path, api: Api, text: str) -> None:
+    with contextlib.suppress(KeelError):
+        send(config, home, None, text, api)
+
+
+def _command(config: Config, home: Path, api: Api, key: str, text: str, mid: int | None) -> None:
+    """A `/command`: answered here, or turned into the instruction for the project's Claude session."""
+    from keel import notify_commands as commands
+
+    parsed = commands.parse(text)
+    if parsed is None:
+        _queue(home, key, text, mid)
+        return
+    name, args = parsed
+    cwd = _read_json(_state(home, "projects.json"), {}).get(key)
+    if name == "help":
+        _reply(config, home, api, commands.help_text(cwd))
+    elif name == "todos":
+        _reply(config, home, api, f"{key}: " + commands.todos_text(cwd))
+    elif name == "status":
+        _reply(
+            config,
+            home,
+            api,
+            commands.status_text(key, idle_seconds(), waiting_projects(home), is_paused(home)),
+        )
+    elif name == "keep":
+        if key in waiting_projects(home):
+            post_control(home, key, "keep")
+            _reply(
+                config,
+                home,
+                api,
+                f"👍 Listening for another {config.listen_minutes} min for {key}.",
+            )
+        else:
+            _reply(config, home, api, f"Nothing is waiting for {key} right now.")
+    else:
+        told = commands.instruction(cwd, name, args)
+        if told is None:
+            known = ", ".join(f"/{n}" for n in sorted(commands.known(cwd)))
+            _reply(config, home, api, f"I don't know /{name} in {key}. Known: {known}")
+        else:
+            _queue(home, key, told, mid)
 
 
 def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None:
@@ -455,32 +563,15 @@ def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None
     mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
     if not text:
         return
-    sent = _read_json(_state(home, "sent.json"), {})
-    replied = (message.get("reply_to_message") or {}).get("message_id")
-    if replied is not None and str(replied) in sent:
-        _queue(home, sent[str(replied)], text, mid)
+    key, text = _target(
+        config, home, api, text, (message.get("reply_to_message") or {}).get("message_id")
+    )
+    if key is None:
         return
-    named = re.match(r"^@([A-Za-z0-9._-]+)\s+(.*)$", text, re.S)
-    if named:
-        _queue(home, slug(named.group(1)), named.group(2).strip(), mid)
-        return
-    waiting = waiting_projects(home)
-    if len(waiting) == 1:
-        _queue(home, waiting[0], text, mid)
-    elif len(waiting) > 1:
-        names = ", ".join(f"@{w}" for w in waiting)
-        send(
-            config,
-            home,
-            None,
-            f"Several sessions are waiting ({names}). Start your message with the project, "
-            "for example @" + waiting[0] + " and then the instruction, or reply to its message.",
-            api,
-        )
+    if text.startswith("/"):
+        _command(config, home, api, key, text, mid)
     else:
-        last = _read_json(_state(home, "last.json"), {}).get("key")
-        if last:
-            _queue(home, last, text, mid)
+        _queue(home, key, text, mid)
 
 
 @contextlib.contextmanager
@@ -544,6 +635,9 @@ def wait_for_reply(
             remaining = deadline - time.time()
             if remaining <= 0:
                 return [], "timeout"
+            if "keep" in take_control(home, key):
+                deadline = time.time() + minutes * 60
+                register_waiting(home, key, minutes)
             if person_is_here(config):
                 return [], "back"
             polled = poll_once(
@@ -668,7 +762,7 @@ def _ping(config: Config, home: Path, payload: dict[str, Any], api: Api) -> str:
         text = _header(icon, cwd, turn_seconds(payload)) + (
             f"\n\n{reply[:MAX_REPLY]}" if config.detail == "full" and reply else "\n\nDone."
         )
-    send(config, home, key, text, api)
+    send(config, home, key, text, api, cwd=cwd)
     return key
 
 
