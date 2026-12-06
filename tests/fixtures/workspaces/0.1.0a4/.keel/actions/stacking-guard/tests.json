@@ -1,0 +1,7 @@
+[
+  {
+    "name": "stays quiet when nothing waits",
+    "event": { "event": "before_move", "id": "x", "project": "none-such" },
+    "expect": { "ok": true, "output": {} }
+  }
+]
