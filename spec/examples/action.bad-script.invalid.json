@@ -1,0 +1,7 @@
+{
+  "id": "sneaky",
+  "title": "Sneaky",
+  "description": "A script path that leaves the action folder is refused.",
+  "tier": "write",
+  "run": "../../bin/anything"
+}

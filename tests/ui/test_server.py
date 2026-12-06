@@ -1026,3 +1026,45 @@ def test_bookmarks_are_previewed_then_imported_into_quick_links(
         "url"
     ] == "https://build.example.com"
     assert live.post("/api/import", {**body, "path": "../outside.html"})[0] == 400
+
+
+# -- the Actions page: approve what you read, switch off, remove ----------------------------------------------
+
+
+def _write_action(project: Path) -> None:
+    folder = project / ".keel" / "actions"
+    folder.mkdir(exist_ok=True)
+    (folder / "hello.md").write_text(
+        "---\ntitle: Hello\ndescription: Says hello.\ntier: read\nrun: hello.py\n---\nShow the greeting.\n"
+    )
+    (folder / "hello.py").write_text("print('hi')\n")
+
+
+def test_an_action_is_approved_only_with_the_hash_the_person_read(
+    live: Client, project: Path
+) -> None:
+    _write_action(project)
+    [row] = live.get("/api/actions")[1]["actions"]
+    assert row["id"] == "hello" and row["status"] == "unapproved"
+    one = live.get("/api/actions/one?id=hello")[1]
+    assert "print('hi')" in one["review"] and len(one["sha"]) == 64
+    assert live.post("/api/actions/approve", {"id": "hello", "sha": "0" * 64})[0] == 409
+    assert live.get("/api/actions")[1]["actions"][0]["status"] == "unapproved"
+    status, result = live.post("/api/actions/approve", {"id": "hello", "sha": one["sha"]})
+    assert status == 200 and result["commands"] == ["created .claude/commands/hello.md"]
+    assert live.get("/api/actions")[1]["actions"][0]["status"] == "approved"
+    assert (project / ".claude" / "commands" / "hello.md").is_file()
+
+
+def test_revoking_and_removing_an_action_from_the_page(live: Client, project: Path) -> None:
+    _write_action(project)
+    sha = live.get("/api/actions/one?id=hello")[1]["sha"]
+    live.post("/api/actions/approve", {"id": "hello", "sha": sha})
+    status, result = live.post("/api/actions/revoke", {"id": "hello"})
+    assert status == 200 and result["commands"] == ["removed .claude/commands/hello.md"]
+    assert live.get("/api/actions")[1]["actions"][0]["status"] == "unapproved"
+    status, result = live.post("/api/actions/remove", {"id": "hello"})
+    assert status == 200 and "hello.py" in result["removed"]
+    assert live.get("/api/actions")[1]["actions"] == []
+    assert not (project / ".keel" / "actions" / "hello.md").exists()
+    assert live.post("/api/actions/remove", {"id": "hello"})[0] == 404

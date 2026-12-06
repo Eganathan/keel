@@ -24,7 +24,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import feedback, modes
+from keel import actions, feedback, modes
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -47,7 +47,7 @@ from keel.gitinfo import head
 from keel.ids import slug
 from keel.lifecycle import add_note, finish, start
 from keel.minimd import to_html
-from keel.model import Collection, Item
+from keel.model import SCHEMA_VERSION, Collection, Item
 from keel.output import project
 from keel.projects import (
     belongs_to,
@@ -197,6 +197,12 @@ class Audit:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+LEAN_ROW = (
+    "id",
+    "title",
+    "state",
+    "parent",
+)  # what list_items returns for an item unless `fields` asks for more
 FIRST_RUN_ONLY = {
     "init_workspace"
 }  # offered by `keel.bootstrap` before a workspace exists, never after
@@ -220,6 +226,13 @@ class Toolbox:
             name: getattr(self, f"_tool_{name}") for name in self.specs
         }
         self._dry = False
+        self._notes: list[
+            dict[str, str]
+        ] = []  # what listeners said during this call, handed back with the result
+        self._deferred: list[Callable[[], None]] | None = (
+            None  # after-events of a batch, held until it commits
+        )
+        workspace.move_hook = self._on_move
         self.clock: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(datetime.UTC)
         self._sent: deque[float] = deque()
         self._pending: dict[str, float] = {}
@@ -263,8 +276,9 @@ class Toolbox:
         if spec.tier != "read" and self.read_only:
             raise ToolError(f"{name} is not available: this server is read-only", code="read_only")
         args = dict(arguments or {})
+        self._notes = []
         if name in BATCHABLE and args.get("dry_run"):
-            return self._dry_run(name, args)
+            return self._with_notes(self._dry_run(name, args))
         try:
             result = self._invoke(name, args)
         except KeelError as error:
@@ -281,7 +295,51 @@ class Toolbox:
         self._record(spec, args, ok=True, note=note)
         if spec.tier != "read":
             self._scrubber.refresh()
-        return self._scrubber.scrub(result)
+        return self._scrubber.scrub(self._with_notes(result))
+
+    def _with_notes(self, result: Any) -> Any:
+        """The result, with what listeners said (a message or a warning each) under `actions`."""
+        if self._notes and isinstance(result, dict):
+            return {**result, "actions": list(self._notes)}
+        return result
+
+    def _listen(self, event: str, document: dict[str, Any]) -> None:
+        """Ask the approved listeners about `event`. A blocking one raises; everything else becomes a note."""
+        for outcome in actions.dispatch(self.workspace.root, event, document, client=self.client):
+            if outcome.block:
+                raise ConflictError(
+                    f"blocked by action {outcome.action}: {outcome.reason or 'it said no'}",
+                    code="blocked_by_action",
+                    detail={"action": outcome.action, "reason": outcome.reason},
+                )
+            self._notes.append(outcome.note())
+
+    def _announce(self, event: str, document: dict[str, Any]) -> None:
+        """An after-event: now, or once the batch it belongs to has committed. Never during a dry run."""
+        if self._dry:
+            return
+        if self._deferred is not None:
+            self._deferred.append(lambda: self._listen(event, document))
+        else:
+            self._listen(event, document)
+
+    def _on_move(self, phase: str, item: Item, current: str, to: str) -> None:
+        """The workspace's hook around a state change (every way of moving an item ends there)."""
+        document = {
+            "collection": item.collection,
+            "id": item.id,
+            "from": current,
+            "to": to,
+            "project": item.fields.get("project"),
+            "item": item.to_document(),
+            "workspace": str(self.workspace.root),
+        }
+        if phase == "before":
+            self._listen(
+                "before_move", document
+            )  # also in a dry run: the answer must be the real one
+        else:
+            self._announce("after_move", document)
 
     def _scrubbed_error(self, error: KeelError) -> ToolError:
         """The error an agent sees: scrubbed message, plus the code and detail the error carries."""
@@ -317,7 +375,20 @@ class Toolbox:
         ):
             args["collection"] = self.workspace.resolve_collection(args["collection"])
         validate_with(self._validators[name], args, f"arguments of {name}")
-        return self._handlers[name](args)
+        result = self._handlers[name](args)
+        event = {"add_item": "after_add", "update_item": "after_update"}.get(name)
+        if event is not None and isinstance(result, dict):
+            self._announce(
+                event,
+                {
+                    "collection": result.get("collection"),
+                    "id": result.get("id"),
+                    "project": (result.get("fields") or {}).get("project"),
+                    "item": result,
+                    "workspace": str(self.workspace.root),
+                },
+            )
+        return result
 
     def _record(
         self, spec: ToolSpec, args: Mapping[str, Any], *, ok: bool, note: str | None = None
@@ -380,9 +451,18 @@ class Toolbox:
             states = set(args["state"].removeprefix("!").split(","))
             items = [i for i in items if (i.state in states) != exclude]
         limit = min(args.get("limit", LIST_LIMIT), LIST_MAX)
-        wanted = args.get("fields", [])
+        wanted = args.get("fields")
+        views = [item_view(i, collection) for i in items[:limit]]
+        if (
+            wanted is None
+        ):  # the cheap default: enough to pick an item, then get_item or `fields` for the rest
+            rows = [{k: v for k, v in view.items() if k in LEAN_ROW} for view in views]
+        elif "*" in wanted:  # everything, as lists used to return
+            rows = views
+        else:
+            rows = [project(view, wanted) for view in views]
         result: dict[str, Any] = {
-            "items": [project(item_view(i, collection), wanted) for i in items[:limit]],
+            "items": rows,
             "total": len(items),
             "truncated": len(items) > limit,
         }
@@ -395,12 +475,18 @@ class Toolbox:
 
     def _tool_batch(self, args: dict[str, Any]) -> dict[str, Any]:
         self._dry = bool(args.get("dry_run"))
+        self._deferred = []  # after-events wait until the whole batch has been applied
         try:
-            return run_batch(
+            result = run_batch(
                 self.workspace, args["operations"], self._invoke, dry_run=args.get("dry_run", False)
             )
+            held, self._deferred = self._deferred, None
+            for announce in held:
+                announce()
+            return result
         finally:
             self._dry = False
+            self._deferred = None
 
     def _tool_get_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
@@ -531,6 +617,13 @@ class Toolbox:
             project = project_of_folder(self.workspace, Path(os.getcwd()))
             inferred = project is not None
         result = briefing(self.workspace, project, inferred=inferred)
+        if self.client != "ui":  # opening a page must not run scripts; an agent's session start may
+            sections = actions.session_sections(self.workspace.root, client=self.client or "hook")
+            if sections:
+                result["actions"] = sections
+        shelf = actions.library(self.workspace.root)
+        if shelf:
+            result["library"] = shelf
         news = whats_new(
             self.workspace, record=not self.read_only
         )  # a read-only server writes nothing
@@ -544,6 +637,63 @@ class Toolbox:
                 "next": "call setup_status and follow its mode",
             }
         return result
+
+    def _tool_list_actions(self, _: dict[str, Any]) -> dict[str, Any]:
+        rows = actions.listing(self.workspace.root)
+        return {
+            "actions": [
+                {
+                    "id": r.id,
+                    "title": r.action.title,
+                    "description": r.action.description,
+                    "tier": r.action.tier,
+                    "args": list(r.action.args),
+                    "status": r.status,
+                    "runs": r.runs,
+                    "listens": list(r.action.on),
+                }
+                for r in rows
+                if r.action is not None
+            ],
+            "invalid": [{"id": r.id, "problem": r.problem} for r in rows if r.action is None],
+        }
+
+    def _tool_draft_action(self, args: dict[str, Any]) -> dict[str, Any]:
+        keys = ("title", "description", "tier", "run", "mode", "args", "on", "match", "timeout")
+        row = actions.draft(
+            self.workspace.root,
+            args["id"],
+            {k: args[k] for k in keys if k in args},
+            args.get("instructions", ""),
+            args.get("script"),
+            replace=bool(args.get("replace")),
+        )
+        return {
+            "id": row.id,
+            "status": row.status,
+            "next": f"it does nothing yet: ask the user to run `keel actions approve {row.id}` (or approve it in "
+            "keel ui) after reading it; you cannot approve it",
+        }
+
+    def _tool_run_action(self, args: dict[str, Any]) -> dict[str, Any]:
+        row = actions.get(self.workspace.root, args["id"])
+        if (
+            row.action is not None
+            and row.action.tier == "outbound"
+            and self._settings()["outbound"] == "off"
+        ):
+            raise ConflictError(
+                f"{row.id} sends things off this machine (tier outbound) and outbound is off: ask the user"
+            )
+        result = actions.run(
+            self.workspace.root, args["id"], args.get("args"), client=self.client or "mcp"
+        )
+        return {
+            "ok": result.ok,
+            "output": result.output,
+            "error": result.error,
+            "ms": result.duration_ms,
+        }
 
     def _tool_discover(self, _: dict[str, Any]) -> dict[str, Any]:
         return {"candidates": [c.to_document() for c in discover(self.workspace)]}
@@ -606,13 +756,13 @@ class Toolbox:
         return {"retention_days": self.workspace.retention_days}
 
     def _tool_add_collection(self, args: dict[str, Any]) -> dict[str, Any]:
-        document = {"schema_version": 0, **args}
+        document = {"schema_version": SCHEMA_VERSION, **args}
         validate("collection", document)
         created = self.workspace.create_collection(Collection.from_document(document))
         return _collection_view(created, 0)
 
     def _tool_add_item(self, args: dict[str, Any]) -> dict[str, Any]:
-        document = {"schema_version": 0, **args}
+        document = {"schema_version": SCHEMA_VERSION, **args}
         validate("item", document)
         collection = self.workspace.get_collection(args["collection"])
         self._track_project(args)

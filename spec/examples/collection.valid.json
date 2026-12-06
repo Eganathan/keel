@@ -1,5 +1,5 @@
 {
-  "schema_version": 0,
+  "schema_version": 1,
   "id": "test-accounts",
   "title": "Test accounts",
   "description": "Accounts used by tests and demos. Passwords are references, never values.",

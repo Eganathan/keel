@@ -8,6 +8,7 @@ full briefing, unchanged.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -111,6 +112,28 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                     PRIORITIES["projects"],
                 )
             )
+        blocks.append(block)
+    library = data.get("library")
+    if library:
+        block = _Block(["", "Saved scripts (run_action)"])
+        block.lines += [
+            _Line(f"  {p['id']}: {_clip(p['title'])}", PRIORITIES["open"]) for p in library["shown"]
+        ]
+        if library["more"]:
+            block.lines.append(
+                _Line(f"  and {library['more']} more: list_actions", PRIORITIES["open"])
+            )
+        if library["waiting"]:
+            block.lines.append(
+                _Line(
+                    f"  {library['waiting']} waiting for approval (a person runs keel actions approve <id>)",
+                    PRIORITIES["open"],
+                )
+            )
+        blocks.append(block)
+    for section in data.get("actions", []):  # lines an approved session_start action added
+        block = _Block(["", f"{section['title']} (action {section['action']})"])
+        block.lines += [_Line(f"  {_clip(line)}", PRIORITIES["open"]) for line in section["lines"]]
         blocks.append(block)
     reference = data.get("reference")
     if reference:
@@ -240,3 +263,30 @@ def render(data: dict[str, Any], *, budget: int | None = None) -> list[str]:
                 )
             return shown
     return everything
+
+
+HOOK_BUDGET = 1200  # tokens (estimated) the session-start briefing may take; the hook's default
+
+HOOK_FOOTER = (
+    "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
+    "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
+    "available (Claude Code may still be waiting for the user to approve the server: tell them to run /mcp), use "
+    "the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
+    "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script). "
+    "New here? `keel agent-guide` is a one-page guide."
+)
+
+ONBOARDING_FOOTER = (
+    " Onboarding is pending (see above): offer to run it, using the keel-onboard skill or the Onboarding "
+    "section of `keel agent-guide`, and wait for the user's go-ahead before writing anything."
+)
+
+
+def session_start_text(
+    data: dict[str, Any], budget: int = HOOK_BUDGET, changes: Sequence[str] = ()
+) -> str:
+    """Exactly what the session-start hook puts in front of an agent: what changed, the budgeted briefing, and the
+    pointer text. One definition, so the hook and the context-cost line in the doctor cannot disagree."""
+    footer = HOOK_FOOTER + (ONBOARDING_FOOTER if data.get("onboarding") else "")
+    lead = [*changes, ""] if changes else []
+    return "\n".join([*lead, *render(data, budget=budget)]) + "\n\n" + footer

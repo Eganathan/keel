@@ -11,7 +11,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": 0
+      "const": 1
     },
     "name": {
       "type": "string",

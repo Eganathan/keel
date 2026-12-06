@@ -15,6 +15,7 @@ from keel.store import Workspace
 from keel.tools import Toolbox
 
 READ_TOOLS = {
+    "list_actions",
     "get_context",
     "get_schema",
     "list_collections",
@@ -147,3 +148,30 @@ def test_the_guide_is_a_resource_and_a_prompt_and_errors_carry_a_code(tmp_path: 
         and error["allowed"] == ["in-progress"]
         and "does not allow" in error["message"]
     )
+
+
+def test_an_approved_action_is_a_prompt_and_a_waiting_one_is_not(tmp_path: Path) -> None:
+    from keel import actions
+
+    workspace = make_workspace(tmp_path)
+    folder = workspace.root / "actions"
+    folder.mkdir()
+    for name in ("daily", "waiting"):
+        (folder / f"{name}.md").write_text(
+            f"---\ntitle: {name.title()}\ndescription: Test {name}.\ntier: read\nrun: {name}.py\nargs: note\n---\nShow the result.\n",
+            encoding="utf-8",
+        )
+        (folder / f"{name}.py").write_text("print('ok')\n", encoding="utf-8")
+    actions.approve(workspace.root, "daily", by="test")
+    toolbox = Toolbox(workspace, client="mcp-test")
+
+    async def scenario() -> tuple[list[str], str]:
+        async with Client(build_server(toolbox)) as client:
+            names = [p.name for p in (await client.list_prompts()).prompts]
+            got = await client.get_prompt("run-daily", {"request": "focus on docs"})
+            return names, got.messages[0].content.text  # type: ignore[union-attr]
+
+    names, text = anyio.run(scenario)
+    assert "run-daily" in names and "run-waiting" not in names
+    assert "run_action" in text and "daily" in text and "Show the result." in text
+    assert "focus on docs" in text

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from keel import actions
 from keel.assets import asset_problems
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
@@ -389,4 +390,6 @@ def diagnose(
             run.warn("git", None, problem)
     except KeelError:
         pass
+    for issue in actions.problems(path):
+        run.report.findings.append(Finding("warning", issue.code, issue.where, issue.message))
     return run.report

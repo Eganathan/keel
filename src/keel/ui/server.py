@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from keel import __version__, quicklinks, secret_status
 from keel.agents import plan_agent_files, write_plans
+from keel.briefing import project_counts
 from keel.connector_checks import (
     last_checks,
     record,
@@ -61,7 +62,7 @@ from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
-from keel.ui import modes_api
+from keel.ui import actions_api, modes_api
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
@@ -225,12 +226,7 @@ def api_discover_apply(state: State, _q: dict[str, list[str]], body: Any) -> dic
 def api_projects(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]:
     """Every project and found folder, with what is in flight and open in each."""
     ws = state.workspace()
-    counts = {
-        p["project"]: p
-        for p in Toolbox(ws, client="ui")
-        .call("briefing", {"all_projects": True})
-        .get("projects", [])
-    }
+    counts = project_counts(ws)
     rows = []
     for row in overview(ws):
         known = counts.get(str(row["id"]), {})
@@ -848,6 +844,8 @@ POST_ROUTES = {
 
 GET_ROUTES.update(modes_api.GET)
 POST_ROUTES.update(modes_api.POST)
+GET_ROUTES.update(actions_api.GET)
+POST_ROUTES.update(actions_api.POST)
 
 
 NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>

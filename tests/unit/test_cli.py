@@ -730,3 +730,21 @@ def test_keel_ui_says_it_keeps_the_terminal_busy(capsys: pytest.CaptureFixture[s
         main(["ui", "--help"])
     help_text = " ".join(capsys.readouterr().out.split())
     assert "foreground" in help_text and "separate terminal" in help_text
+
+
+def test_show_with_fields_that_leave_out_the_title_still_prints(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--fields state` used to crash with a KeyError because the printer assumed a title."""
+    assert (
+        run(capsys, "add", "todos", "t1", "--title", "A title", "--description", "A description")[0]
+        == 0
+    )
+    code, out, err = run(capsys, "show", "todos", "t1", "--fields", "state")
+    assert (
+        code == 0
+        and "todos/t1" in out
+        and "open" in out
+        and "A title" not in out
+        and "Traceback" not in err
+    )

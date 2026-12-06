@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from keel.errors import ValidationError
+from keel.model import SCHEMA_VERSION
 
-SCHEMA_VERSION = 0
 ANY = "*"
 
 

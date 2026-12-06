@@ -40,6 +40,8 @@ This project's todos, RCAs, releases, docs and notes live in a Keel workspace (t
 - Secrets are references like `env:NAME`: never ask for, print or write a value. There is no delete tool. Show a
   preview before sending any message.
 - Keep reads small: filter with `state`, `where` or `fields` instead of listing everything.
+- Repeating the same work? Save it as an action with `draft_action` (a note and a script). It waits for the user to
+  approve it, then `run_action` or its `/<id>` command runs it. `list_actions` shows the saved ones; use them first.
 - Unsure how? `get_schema` (or `keel agent-guide`) is a one-page guide that costs nothing until you ask. The `keel`
   skill has the detail; `keel-onboard` sets up a project's docs.
 - No Keel tools in this session? The server may be waiting for the user to approve it (`/mcp`). Meanwhile use the
@@ -83,7 +85,7 @@ Without MCP, the same from a terminal: `keel context`, `keel search <words>`, `k
 """
 
 
-def _onboarding_body() -> str:
+def onboarding_body() -> str:
     return """## Onboarding and refresh (Keel)
 
 When `briefing` has an `onboarding` section (folders not registered as projects, projects without docs, stale
@@ -131,7 +133,7 @@ ONBOARD_DESCRIPTION = (
 def onboard_skill_text() -> str:
     """A Claude Code skill for onboarding and refreshing (`.claude/skills/keel-onboard/SKILL.md`)."""
     return stamp(
-        f"---\nname: keel-onboard\ndescription: {ONBOARD_DESCRIPTION}\n---\n\n{_onboarding_body()}"
+        f"---\nname: keel-onboard\ndescription: {ONBOARD_DESCRIPTION}\n---\n\n{onboarding_body()}"
     )
 
 

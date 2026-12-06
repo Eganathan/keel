@@ -1,0 +1,24 @@
+{
+  "name": "run_action",
+  "description": "Run an approved action (a saved script) with the text arguments it declares, and return its output. A action that is not approved, or has changed since it was approved, is refused: a person approves it, you cannot. A action that sends things off the machine is refused while outbound is off. The action runs with the user's permissions: use it as its Markdown says.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$" },
+      "args": {
+        "type": "object",
+        "additionalProperties": { "type": "string", "maxLength": 4000 },
+        "maxProperties": 10
+      }
+    },
+    "required": ["id"]
+  }
+}

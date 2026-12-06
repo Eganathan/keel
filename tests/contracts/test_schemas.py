@@ -31,7 +31,9 @@ def validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(load(SPEC / "schemas" / f"{name}.schema.json"))
 
 
-@pytest.mark.parametrize("kind", ["collection", "item", "config", "workflow", "connectors"])
+@pytest.mark.parametrize(
+    "kind", ["collection", "item", "config", "workflow", "connectors", "action"]
+)
 def test_valid_examples_are_accepted(kind: str) -> None:
     for example in sorted((SPEC / "examples").glob(f"{kind}*.valid.json")):
         errors = list(validator(kind).iter_errors(load(example)))
@@ -62,3 +64,8 @@ def test_a_connector_secret_must_be_an_environment_reference() -> None:
     valid = load(SPEC / "examples" / "connectors.valid.json")
     valid["connectors"]["me"]["kind"] = "sms"
     assert list(validator("connectors").iter_errors(valid))
+
+
+@pytest.mark.parametrize("name", ["action.bad-script.invalid.json", "action.no-tier.invalid.json"])
+def test_an_invalid_action_manifest_is_rejected(name: str) -> None:
+    assert list(validator("action").iter_errors(load(SPEC / "examples" / name)))

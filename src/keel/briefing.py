@@ -160,6 +160,27 @@ def _waiting(
     return rows[:IN_FLIGHT_CAP]
 
 
+def project_counts(workspace: Workspace) -> dict[str, dict[str, int]]:
+    """For each project, the items in flight and open. Cheap: the web page asks for it on every change."""
+    paths = project_paths(workspace)
+    workflows = {w.id: w for w in workspace.list_workflows()}
+    summary: dict[str, dict[str, int]] = {
+        pid: {"in_flight": 0, "open": 0} for pid in project_ids(workspace)
+    }
+    for collection in workspace.list_collections(skip_invalid=True):
+        workflow = workflows.get(collection.workflow) if collection.workflow else None
+        if workflow is None:
+            continue
+        for item in workspace.list_items(collection.id, skip_invalid=True):
+            kind = _kind(workflow, item.state or workflow.initial.id)
+            if kind not in {"in-flight", "open"}:
+                continue
+            for pid in summary:
+                if belongs_to(item, pid, paths):
+                    summary[pid]["in_flight" if kind == "in-flight" else "open"] += 1
+    return summary
+
+
 def briefing(
     workspace: Workspace,
     project: str | None = None,
@@ -181,22 +202,12 @@ def briefing(
         found = activity(item_folder(workspace, item), branch, item.id)
         return describe(found, item.state or "", item.id) if found else None
 
-    summary: dict[str, dict[str, int]] = {
-        pid: {"in_flight": 0, "open": 0} for pid in project_ids(workspace)
-    }
+    summary = project_counts(workspace)
     for collection in workspace.list_collections(skip_invalid=True):
         workflow = workflows.get(collection.workflow) if collection.workflow else None
         if workflow is None:
             continue
         items = workspace.list_items(collection.id, skip_invalid=True)
-        for item in items:
-            for pid in summary:
-                if belongs_to(item, pid, paths):
-                    kind = _kind(workflow, item.state or workflow.initial.id)
-                    if kind == "in-flight":
-                        summary[pid]["in_flight"] += 1
-                    elif kind == "open":
-                        summary[pid]["open"] += 1
         scoped = items
         unassigned: int | None = None
         if project is not None:

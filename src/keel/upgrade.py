@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -44,8 +45,39 @@ class Migration:
     run: Callable[[Path], None]  # rewrites the workspace at this root in place
 
 
-# One entry per format change, in order. Empty while the format is 0.
-MIGRATIONS: list[Migration] = []
+def _format_one(root: Path) -> None:
+    """Format 0 (the alphas) to format 1 (frozen, see docs/stability.md): the only change is the version number in
+    each document. It is edited in place in the text, so every other byte of every file stays exactly as it was."""
+    for path in sorted(root.rglob("*.json")):
+        if "local" in path.relative_to(root).parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        try:
+            document = json.loads(text)
+        except json.JSONDecodeError:
+            continue  # not ours to touch; the doctor reports it
+        if not isinstance(document, dict) or document.get("schema_version") != 0:
+            continue
+        moved = re.sub(r'("schema_version"\s*:\s*)0\b', r"\g<1>1", text, count=1)
+        if json.loads(moved) != {
+            **document,
+            "schema_version": 1,
+        }:  # the first match was not the top-level key
+            moved = (
+                json.dumps({**document, "schema_version": 1}, indent=2, ensure_ascii=False) + "\n"
+            )
+        path.write_text(moved, encoding="utf-8")
+
+
+# One entry per format change, in order.
+MIGRATIONS: list[Migration] = [
+    Migration(
+        0,
+        1,
+        "the data format is frozen at 1 (only the version number in each file changes)",
+        _format_one,
+    )
+]
 
 
 @dataclass

@@ -275,7 +275,7 @@ def test_list_items_and_search_can_return_only_the_fields_asked_for(box: Toolbox
             "fields": {"priority": "high"},
         },
     )
-    full = box.call("list_items", {"collection": "todos"})["items"][0]
+    full = box.call("list_items", {"collection": "todos", "fields": ["*"]})["items"][0]
     slim = box.call("list_items", {"collection": "todos", "fields": ["title", "priority"]})[
         "items"
     ][0]

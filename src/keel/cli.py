@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from keel import __version__, feedback, modes_cli, quicklinks, secret_status
+from keel import __version__, actions_cli, feedback, modes_cli, quicklinks, secret_status
 from keel import modes as modes_mod
 from keel.agents import (
     agents_md_block,
@@ -24,6 +24,7 @@ from keel.agents import (
 )
 from keel.assets import update_assets
 from keel.bootstrap import Bootstrap
+from keel.briefing_text import HOOK_BUDGET, session_start_text
 from keel.briefing_text import render as render_briefing
 from keel.connector_checks import record, run_check, telegram_chats
 from keel.connectors import load_connectors, save_connectors, secret_ready
@@ -730,6 +731,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     modes_cli.register(commands, [common, readable])
+    actions_cli.register(commands, [common, readable])
 
     ui = commands.add_parser(
         "ui",
@@ -790,10 +792,11 @@ def _history_lines(data: dict[str, Any], hint: str) -> list[str]:
 def _item_lines(item: dict[str, Any]) -> list[str]:
     state = f"  [{item['state']}]" if "state" in item else ""
     lines = [
-        f"{item['collection']}/{item['id']}{state}",
-        f"  title:       {item['title']}",
-        f"  description: {item['description']}",
-    ]
+        f"{item.get('collection', '')}/{item['id']}{state}"
+    ]  # `--fields` may leave any of these out
+    for key in ("title", "description"):
+        if key in item:
+            lines.append(f"  {key + ':':<13}{item[key]}")
     for key in ("parent", "url", "path", "last_verified"):
         if key in item:
             lines.append(f"  {key}: {item[key]}")
@@ -824,7 +827,10 @@ def _schema_lines(data: dict[str, Any]) -> list[str]:
     for c in data["collections"]:
         rows.append(f"{c['id']}: {c['title']}. {c['description']}")
         for f in c["fields"]:
-            rows.append(f"  field {f['name']} ({f['type']}){' required' if f['required'] else ''}")
+            used = f"  (in use: {', '.join(f['in_use'])})" if f.get("in_use") else ""
+            rows.append(
+                f"  field {f['name']} ({f['type']}){' required' if f['required'] else ''}{used}"
+            )
         if c["states"]:
             rows.append(f"  workflow {c['workflow']}:")
             for st in c["states"]:
@@ -1020,18 +1026,6 @@ def _cmd_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-HOOK_BUDGET = 1200  # tokens (estimated) the session-start briefing may take; the hook's default
-
-HOOK_FOOTER = (
-    "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
-    "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
-    "available (Claude Code may still be waiting for the user to approve the server: tell them to run /mcp), use "
-    "the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
-    "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script). "
-    "New here? `keel agent-guide` is a one-page guide."
-)
-
-
 def _changes_since_last(workspace: Workspace, args: argparse.Namespace, client: str) -> list[str]:
     """The changes since this client last looked; never an error, since a briefing must always get through."""
     try:
@@ -1050,18 +1044,8 @@ def _cmd_briefing(args: argparse.Namespace) -> int:
     except KeelError:
         return 0  # a session must never be blocked, or cluttered, by the briefing
     budget = args.budget if args.budget is not None else HOOK_BUDGET
-    footer = HOOK_FOOTER
-    if data.get("onboarding"):
-        footer += (
-            " Onboarding is pending (see above): offer to run it, using the keel-onboard skill or the "
-            "Onboarding steps in AGENTS.md, and wait for the user's go-ahead before writing anything."
-        )
     changes = _changes_since_last(workspace, args, "hook") if args.since_last else []
-    text = (
-        "\n".join([*changes, *([""] if changes else []), *_briefing_lines(data, budget)])
-        + "\n\n"
-        + footer
-    )
+    text = session_start_text(data, budget, changes)
     print(
         json.dumps(
             {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
@@ -1664,6 +1648,10 @@ def _cmd_modes(args: argparse.Namespace) -> int:
     return modes_cli.run(args, _workspace_folder(args.workspace), _agent_project(args))
 
 
+def _cmd_actions(args: argparse.Namespace) -> int:
+    return actions_cli.run(args, _workspace_folder(args.workspace))
+
+
 def _cmd_upgrade(args: argparse.Namespace) -> int:
     root = _workspace_folder(args.workspace)
     if args.undo:
@@ -1866,8 +1854,9 @@ def _cmd_with_toolbox(args: argparse.Namespace) -> int:
             params["project"] = args.project
         if args.where:
             params["where"] = _where(args.where)
-        if args.fields:
-            params["fields"] = _fields(args)
+        params["fields"] = _fields(args) or [
+            "*"
+        ]  # the command line keeps listing whole items unless asked
         if args.group_by:  # keep what is shown, and what groups
             shown = _fields(args) or ["state", "title"]
             params["fields"] = list(dict.fromkeys([*shown, args.group_by]))
@@ -2032,6 +2021,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "update-agent": _cmd_update_agent,
     "upgrade": _cmd_upgrade,
     "modes": _cmd_modes,
+    "actions": _cmd_actions,
+    "run": _cmd_actions,
     "batch": _cmd_batch,
 }
 

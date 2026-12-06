@@ -1,6 +1,6 @@
 {
   "name": "list_items",
-  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder). Pass `fields` (for example [\"title\", \"priority\"]) to get only those, which costs far fewer tokens. Pass `where` to filter on field values, for example to find work that only a person can do or that is blocked.",
+  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. By default each item is just its id, title and state (and parent), which keeps a list cheap: call get_item for one item in full, search to find by words, or pass `fields` for more. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder). Pass `fields` (for example [\"description\", \"priority\"]) to add those, or [\"*\"] for everything. Pass `where` to filter on field values, for example to find work that only a person can do or that is blocked.",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,
@@ -40,10 +40,10 @@
         "type": "array",
         "items": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9_.-]+$"
+          "pattern": "^(\\*|[A-Za-z0-9_.-]+)$"
         },
         "uniqueItems": true,
-        "description": "Return only these properties or collection fields (plus id and collection), to save space. Omit for everything."
+        "description": "Return these properties or collection fields (plus id and collection), for example [\"description\", \"priority\"]. Omit for the cheap default: only id, title, state (and parent). Pass [\"*\"] for everything."
       },
       "where": {
         "type": "object",

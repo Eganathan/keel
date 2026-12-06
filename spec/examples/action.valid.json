@@ -1,0 +1,12 @@
+{
+  "id": "stacking-guard",
+  "title": "Stacking guard",
+  "description": "Warns when a project already has two items waiting in testing before more work is started.",
+  "tier": "read",
+  "run": "stacking-guard.py",
+  "args": ["project"],
+  "timeout": 10,
+  "on": ["before_move"],
+  "match": ["collection=todos", "to=in-progress"],
+  "mode": "advise"
+}

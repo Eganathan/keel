@@ -11,8 +11,7 @@ from pathlib import Path
 
 from keel.agents import agents_md_block, onboard_skill_text, skill_text
 from keel.briefing import briefing
-from keel.briefing_text import estimate_tokens, render
-from keel.cli import HOOK_BUDGET
+from keel.briefing_text import HOOK_BUDGET, estimate_tokens, render
 from keel.presets import install_tracker
 from keel.store import Workspace
 from keel.toolspec import load_specs

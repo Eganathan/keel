@@ -1,0 +1,17 @@
+{
+  "name": "list_actions",
+  "description": "List the workspace's saved scripts (actions): id, title, when to use it, the arguments it takes, what it does (tier), whether a person has approved it (status), how often it ran and which events it listens to. Only an approved action can be run. Read the action's own Markdown (.keel/actions/<id>.md) for its full instructions.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

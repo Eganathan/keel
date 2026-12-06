@@ -54,12 +54,42 @@ def _links(workspace: Workspace, _: dict[str, Any]) -> list[str]:
     ]
 
 
+def _onboarding(_: Workspace, __: dict[str, Any]) -> list[str]:
+    from keel.agents import onboarding_body
+
+    return ["", *onboarding_body().rstrip("\n").splitlines()]
+
+
+def _actions(_: Workspace, __: dict[str, Any]) -> list[str]:
+    return [
+        "",
+        "## Actions: saved scripts that cut repeated work",
+        "",
+        "- Before doing a chore by hand, `list_actions`: an approved action may already do it (`run_action`, or the",
+        "  `/<id>` command). The briefing names the first few.",
+        "- Doing the same thing a second time, or the user asks for something reusable? Write it as an action with",
+        "  `draft_action`: `title`, `description` (when to use it), `tier` (read: only looks; write: changes files or the",
+        "  workspace; outbound: sends something off the machine; be honest, the user sees it), `instructions` (what to do",
+        "  with the result), `script` (small, readable, any of .py, .sh, .js) and `args` (text names it takes).",
+        "- The script gets one JSON document on stdin (`action`, `args`, `event`, `workspace`) and prints JSON or text;",
+        "  `KEEL_WORKSPACE` is set. It runs with the user's permissions, so no network or deletes unless that is the point.",
+        "- A new or changed action does nothing until the user approves it (`keel actions approve <id>` or the Actions",
+        "  page in `keel ui`). You cannot approve, remove or delete one; say what you saved and how to approve it.",
+        "- A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with",
+        "  `match` (collection, project, from, to, id as key=value). `mode: block` on a before_ event can stop a move",
+        "  with a `reason`. A before_ listener must not change anything: it also runs on dry runs.",
+        "- The user can switch any action off or delete it in the UI, so keep each one small and single-purpose.",
+    ]
+
+
 def _collections(_: Workspace, schema: dict[str, Any]) -> list[str]:
     lines = ["", "## Collections"]
     for c in schema["collections"]:
         lines += ["", f"- `{c['id']}`: {c['title']}. {c['description']}"]
         fields = ", ".join(
-            f"{f['name']} ({f['type']}{', required' if f['required'] else ''})" for f in c["fields"]
+            f"{f['name']} ({f['type']}{', required' if f['required'] else ''}"
+            f"{'; in use: ' + ', '.join(f['in_use']) if f.get('in_use') else ''})"
+            for f in c["fields"]
         )
         if fields:
             lines.append(f"  - fields: {fields}")
@@ -191,11 +221,14 @@ def _rules(_: Workspace, schema: dict[str, Any]) -> list[str]:
 SECTIONS: list[Section] = [
     _intro,
     _setup,
+    _links,
+    _actions,
     _collections,
     _reading,
     _json_shape,
     _writing,
     _recipes,
+    _onboarding,
     _rules,
 ]
 

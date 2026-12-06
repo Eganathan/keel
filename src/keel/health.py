@@ -5,7 +5,7 @@
 - **Probes** call every read-only tool against the workspace the way an agent would and report any that fail
   (an error) or take longer than a limit (a warning). Read tools only; nothing is written.
 - **Drift** compares the installed core's files with the hashes recorded when it was installed, so an edited
-  core is reported ("modified core"). Reporting is all it does; customising belongs in data or a plugin.
+  core is reported ("modified core"). Reporting is all it does; customising belongs in data or a action.
 - **Repairs** fix only what is safe and mechanical: leftover temporary files from an interrupted write are
   moved aside (never deleted) and the `local/` folder is added to `.gitignore`. Every repair is recorded in a
   backup folder, and `undo_repairs` puts everything back. Items, collections and workflows are never touched.

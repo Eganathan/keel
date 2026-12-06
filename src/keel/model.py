@@ -9,7 +9,7 @@ from typing import Any
 from keel.secrets import MASK, SecretRef
 
 FieldValue = str | int | float | list[str] | SecretRef
-SCHEMA_VERSION = 0
+SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True)

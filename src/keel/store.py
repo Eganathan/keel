@@ -17,7 +17,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -139,6 +139,20 @@ def find_workspace(start: str | Path) -> Path | None:
     return None
 
 
+# Items already read, by file: (modified time, size, inode) and the item. A file that has not changed is not read and
+# checked again, which is most of them on any read of a big workspace (a briefing used to read every item several times).
+# Items are immutable, so sharing them is safe; a write replaces the file, which changes the stamp.
+_ITEMS: dict[Path, tuple[tuple[int, int, int], Item]] = {}
+
+
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size, info.st_ino)
+
+
 class Workspace:
     CONFIG = "keel.config.json"
 
@@ -147,6 +161,9 @@ class Workspace:
     def __init__(self, root: Path, config: dict[str, Any]) -> None:
         self.root = root
         self.config = config
+        # Called as hook(phase, item, from_state, to_state) around every state change, "before" (may raise to stop it)
+        # and "after". Every way of moving an item ends in `move`, so one hook sees them all. Set by the toolbox.
+        self.move_hook: Callable[[str, Item, str, str], None] | None = None
 
     @property
     def retention_days(self) -> int:
@@ -387,6 +404,18 @@ class Workspace:
         return self._collection_dir(collection_id) / "items" / f"{_check_id('item', item_id)}.json"
 
     def _read_item(self, path: Path) -> Item:
+        stamp = _stamp(path)  # taken before the read, so a change in between is picked up next time
+        cached = _ITEMS.get(path)
+        if stamp is not None and cached is not None and cached[0] == stamp:
+            return cached[1]
+        item = self._load_item(path)
+        if stamp is not None:
+            if len(_ITEMS) > 20000:
+                _ITEMS.clear()
+            _ITEMS[path] = (stamp, item)
+        return item
+
+    def _load_item(self, path: Path) -> Item:
         document = _read_json(path)
         try:
             validate("item", document)
@@ -559,7 +588,11 @@ class Workspace:
                 detail={"to": to_state, "unmet": problems},
             )
         moved = replace(item, state=to_state, state_since=_today())
+        if self.move_hook is not None:
+            self.move_hook("before", item, current, to_state)
         _write_json(self._item_path(collection_id, item_id), moved.to_document())
+        if self.move_hook is not None:
+            self.move_hook("after", moved, current, to_state)
         return moved
 
     def move_through(self, collection_id: str, item_id: str, to_state: str) -> Item:

@@ -9,9 +9,10 @@ is added here once.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
-from keel.model import Collection
+from keel.model import Collection, FieldDef, Item
 from keel.store import Workspace
 from keel.workflow import Workflow
 
@@ -93,7 +94,38 @@ def _flow_view(flow: Workflow) -> tuple[list[dict[str, Any]], list[dict[str, Any
     return states, moves
 
 
+IN_USE_MIN_ITEMS = 3  # fewer values than this is not a convention
+IN_USE_MAX_VALUES = 8  # more than this is free text, not a vocabulary
+IN_USE_MAX_LENGTH = 24
+
+
+def _values_in_use(items: list[Item], name: str) -> list[str]:
+    """The values a short text field already holds, most common first, when there are few and short enough to be a
+    vocabulary (P1, P2, P3). It teaches a convention nobody wrote down; it is left out for free text."""
+    counts = Counter(i.fields[name] for i in items if isinstance(i.fields.get(name), str))
+    if sum(counts.values()) < IN_USE_MIN_ITEMS or len(counts) > IN_USE_MAX_VALUES:
+        return []
+    if any(len(str(value)) > IN_USE_MAX_LENGTH for value in counts):
+        return []
+    return [str(value) for value, _ in counts.most_common()]
+
+
+def _field_view(field: FieldDef, items: list[Item]) -> dict[str, Any]:
+    view: dict[str, Any] = {
+        "name": field.name,
+        "type": field.type,
+        "label": field.label or field.name,
+        "required": field.required,
+    }
+    if field.type == "text":
+        in_use = _values_in_use(items, field.name)
+        if in_use:
+            view["in_use"] = in_use
+    return view
+
+
 def collection_schema(workspace: Workspace, collection: Collection) -> dict[str, Any]:
+    items = workspace.list_items(collection.id, skip_invalid=True)
     states: list[dict[str, Any]] = []
     moves: list[dict[str, Any]] = []
     if collection.workflow:
@@ -104,10 +136,7 @@ def collection_schema(workspace: Workspace, collection: Collection) -> dict[str,
         "description": collection.description,
         "view": collection.view,
         "sensitive": collection.sensitive,
-        "fields": [
-            {"name": f.name, "type": f.type, "label": f.label or f.name, "required": f.required}
-            for f in collection.fields
-        ],
+        "fields": [_field_view(f, items) for f in collection.fields],
         "workflow": collection.workflow,
         "states": states,
         "moves": moves,

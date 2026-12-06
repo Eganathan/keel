@@ -207,21 +207,13 @@ STEPS: list[StepFn] = [
     _docs,
     _health,
 ]
-CHEAP = {
-    "workspace",
-    "projects",
-    "agent-files",
-    "hook",
-    "mcp",
-    "modes",
-    "docs",
-}  # all but the doctor
+SLOW: list[StepFn] = [_health]  # the doctor reads the whole workspace
 
 
 def setup_steps(ws: Workspace, *, cheap: bool = False) -> list[Step]:
-    """The checklist. `cheap` leaves out the doctor, for the briefing that runs at every session start."""
-    steps = [fn(ws) for fn in STEPS]
-    return [s for s in steps if s.id in CHEAP] if cheap else steps
+    """The checklist. `cheap` leaves out the doctor, for the briefing that runs at every session start. It is not
+    run and then dropped: it is not run."""
+    return [fn(ws) for fn in STEPS if not (cheap and fn in SLOW)]
 
 
 MODE_TEXT = {

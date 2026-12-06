@@ -9,7 +9,7 @@ import pytest
 from tests.helpers import make_item
 
 from keel.doctor import Finding, diagnose
-from keel.model import Collection, FieldDef
+from keel.model import SCHEMA_VERSION, Collection, FieldDef
 from keel.presets import install_tracker
 from keel.secrets import SecretRef
 from keel.store import Workspace
@@ -158,7 +158,12 @@ def test_a_collection_naming_a_missing_workflow(workspace: Workspace) -> None:
 def test_workflow_problems(tmp_path: Path) -> None:
     ws = Workspace.init(tmp_path / "ws", "T")
     states = [{"id": "new", "title": "New", "initial": True}, {"id": "lost", "title": "Lost"}]
-    base = {"schema_version": 0, "title": "Flow", "description": "Broken.", "states": states}
+    base = {
+        "schema_version": SCHEMA_VERSION,
+        "title": "Flow",
+        "description": "Broken.",
+        "states": states,
+    }
     write(
         ws.root / "workflows" / "bad-move.json",
         {**base, "id": "bad-move", "moves": [{"from": "new", "to": "nowhere"}]},

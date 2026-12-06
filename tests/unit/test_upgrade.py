@@ -54,8 +54,9 @@ def boom(root: Path) -> None:
     raise RuntimeError("the second migration cannot run")
 
 
-M1 = Migration(0, 1, "titles get a suffix", rename_title)
-M2 = Migration(1, 2, "items get a tag", add_field)
+F = FORMAT_VERSION  # the tests below pretend the format moves on from wherever it is now
+M1 = Migration(F, F + 1, "titles get a suffix", rename_title)
+M2 = Migration(F + 1, F + 2, "items get a tag", add_field)
 
 
 def test_a_current_workspace_has_nothing_pending_and_the_format_is_known(ws: Workspace) -> None:
@@ -80,17 +81,17 @@ def test_a_workspace_written_by_a_newer_keel_is_refused_not_corrupted(ws: Worksp
 def test_pending_migrations_are_those_between_the_workspace_format_and_the_target(
     ws: Workspace,
 ) -> None:
-    assert [m.to_version for m in pending(ws.root, [M1, M2], target=2)] == [1, 2]
-    assert [m.to_version for m in pending(ws.root, [M1, M2], target=1)] == [1]
+    assert [m.to_version for m in pending(ws.root, [M1, M2], target=F + 2)] == [F + 1, F + 2]
+    assert [m.to_version for m in pending(ws.root, [M1, M2], target=F + 1)] == [F + 1]
     with pytest.raises(KeelError):
-        pending(ws.root, [M2], target=2)  # a gap: nothing migrates 0 -> 1
+        pending(ws.root, [M2], target=F + 2)  # a gap: nothing migrates F -> F + 1
 
 
 def test_migrations_run_in_order_back_up_first_and_record_the_new_format(ws: Workspace) -> None:
     before = snapshot(ws.root)
-    result = upgrade(ws.root, [M1, M2], target=2)
+    result = upgrade(ws.root, [M1, M2], target=F + 2)
     assert [m.description for m in result.applied] == [M1.description, M2.description]
-    assert workspace_format(ws.root) == 2
+    assert workspace_format(ws.root) == F + 2
     item = json.loads((ws.root / "collections/todos/items/x.json").read_text())
     assert item["title"] == "X (v1)" and item["tags"] == ["migrated"]
     assert result.backup is not None and (result.backup / "keel.config.json").is_file()
@@ -98,22 +99,22 @@ def test_migrations_run_in_order_back_up_first_and_record_the_new_format(ws: Wor
         snapshot(result.backup) != {}
         and before["keel.config.json"] != snapshot(ws.root)["keel.config.json"]
     )
-    assert upgrade(ws.root, [M1, M2], target=2).nothing_to_do  # repeatable
+    assert upgrade(ws.root, [M1, M2], target=F + 2).nothing_to_do  # repeatable
 
 
 def test_a_failing_migration_puts_everything_back_exactly(ws: Workspace) -> None:
     before = snapshot(ws.root)
     with pytest.raises(ConflictError) as caught:
-        upgrade(ws.root, [M1, Migration(1, 2, "the broken one", boom)], target=2)
+        upgrade(ws.root, [M1, Migration(F + 1, F + 2, "the broken one", boom)], target=F + 2)
     assert "the broken one" in str(caught.value) and "restored" in str(caught.value)
-    assert snapshot(ws.root) == before and workspace_format(ws.root) == 0
+    assert snapshot(ws.root) == before and workspace_format(ws.root) == F
 
 
 def test_a_dry_run_reports_and_writes_nothing(ws: Workspace) -> None:
     before = snapshot(ws.root)
-    result = upgrade(ws.root, [M1, M2], target=2, dry_run=True)
+    result = upgrade(ws.root, [M1, M2], target=F + 2, dry_run=True)
     assert (
-        [m.to_version for m in result.applied] == [1, 2]
+        [m.to_version for m in result.applied] == [F + 1, F + 2]
         and result.dry_run
         and result.backup is None
     )
@@ -122,10 +123,10 @@ def test_a_dry_run_reports_and_writes_nothing(ws: Workspace) -> None:
 
 def test_the_last_upgrade_can_be_undone(ws: Workspace) -> None:
     before = snapshot(ws.root)
-    upgrade(ws.root, [M1, M2], target=2)
+    upgrade(ws.root, [M1, M2], target=F + 2)
     assert snapshot(ws.root) != before
     undo_upgrade(ws.root)
-    assert snapshot(ws.root) == before and workspace_format(ws.root) == 0
+    assert snapshot(ws.root) == before and workspace_format(ws.root) == F
     with pytest.raises(ConflictError):
         undo_upgrade(ws.root)  # nothing left to undo
 
@@ -167,15 +168,18 @@ def test_the_upgrade_command_applies_migrations_and_can_undo_them(
     assert main(["init", "--preset", "tracker"]) == 0
     assert main(["add", "todos", "x", "--title", "X", "--description", "d"]) == 0
     monkeypatch.setattr(upgrade_module, "MIGRATIONS", [M1])
-    monkeypatch.setattr(upgrade_module, "FORMAT_VERSION", 1)
+    monkeypatch.setattr(upgrade_module, "FORMAT_VERSION", F + 1)
     capsys.readouterr()
     assert (
         main(["upgrade"]) == 1 or True
     )  # the doctor may object to the fake format 1 config; the data step ran
     out = capsys.readouterr().out
-    assert "applied 0 -> 1: titles get a suffix" in out and "backup: local/upgrade-backup/" in out
+    assert (
+        f"applied {F} -> {F + 1}: titles get a suffix" in out
+        and "backup: local/upgrade-backup/" in out
+    )
     root = tmp_path / ".keel"
-    assert workspace_format(root) == 1
+    assert workspace_format(root) == F + 1
     assert main(["upgrade", "--undo"]) == 0
-    assert workspace_format(root) == 0
+    assert workspace_format(root) == F
     assert json.loads((root / "collections/todos/items/x.json").read_text())["title"] == "X"

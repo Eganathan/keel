@@ -9,6 +9,11 @@ let scope = null; // the project the page is filtered to (from the address: #/p/
 // A link to a page inside the current scope: collections, items and forms keep the project filter
 const L = (path) => `#/${scope ? `p/${encodeURIComponent(scope)}/` : ""}${path}`;
 
+// The health pill is checked on load and after something changed, not on every page switch: the check reads the
+// whole workspace, and it slowed down the page being opened.
+const READS = new Set(["doctor", "briefing", "list_items", "get_item", "search", "get_schema", "get_context", "get_history", "setup_status", "list_collections"]);
+let healthStale = true;
+
 async function api(path, body) {
   const options = { headers: { "X-Keel": "1" }, credentials: "same-origin" };
   if (body !== undefined) {
@@ -16,6 +21,8 @@ async function api(path, body) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
+  if (body !== undefined && path !== "/api/call") healthStale = true; // a change outside the tools
+  else if (body !== undefined && !READS.has(body.tool)) healthStale = true;
   const response = await fetch(path, options);
   const type = response.headers.get("Content-Type") || "";
   const data = type.includes("json") ? await response.json() : { error: await response.text() };
@@ -88,6 +95,7 @@ function renderNav(key) {
     link("#/import", "Import", "", key === "import") +
     link("#/connectors", "Connectors", "", key === "connectors") +
     link("#/secrets", "Secrets", "", key === "secrets") +
+    link("#/actions", "Actions", "", key === "actions") +
     link("#/modes", "Modes", "", key === "modes") +
     link("#/reports", "Reports", "", key === "reports") +
     link("#/setup", "Setup", "", key === "setup") +
@@ -118,14 +126,21 @@ async function refreshState() {
 
 // the project list and the per-collection counts for the current scope
 async function refreshScope() {
-  info.projects = (await api("/api/projects")).projects;
-  info.counts = (await api(`/api/counts${scope ? `?project=${encodeURIComponent(scope)}` : ""}`)).counts;
-  info.pins = await api("/api/pins");
+  const [projects, counts, pins] = await Promise.all([ // together, not one after the other
+    api("/api/projects"),
+    api(`/api/counts${scope ? `?project=${encodeURIComponent(scope)}` : ""}`),
+    api("/api/pins"),
+  ]);
+  info.projects = projects.projects;
+  info.counts = counts.counts;
+  info.pins = pins;
 }
 
-async function renderHealth() {
+async function renderHealth(force = false) {
   const pill = document.getElementById("health");
   if (!info.workspace) { pill.hidden = true; return; }
+  if (!healthStale && !force) return;
+  healthStale = false;
   try {
     const report = await call("doctor");
     pill.hidden = false;
@@ -171,7 +186,7 @@ async function projectPanel(id) {
   let item = null;
   try { item = await call("get_item", { collection: "projects", id }); } catch { /* a folder that is only counted, not registered */ }
   const row = (info.projects || []).find((p) => p.id === id);
-  const docs = metaOf("docs") ? (await call("list_items", { collection: "docs", project: id, limit: 50 })).items : [];
+  const docs = metaOf("docs") ? (await call("list_items", { collection: "docs", project: id, limit: 50, fields: ["*"] })).items : [];
   const details = UI.kv([
     ["folder", row && row.path && `<code>${esc(row.path)}</code>${row.folder ? "" : ' <span class="pill warn">missing on this machine</span>'}`],
     ["stack", item && item.fields && item.fields.stack && esc(item.fields.stack)],
@@ -185,6 +200,9 @@ async function projectPanel(id) {
 }
 
 async function pageHome(project) {
+  // ask for everything the page needs at once, then draw
+  const setup = project ? Promise.resolve("") : setupCard();
+  const panel = project ? projectPanel(project) : Promise.resolve("");
   const briefing = await call("briefing", project ? { project } : { all_projects: true });
   const pending = briefing.onboarding;
   const projects = briefing.projects || [];
@@ -207,10 +225,10 @@ async function pageHome(project) {
       lead: project ? "Everything for this project. The sidebar keeps this filter while you move around." : "What is in flight across the workspace",
       actionsHtml: project ? UI.button("Edit", { href: `#/edit/projects/${encodeURIComponent(project)}` }) + UI.button("Stop tracking", { kind: "danger-outline", id: "untrack" }) : "",
     })
-    + (project ? "" : (await setupCard()))
+    + (await setup)
     + tiles + projectTiles + (pending && !project ? pendingCard(pending) : "")
     + (sections || UI.empty(project ? "Nothing is in flight for this project yet." : "Nothing is in flight yet. Add a todo from the Todos collection."))
-    + (project ? await projectPanel(project) : table);
+    + (project ? await panel : table);
   on(main, "tr[data-project]", (tr) => (location.hash = `#/p/${encodeURIComponent(tr.dataset["project"])}/home`));
   const stop = document.getElementById("untrack");
   if (stop) stop.onclick = guard(async () => {
@@ -279,7 +297,7 @@ async function bulkMove(collection, ids, state) {
 async function pageCollection(id) {
   const meta = metaOf(id);
   if (!meta) { main.innerHTML = UI.header({ title: "Not found", lead: `There is no collection called ${id}.` }); return; }
-  const data = await call("list_items", { collection: id, limit: 100, ...(scope ? { project: scope } : {}) });
+  const data = await call("list_items", { collection: id, limit: 100, fields: ["*"], ...(scope ? { project: scope } : {}) });
   const flow = flowOf(meta);
   const hasPriority = (meta.fields || []).some((f) => f.name === "priority");
   const actions = (flow && meta.view !== "tree" ? UI.button("Board", { href: L(`board/${id}`) }) : "") + UI.button("New item", { kind: "primary", href: L(`new/${id}`) });
@@ -340,7 +358,7 @@ async function pageBoard(id) {
   const meta = metaOf(id);
   const flow = flowOf(meta);
   if (!meta || !flow) { main.innerHTML = UI.header({ title: "No board", lead: "A board needs a collection with states." }); return; }
-  const data = await call("list_items", { collection: id, limit: 100, ...(scope ? { project: scope } : {}) });
+  const data = await call("list_items", { collection: id, limit: 100, fields: ["*"], ...(scope ? { project: scope } : {}) });
   const targetsFor = (item) => [...new Set(flow.moves.filter((m) => (m.from === item.state || m.from === "*") && m.to !== item.state).map((m) => m.to))];
   const card = (item) => {
     const priority = (item.fields || {}).priority;
@@ -386,7 +404,7 @@ async function pageItem(collection, id) {
   const meta = metaOf(collection);
   const item = await call("get_item", { collection, id });
   const flow = flowOf(meta);
-  const children = (await call("list_items", { collection, parent: id, limit: 100 })).items;
+  const children = (await call("list_items", { collection, parent: id, limit: 100, fields: ["*"] })).items;
   const targets = flow && item.state
     ? [...new Set(flow.moves.filter((m) => (m.from === item.state || m.from === "*") && m.to !== item.state).map((m) => m.to))]
     : [];
@@ -482,7 +500,7 @@ async function pageForm(collection, id, parentPreset) {
   const editing = Boolean(id);
   const inProject = scope && (meta.fields || []).some((f) => f.name === "project");
   const item = editing ? await call("get_item", { collection, id }) : { fields: inProject ? { project: scope } : {}, parent: parentPreset || "" };
-  const others = (await call("list_items", { collection, limit: 100 })).items.filter((i) => i.id !== id);
+  const others = (await call("list_items", { collection, limit: 100, fields: ["*"] })).items.filter((i) => i.id !== id);
   const parents = UI.options([["", "(none)"], ...others.map((i) => [i.id, i.title])], item.parent || "");
   const defs = meta.fields || [];
   const backHref = `${L("c/")}${collection}${editing ? "/" + id : ""}`;
@@ -941,6 +959,59 @@ async function pageSecrets() {
   on(main, "[data-recheck]", () => pageSecrets());
 }
 
+// -- the Actions page: saved scripts an agent or a person added. Approve what you have read, switch off, delete.
+
+const ACTION_STATUS = {
+  approved: ["approved", "ok"], unapproved: ["waiting for you", "warn"], changed: ["changed: off", "warn"],
+  invalid: ["invalid", "bad"], "no-script": ["script missing", "bad"],
+};
+
+async function pageActions() {
+  const data = await api("/api/actions");
+  const rows = data.actions;
+  const waiting = rows.filter((r) => r.status === "unapproved" || r.status === "changed").length;
+  const row = (r) => {
+    const [label, kind] = ACTION_STATUS[r.status] || [r.status, ""];
+    const listens = r.listens.length ? ` · listens to ${r.listens.map(esc).join(", ")}${r.mode === "block" ? " (can block)" : ""}` : "";
+    const used = r.runs ? `ran ${r.runs}×` : "never run";
+    const buttons = (r.status === "invalid" ? "" : UI.button(r.status === "approved" ? "View" : "Review", { "data-review": r.id }))
+      + (r.status === "approved" ? UI.button("Switch off", { "data-off": r.id }) : "")
+      + UI.button("Delete", { kind: "danger", "data-remove": r.id });
+    return UI.card({ html: `<div class="row"><strong>${esc(r.title)}</strong> <code>${esc(r.id)}</code> ${UI.pill(label, kind)}${r.tier ? UI.pill(r.tier) : ""}<span class="spacer"></span>${buttons}</div>
+      <p class="muted">${esc(r.problem || r.description)}</p>
+      <p class="muted">${used}${listens}${r.args.length ? ` · takes ${r.args.map(esc).join(", ")}` : ""}</p>
+      <div id="review-${esc(r.id)}"></div>` });
+  };
+  main.innerHTML = UI.header({ title: "Actions", lead: "Saved scripts that cut repeated work. An agent can write one for you, but it does nothing until you have read it and approved it here; change a file and it stops again. They run on your machine with your permissions." })
+    + UI.tiles([[rows.length, "Actions", "accent"], [rows.filter((r) => r.status === "approved").length, "Approved", "ok"], [waiting, "Waiting for you", waiting ? "warn" : "ok"]])
+    + (rows.length ? rows.map(row).join("") : UI.empty("No actions yet. Ask your agent to save a repeated task as an action, or add a Markdown file and its script to .keel/actions/."));
+  on(main, "[data-review]", guard(async (el) => {
+    const id = el.dataset.review;
+    const box = document.getElementById(`review-${id}`);
+    if (box.innerHTML) { box.innerHTML = ""; return; }
+    const one = await api(`/api/actions/one?id=${encodeURIComponent(id)}`);
+    box.innerHTML = `<pre class="code">${esc(one.review)}</pre>` + (one.status === "approved" ? "" : `<div class="row">${UI.button("I have read it: approve", { kind: "primary", "data-approve": id })}</div>`);
+    on(box, "[data-approve]", guard(async () => {
+      await api("/api/actions/approve", { id, sha: one.sha });
+      toast(`Approved ${id}`);
+      await pageActions();
+    }));
+  }));
+  on(main, "[data-off]", guard(async (el) => {
+    await api("/api/actions/revoke", { id: el.dataset.off });
+    toast("Switched off");
+    await pageActions();
+  }));
+  on(main, "[data-remove]", guard(async (el) => {
+    const id = el.dataset.remove;
+    const yes = await confirmDialog({ title: `Delete ${id}?`, bodyHtml: "Its Markdown file and script are deleted for good, along with its approval and its run count. Nothing else changes.", confirm: "Delete" });
+    if (!yes) return;
+    await api("/api/actions/remove", { id });
+    toast(`Deleted ${id}`);
+    await pageActions();
+  }));
+}
+
 // -- the Quick links page: pin, order, and add -----------------------------------------------------------------
 
 async function pageQuickLinks() {
@@ -1108,7 +1179,7 @@ async function pageSetup() {
     document.getElementById("doctor-out").innerHTML = report.findings.length
       ? UI.table([], report.findings.map((f) => [UI.pill(f.severity, f.severity === "error" ? "bad" : "warn"), `<code>${esc(f.where || "workspace")}</code>`, esc(f.message)]))
       : `<p>${UI.pill("all clear", "ok")}</p>`;
-    renderHealth();
+    renderHealth(true);
   });
 }
 
@@ -1167,6 +1238,7 @@ async function route() {
     else if (parts[0] === "secrets") await pageSecrets();
     else if (parts[0] === "links") await pageQuickLinks();
     else if (parts[0] === "reports") await pageReports();
+    else if (parts[0] === "actions") await pageActions();
     else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();

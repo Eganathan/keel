@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:keel:spec:action:v1",
+  "title": "Action manifest",
+  "description": "The frontmatter of a action's Markdown file (.keel/actions/<id>.md, or <id>/action.md), as a document. A action is that file plus an optional script in any language next to it; the body of the file is the instruction an agent reads. A action does nothing until a person approves the hash of its files, and stops again if either file changes. Action files are the user's own data: an upgrade never rewrites them, and new optional keys may be added without a format change.",
+  "type": "object",
+  "required": ["id", "title", "description", "tier"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,40}$",
+      "description": "The file name without .md, or the folder name."
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "One or two sentences: when to use it. This is what an agent sees in the library."
+    },
+    "tier": {
+      "enum": ["read", "write", "outbound"],
+      "description": "What the action does, declared by its author and shown at approval: read only looks, write changes the workspace or files, outbound sends something off the machine."
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$",
+      "description": "The script, in the same folder as this file. Run by extension: .py, .sh, .js; anything else must be executable. Optional: a action may be only instructions."
+    },
+    "args": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,30}$" },
+      "description": "Names of the text arguments the action accepts."
+    },
+    "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120,
+      "description": "Seconds before the script is stopped. Default 30."
+    },
+    "on": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["before_move", "after_move", "after_add", "after_update", "session_start"]
+      },
+      "description": "Events the script listens to."
+    },
+    "match": {
+      "type": "array",
+      "maxItems": 10,
+      "items": { "type": "string", "pattern": "^[a-z_]+=[^=\\s][^\\s]{0,80}$" },
+      "description": "Narrow the events, as key=value (collection, project, from, to)."
+    },
+    "mode": {
+      "enum": ["advise", "block"],
+      "description": "For a listener: advise only adds a message; block may stop the action. Default advise."
+    }
+  }
+}

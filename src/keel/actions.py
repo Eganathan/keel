@@ -1,0 +1,800 @@
+"""Actions: a Markdown file and, usually, a script, that extend what Keel does for one workspace.
+
+A action lives in `.keel/actions/` as `<id>.md` (and its script beside it), or as a folder `<id>/action.md` with the
+script and any helper files. The frontmatter is the manifest (see `spec/schemas/action.schema.json`); the body is the
+instruction an agent reads. The files are the user's own data: an upgrade never rewrites them.
+
+One rule governs everything: **a action does nothing until a person approves the exact files.** Approval is the hash of
+the manifest and the script (every file of a folder action), kept per machine in `local/actions.json`, because a
+action that arrives in git is someone else's code until you have looked at it. An agent may write a action, but it has
+no way to approve one: the command asks at a terminal, and the web page is the person's own browser. Edit either file
+afterwards and the action stops running until it is approved again; `keel doctor` says so.
+
+Scripts get one JSON document on standard input and may print JSON (or text) on standard output. They run with the
+user's own permissions, like a git hook, with a timeout; `tier` is what the author says the action does, shown at
+approval, not a sandbox.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from keel import frontmatter
+from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
+from keel.spec import validate
+from keel.stamp import read_stamp, stamp
+
+ACTIONS = "actions"
+APPROVALS = "actions.json"  # in local/: per machine, never committed
+USAGE = (
+    "action-usage.json"  # in local/: how often each action ran, so unused ones can be found later
+)
+MAX_FILES = 40
+MAX_BYTES = 512_000
+MAX_OUTPUT = 64_000
+DEFAULT_TIMEOUT = 30
+MATCH_KEYS = ("collection", "project", "from", "to", "id")  # what a listener's `match` may test
+LISTENER_TIMEOUT = (
+    10  # a listener never holds up an action longer than this, whatever its manifest says
+)
+SESSION_TIMEOUT = 5  # nor a session start
+SESSION_LINES = 5  # lines one action may add to the briefing
+LINE_LIMIT = 200
+MESSAGE_LIMIT = 500
+INTERPRETERS = {
+    ".py": [sys.executable],
+    ".sh": ["bash"],
+    ".js": ["node"],
+    ".mjs": ["node"],
+    ".cjs": ["node"],
+}
+
+
+@dataclass(frozen=True)
+class Action:
+    id: str
+    title: str
+    description: str
+    tier: str
+    body: str
+    folder: Path  # where the manifest and the script are
+    manifest: Path
+    run: str | None = None
+    args: tuple[str, ...] = ()
+    timeout: int = DEFAULT_TIMEOUT
+    on: tuple[str, ...] = ()
+    match: tuple[str, ...] = ()
+    mode: str = "advise"
+
+    @property
+    def script(self) -> Path | None:
+        return None if self.run is None else self.folder / self.run
+
+    def files(self) -> list[Path]:
+        """The files an approval covers: the manifest and the script, or every file of a folder action."""
+        if self.manifest.name == "action.md":
+            found = [
+                p
+                for p in sorted(self.folder.rglob("*"))
+                if p.is_file() and not _ignored(p, self.folder)
+            ]
+        else:
+            found = [
+                self.manifest,
+                *([self.script] if self.script is not None and self.script.is_file() else []),
+            ]
+        return found[:MAX_FILES]
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A action as `keel actions` shows it: the action (or why it is not one) and where it stands."""
+
+    id: str
+    status: str  # approved | unapproved | changed | invalid | no-script
+    action: Action | None = None
+    problem: str | None = None
+    runs: int = 0
+    last_run: str | None = None
+
+
+@dataclass
+class RunResult:
+    ok: bool
+    output: Any = None
+    error: str | None = None
+    exit_code: int | None = None
+    duration_ms: int = 0
+    action: str = ""
+
+
+def _ignored(path: Path, base: Path) -> bool:
+    parts = path.relative_to(base).parts
+    return any(p.startswith(".") or p == "__pycache__" for p in parts) or path.suffix == ".pyc"
+
+
+def actions_dir(root: Path) -> Path:
+    return root / ACTIONS
+
+
+def _local(root: Path, name: str) -> Path:
+    return root / "local" / name
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _write(path: Path, document: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+# -- reading a action ---------------------------------------------------------------------------------------------
+
+
+def parse(action_id: str, text: str, manifest: Path) -> Action:
+    """A action from the text of its Markdown file. Raises ValidationError, with the reason."""
+    values, body = frontmatter.split(text, "action file")
+    document: dict[str, Any] = {"id": action_id}
+    for key in ("title", "description", "tier", "run", "mode"):
+        if key in values:
+            document[key] = frontmatter.as_text(values, key)
+    for key in ("args", "on", "match"):
+        if key in values:
+            document[key] = list(frontmatter.as_list(values[key]))
+    if "timeout" in values:
+        raw = frontmatter.as_text(values, "timeout")
+        document["timeout"] = int(raw) if raw.isdigit() else raw
+    unknown = set(values) - {
+        "title",
+        "description",
+        "tier",
+        "run",
+        "mode",
+        "args",
+        "on",
+        "match",
+        "timeout",
+    }
+    if unknown:
+        document.update({k: values[k] for k in unknown})  # the schema names what it does not allow
+    validate("action", document)
+    bad_key = next(
+        (
+            m.partition("=")[0]
+            for m in document.get("match", ())
+            if m.partition("=")[0] not in MATCH_KEYS
+        ),
+        None,
+    )
+    if bad_key is not None:
+        raise ValidationError(f"match: {bad_key!r} is not one of {', '.join(MATCH_KEYS)}")
+    if document.get("mode") == "block" and not any(
+        e.startswith("before_") for e in document.get("on", ())
+    ):
+        raise ValidationError(
+            "mode: a blocking action must listen to a before_ event (only a before_ event can be stopped)"
+        )
+    return Action(
+        id=action_id,
+        title=document["title"],
+        description=document["description"],
+        tier=document["tier"],
+        body=body,
+        folder=manifest.parent,
+        manifest=manifest,
+        run=document.get("run"),
+        args=tuple(document.get("args", ())),
+        timeout=document.get("timeout", DEFAULT_TIMEOUT),
+        on=tuple(document.get("on", ())),
+        match=tuple(document.get("match", ())),
+        mode=document.get("mode", "advise"),
+    )
+
+
+def _manifests(root: Path) -> list[tuple[str, Path]]:
+    base = actions_dir(root)
+    if not base.is_dir():
+        return []
+    found: list[tuple[str, Path]] = []
+    for entry in sorted(base.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_file() and entry.suffix == ".md":
+            found.append((entry.stem, entry))
+        elif entry.is_dir() and (entry / "action.md").is_file():
+            found.append((entry.name, entry / "action.md"))
+    return found
+
+
+def content_hash(action: Action) -> str:
+    """One hash over every file an approval covers, by name and content."""
+    digest = hashlib.sha256()
+    total = 0
+    for path in action.files():
+        data = path.read_bytes()
+        total += len(data)
+        if total > MAX_BYTES:
+            raise ValidationError(f"the action's files are larger than {MAX_BYTES // 1000} KB")
+        digest.update(
+            path.relative_to(action.folder).as_posix().encode("utf-8") + b"\0" + data + b"\0"
+        )
+    return digest.hexdigest()
+
+
+# -- approval and usage -------------------------------------------------------------------------------------------
+
+
+def approvals(root: Path) -> dict[str, Any]:
+    value = _read(_local(root, APPROVALS)).get("approved", {})
+    return value if isinstance(value, dict) else {}
+
+
+def usage(root: Path) -> dict[str, Any]:
+    return _read(_local(root, USAGE))
+
+
+def _status(root: Path, action: Action) -> str:
+    script = action.script
+    if script is not None and not script.is_file():
+        return "no-script"
+    try:
+        current = content_hash(action)
+    except (OSError, ValidationError):
+        return "invalid"
+    known = approvals(root).get(action.id)
+    if not isinstance(known, dict) or "sha" not in known:
+        return "unapproved"
+    return "approved" if known["sha"] == current else "changed"
+
+
+def listing(root: Path) -> list[Listed]:
+    """Every action found, with where it stands. A broken file is listed with its problem, never raised."""
+    counts = usage(root)
+    rows: list[Listed] = []
+    for action_id, manifest in _manifests(root):
+        seen = counts.get(action_id, {}) if isinstance(counts.get(action_id), dict) else {}
+        try:
+            action = parse(action_id, manifest.read_text(encoding="utf-8"), manifest)
+        except (KeelError, OSError, UnicodeDecodeError) as error:
+            problems = getattr(error, "problems", None)
+            rows.append(
+                Listed(action_id, "invalid", None, "; ".join(problems) if problems else str(error))
+            )
+            continue
+        rows.append(
+            Listed(
+                action_id,
+                _status(root, action),
+                action,
+                None,
+                int(seen.get("runs", 0)),
+                seen.get("last_run"),
+            )
+        )
+    return rows
+
+
+def get(root: Path, action_id: str) -> Listed:
+    for row in listing(root):
+        if row.id == action_id:
+            return row
+    raise NotFoundError(f"there is no action {action_id!r} in .keel/actions/")
+
+
+def review_text(action: Action, limit: int = 80) -> str:
+    """What a person reads before approving: the manifest facts and the start of every file."""
+    lines = [f"{action.title} ({action.id}): {action.description}", f"declares tier: {action.tier}"]
+    if action.on:
+        lines.append(f"runs on: {', '.join(action.on)} ({action.mode})")
+    for path in action.files():
+        body = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines += ["", f"--- {path.relative_to(action.folder).as_posix()} ({len(body)} lines)"]
+        lines += body[:limit] + (
+            [f"... {len(body) - limit} more lines"] if len(body) > limit else []
+        )
+    return "\n".join(lines)
+
+
+def approve(root: Path, action_id: str, *, by: str | None = None) -> str:
+    """Record that a person approved the action's files as they are now. Returns the hash. Only a person's action:
+    callers (the terminal command, the web page) must have asked; this function does not."""
+    from keel.tools import actor_name
+
+    row = get(root, action_id)
+    if row.action is None:
+        raise ValidationError(f"{action_id} is not a valid action: {row.problem}")
+    if row.status == "no-script":
+        raise ConflictError(f"{action_id} names a script that is not there")
+    sha = content_hash(row.action)
+    document = _read(_local(root, APPROVALS))
+    approved = document.setdefault("approved", {})
+    approved[action_id] = {
+        "sha": sha,
+        "at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "by": by or actor_name("cli"),
+    }
+    _write(_local(root, APPROVALS), document)
+    return sha
+
+
+def revoke(root: Path, action_id: str) -> bool:
+    document = _read(_local(root, APPROVALS))
+    removed = document.get("approved", {}).pop(action_id, None) is not None
+    if removed:
+        _write(_local(root, APPROVALS), document)
+    return removed
+
+
+def _count(root: Path, action_id: str, ok: bool) -> None:
+    document = usage(root)
+    before = document.get(action_id)
+    seen: dict[str, Any] = before if isinstance(before, dict) else {}
+    entry = {
+        "runs": int(seen.get("runs", 0)) + 1,
+        "failures": int(seen.get("failures", 0)) + (0 if ok else 1),
+        "last_run": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "last_ok": ok,
+    }
+    document[action_id] = entry
+    _write(_local(root, USAGE), document)
+
+
+# -- running -------------------------------------------------------------------------------------------------------
+
+
+def _command(script: Path) -> list[str]:
+    prefix = INTERPRETERS.get(script.suffix)
+    if prefix is None:
+        if not os.access(script, os.X_OK):
+            raise ConflictError(
+                f"{script.name} is not executable: name it .py, .sh or .js, or run chmod +x on it"
+            )
+        return [str(script)]
+    if shutil.which(prefix[0]) is None and prefix[0] != sys.executable:
+        raise ConflictError(f"{script.name} needs {prefix[0]}, which is not installed")
+    return [*prefix, str(script)]
+
+
+def _decode(text: str) -> Any:
+    text = text.strip()
+    if text[:1] in {"{", "["}:
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+    return {"text": text} if text else {}
+
+
+def run(
+    root: Path,
+    action_id: str,
+    args: dict[str, str] | None = None,
+    event: dict[str, Any] | None = None,
+    *,
+    client: str = "cli",
+    cap: int | None = None,
+) -> RunResult:
+    """Run an approved action's script. Refuses anything not approved as it is now. Never raises for the script's own
+    failure: that is a result with `ok` false, because a action must not be able to break the caller."""
+    from keel.tools import (  # imported here: the tools import the doctor, which lists actions
+        Audit,
+        actor_name,
+    )
+
+    row = get(root, action_id)
+    action = row.action
+    if action is None:
+        raise ValidationError(f"{action_id} is not a valid action: {row.problem}")
+    if row.status != "approved":
+        hint = (
+            "has changed since you approved it"
+            if row.status == "changed"
+            else "is not approved yet"
+        )
+        raise ConflictError(
+            f"action {action_id} {hint}: a person approves it with `keel actions approve {action_id}` "
+            "(or in the web page)"
+        )
+    given = args or {}
+    unknown = sorted(set(given) - set(action.args))
+    if unknown:
+        raise ValidationError(
+            f"{action_id} does not take: {', '.join(unknown)} (it takes: {', '.join(action.args) or 'nothing'})"
+        )
+    script = action.script
+    if script is None:
+        return RunResult(True, {"instructions": action.body}, action=action_id)
+    command = _command(script)
+    seconds = action.timeout if cap is None else min(action.timeout, cap)
+    document = {"action": action_id, "args": given, "event": event, "workspace": str(root)}
+    environment = {
+        **os.environ,
+        "KEEL_WORKSPACE": str(root),
+        "KEEL_PLUGIN": action_id,
+        "KEEL_ACTOR": actor_name(client),
+    }
+    started = time.perf_counter()
+    result: RunResult
+    try:
+        done = subprocess.run(  # noqa: S603 - the command is an approved action's own script
+            command,
+            input=json.dumps(document),
+            capture_output=True,
+            text=True,
+            timeout=seconds,
+            cwd=root.parent,
+            env=environment,
+            check=False,
+        )
+        out, err = done.stdout[:MAX_OUTPUT], done.stderr[:2000].strip()
+        ok = done.returncode == 0
+        result = RunResult(
+            ok,
+            _decode(out),
+            None if ok else (err or f"exited with {done.returncode}"),
+            done.returncode,
+        )
+    except subprocess.TimeoutExpired:
+        result = RunResult(False, None, f"stopped after {seconds} seconds", None)
+    except OSError as error:
+        result = RunResult(False, None, f"could not start: {error.strerror or error}", None)
+    result.duration_ms = round((time.perf_counter() - started) * 1000)
+    result.action = action_id
+    _count(root, action_id, result.ok)
+    Audit(root / "local" / "audit.jsonl").record(
+        "run_action",
+        result.ok,
+        ACTIONS,
+        action_id,
+        client,
+        f"{result.duration_ms} ms, exit {result.exit_code}",
+    )
+    return result
+
+
+# -- listeners ----------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Outcome:
+    """What one listener said about an event."""
+
+    action: str
+    message: str | None = None
+    block: bool = False
+    reason: str | None = None
+    warning: str | None = None
+
+    def note(self) -> dict[str, str]:
+        text = {"action": self.action}
+        if self.warning:
+            return {**text, "warning": self.warning}
+        return {**text, "message": self.message or self.reason or ""}
+
+
+def _clip(text: Any, limit: int) -> str:
+    return " ".join(str(text).split())[:limit]
+
+
+def _hears(action: Action, event: str, document: dict[str, Any]) -> bool:
+    if event not in action.on or action.script is None:
+        return False
+    for condition in action.match:
+        key, _, wanted = condition.partition("=")
+        if str(document.get(key)) not in {w.strip() for w in wanted.split(",")}:
+            return False
+    return True
+
+
+def _outcome(action: Action, result: RunResult, event: str) -> Outcome:
+    if not result.ok:  # a broken listener never stops anything: fail open, and say so
+        return Outcome(
+            action.id,
+            warning=f"failed ({_clip(result.error or 'no reason given', 160)}); it was skipped",
+        )
+    said = result.output if isinstance(result.output, dict) else {}
+    message = _clip(said["message"], MESSAGE_LIMIT) if said.get("message") else None
+    reason = _clip(said["reason"], MESSAGE_LIMIT) if said.get("reason") else None
+    wants_block = bool(said.get("block")) and action.mode == "block" and event.startswith("before_")
+    if said.get("text") and not message:
+        message = _clip(said["text"], MESSAGE_LIMIT)
+    return Outcome(action.id, message, wants_block, reason or message if wants_block else reason)
+
+
+def dispatch(
+    root: Path, event: str, document: dict[str, Any], *, client: str = "cli"
+) -> list[Outcome]:
+    """Run every approved action that listens to `event` and matches `document`, in name order. Nothing here raises for
+    a action's own failure. A script that is itself running as a action starts no listeners (no loops)."""
+    if os.environ.get("KEEL_PLUGIN"):
+        return []
+    outcomes: list[Outcome] = []
+    for row in listing(root):
+        action = row.action
+        if action is None or row.status != "approved" or not _hears(action, event, document):
+            continue
+        outcomes.append(
+            _outcome(
+                action,
+                run(
+                    root,
+                    action.id,
+                    {},
+                    {**document, "event": event},
+                    client=client,
+                    cap=LISTENER_TIMEOUT,
+                ),
+                event,
+            )
+        )
+    return outcomes
+
+
+def session_sections(root: Path, *, client: str = "hook") -> list[dict[str, Any]]:
+    """The lines approved `session_start` actions add to the briefing. A failing one is left out; each is capped."""
+    if os.environ.get("KEEL_PLUGIN"):
+        return []
+    sections: list[dict[str, Any]] = []
+    for row in listing(root):
+        action = row.action
+        if action is None or row.status != "approved" or not _hears(action, "session_start", {}):
+            continue
+        result = run(
+            root, action.id, {}, {"event": "session_start"}, client=client, cap=SESSION_TIMEOUT
+        )
+        if not result.ok or not isinstance(result.output, dict):
+            continue
+        said = result.output
+        raw = said.get("lines") or said.get("text") or said.get("message") or []
+        lines = raw if isinstance(raw, list) else str(raw).splitlines()
+        shown = [_clip(line, LINE_LIMIT) for line in lines if str(line).strip()][:SESSION_LINES]
+        if shown:
+            sections.append({"action": action.id, "title": action.title, "lines": shown})
+    return sections
+
+
+# -- drafting and the library -------------------------------------------------------------------------------------
+
+
+def _manifest_text(fields: dict[str, Any], instructions: str) -> str:
+    lines = ["---"]
+    for key in ("title", "description", "tier", "run", "mode"):
+        if fields.get(key):
+            value = str(fields[key])
+            if "\n" in value:
+                raise ValidationError(f"{key} must be one line")
+            lines.append(f"{key}: {value}")
+    for key in ("args", "on", "match"):
+        if fields.get(key):
+            lines.append(f"{key}: {', '.join(fields[key])}")
+    if fields.get("timeout"):
+        lines.append(f"timeout: {fields['timeout']}")
+    return "\n".join([*lines, "---", instructions.strip("\n"), ""])
+
+
+def draft(
+    root: Path,
+    action_id: str,
+    fields: dict[str, Any],
+    instructions: str,
+    script: str | None = None,
+    *,
+    replace: bool = False,
+) -> Listed:
+    """Write a action's Markdown file (and script) from what an agent drafted. Nothing is written unless the whole
+    action is valid, and the action is never approved here: it waits for a person. Replacing a action that was
+    approved switches it off, because the approval was of the old files."""
+    fields = {**fields}
+    if script is not None:
+        if len(script.encode("utf-8")) > MAX_BYTES:
+            raise ValidationError(f"the script is longer than {MAX_BYTES} bytes")
+        fields.setdefault("run", f"{action_id}.py")
+    elif fields.get("run"):
+        raise ValidationError("run names a script: give the script text with it")
+    folder = actions_dir(root)
+    manifest = folder / f"{action_id}.md"
+    if any(i == action_id for i, _ in _manifests(root)) and not replace:
+        raise ConflictError(
+            f"action {action_id} already exists: pass replace to change it (an approved one is switched off until "
+            "a person approves it again)"
+        )
+    text = _manifest_text(fields, instructions)
+    action = parse(action_id, text, manifest)  # validates before any write
+    folder.mkdir(parents=True, exist_ok=True)
+    if script is not None and action.script is not None:
+        _atomic(action.script, script)
+    _atomic(manifest, text)
+    return get(root, action_id)
+
+
+def _atomic(path: Path, text: str) -> None:
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
+
+
+def library(root: Path, shown: int = 5) -> dict[str, Any] | None:
+    """The briefing's view of the actions: the first few approved ones an agent can run (listeners work by
+    themselves), how many more there are, and how many wait for a person. None when there is nothing to say."""
+    rows = listing(root)
+    ready = [r for r in rows if r.status == "approved" and r.action is not None and not r.action.on]
+    waiting = sum(r.status in ("unapproved", "changed") for r in rows)
+    if not ready and not waiting:
+        return None
+    return {
+        "shown": [{"id": r.id, "title": r.action.title} for r in ready[:shown] if r.action],
+        "more": max(0, len(ready) - shown),
+        "waiting": waiting,
+    }
+
+
+def prompt_name(action_id: str) -> str:
+    """The MCP prompt (and so the slash command) of a action."""
+    return f"run-{action_id}"
+
+
+def prompt_text(action: Action, request: str = "") -> str:
+    """What the prompt says: run the action through the tool, then follow its own instructions."""
+    takes = f" with {', '.join(action.args)} as needed" if action.args else ""
+    ran = (
+        f"Call the run_action tool with id {action.id!r}{takes}, then "
+        if action.script is not None
+        else ""
+    )
+    ask = f"\nRequest: {request}\n" if request else ""
+    return f"{action.title}: {action.description}\n\n{ran}follow these instructions:\n\n{action.body}\n{ask}"
+
+
+# -- commands as files, and removal -------------------------------------------------------------------------------
+
+COMMANDS = Path(".claude") / "commands"
+_MARK = "<!-- keel action: "
+
+
+def project_of(root: Path) -> Path:
+    """The folder whose `.claude/commands` the commands go to: the one the workspace serves."""
+    return root.parent if root.name == ".keel" else root
+
+
+def command_text(action: Action) -> str:
+    """A Claude Code project command (`.claude/commands/<id>.md`), stamped. It exists only while the action is
+    approved, so the file is how Claude Code learns the action is there; without the MCP tools it runs it by CLI."""
+    takes = f" Arguments it takes: {', '.join(action.args)}." if action.args else ""
+    how = (
+        f"Run it with the keel `run_action` tool (id `{action.id}`), or if those tools are not available with "
+        f"`keel run {action.id} --arg NAME=VALUE`.{takes} Then follow its instructions."
+        if action.script is not None
+        else "It is instructions only: follow them."
+    )
+    head = [
+        f"description: {json.dumps(' '.join(action.description.split()), ensure_ascii=False)}",
+        "argument-hint: [what for]",
+    ]
+    body = (
+        f"---\n{chr(10).join(head)}\n---\n{_MARK}{action.id} -->\n\n"
+        f"# {action.title}\n\n{how}\n\n{action.body}\n\nRequest: $ARGUMENTS\n"
+    )
+    return stamp(body)
+
+
+def sync_commands(root: Path, project: Path) -> list[str]:
+    """Make the project's `.claude/commands` match the approved actions: write a command for each one that runs on
+    request (not a listener), refresh a stale one, and remove the command of an action that is no longer approved.
+    Only files Keel wrote and nobody edited are ever changed; a file a person wrote or edited is left alone."""
+    wanted = {
+        r.id: command_text(r.action)
+        for r in listing(root)
+        if r.status == "approved" and r.action is not None and not r.action.on
+    }
+    folder = project / COMMANDS
+    done: list[str] = []
+    for action_id, text in wanted.items():
+        path = folder / f"{action_id}.md"
+        current = path.read_text(encoding="utf-8") if path.is_file() else None
+        mine = read_stamp(current) if current is not None else None
+        if current is None:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            done.append(f"created {COMMANDS.as_posix()}/{path.name}")
+        elif mine is not None and mine.intact and _MARK in mine.body:
+            wanted_stamp = read_stamp(text)
+            if wanted_stamp is not None and wanted_stamp.sha != mine.sha:
+                path.write_text(text, encoding="utf-8")
+                done.append(f"updated {COMMANDS.as_posix()}/{path.name}")
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.md")):
+            if path.stem in wanted:
+                continue
+            mine = read_stamp(path.read_text(encoding="utf-8"))
+            if mine is not None and mine.intact and _MARK in mine.body:
+                path.unlink()
+                done.append(f"removed {COMMANDS.as_posix()}/{path.name}")
+    return done
+
+
+def remove(root: Path, action_id: str) -> list[str]:
+    """Delete an action: its Markdown file and script (or its folder), its approval and its usage count. A script
+    another action still names is kept. Only a person asks for this; there is no tool for it. Returns the names removed."""
+    import shutil
+
+    from keel.tools import Audit, actor_name
+
+    row = get(root, action_id)
+    manifest = next(m for i, m in _manifests(root) if i == action_id)
+    removed: list[str] = []
+    if manifest.name == "action.md":
+        removed = [p.name for p in manifest.parent.rglob("*") if p.is_file()]
+        shutil.rmtree(manifest.parent)
+    else:
+        script = row.action.script if row.action is not None else None
+        manifest.unlink()
+        removed.append(manifest.name)
+        shared = any(
+            other.action is not None and other.action.script == script
+            for other in listing(root)
+            if other.id != action_id
+        )
+        if script is not None and script.is_file() and not shared:
+            script.unlink()
+            removed.append(script.name)
+    revoke(root, action_id)
+    counts = usage(root)
+    if counts.pop(action_id, None) is not None:
+        _write(_local(root, USAGE), counts)
+    Audit(root / "local" / "audit.jsonl").record(
+        "remove_action", True, ACTIONS, action_id, actor_name("cli"), ", ".join(removed)
+    )
+    return removed
+
+
+@dataclass
+class Problem:
+    code: str
+    where: str
+    message: str
+
+
+def problems(root: Path) -> list[Problem]:
+    """What the doctor says about actions: only what a person has to act on."""
+    found: list[Problem] = []
+    for row in listing(root):
+        where = f"{ACTIONS}/{row.id}"
+        if row.status == "invalid":
+            found.append(Problem("action-invalid", where, f"not a valid action: {row.problem}"))
+        elif row.status == "no-script":
+            found.append(Problem("action-script", where, "names a script that is not there"))
+        elif row.status == "unapproved":
+            found.append(
+                Problem(
+                    "action-approval",
+                    where,
+                    f"is waiting for approval and does nothing yet: keel actions approve {row.id}",
+                )
+            )
+        elif row.status == "changed":
+            found.append(
+                Problem(
+                    "action-changed",
+                    where,
+                    f"changed since it was approved, so it is switched off: review it, then keel actions approve {row.id}",
+                )
+            )
+    return found

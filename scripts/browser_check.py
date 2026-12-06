@@ -119,6 +119,42 @@ def build(hub: Path) -> None:
     )
 
 
+def actions_page(page, base: str, hub: Path) -> None:  # type: ignore[no-untyped-def]
+    """The Actions page: an action an agent saved waits for approval; review it, approve it, switch it off, delete it."""
+    folder = hub / ".keel" / "actions"
+    folder.mkdir(exist_ok=True)
+    (folder / "hello.md").write_text(
+        "---\ntitle: Hello\ndescription: Says hello.\ntier: read\nrun: hello.py\n---\nShow the greeting.\n",
+        encoding="utf-8",
+    )
+    (folder / "hello.py").write_text("print('hi from the browser check')\n", encoding="utf-8")
+    page.evaluate("h => (location.hash = h)", "#/actions")
+    page.wait_for_selector("h1:has-text('Actions')")
+    page.wait_for_selector("[data-review='hello']")
+    check("waiting for you" in page.inner_text("main"), "a new action waits for the person")
+    page.click("[data-review='hello']")
+    page.wait_for_selector("#review-hello pre")
+    check(
+        "hi from the browser check" in page.inner_text("#review-hello"), "review shows the script"
+    )
+    page.click("[data-approve='hello']")
+    page.wait_for_selector("text=Switch off")
+    check(
+        (hub / ".claude" / "commands" / "hello.md").is_file(), "approving writes its slash command"
+    )
+    page.click("[data-off='hello']")
+    page.wait_for_selector("[data-review='hello']:has-text('Review')")
+    check(
+        not (hub / ".claude" / "commands" / "hello.md").exists(),
+        "switching off removes the command",
+    )
+    page.click("[data-remove='hello']")
+    page.wait_for_selector("dialog[open]")
+    page.click("dialog [data-yes]")
+    page.wait_for_selector("text=No actions yet")
+    check(not (folder / "hello.md").exists(), "deleting removes the files")
+
+
 def modes_page(page, base: str) -> None:  # type: ignore[no-untyped-def]
     """The Modes page: built-in and forked modes, the proposal an agent made (approve, edit, reject) and the preview
     before generating files."""
@@ -486,6 +522,7 @@ def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-u
         )
         connectors(page, base, fake, fake_base)
         modes_page(page, base)
+        actions_page(page, base, hub)
         page.goto(base + "#/setup")
         page.wait_for_selector("#setup-mode")
         page.select_option("#setup-mode", "auto")

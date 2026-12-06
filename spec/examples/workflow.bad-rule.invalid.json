@@ -1,5 +1,5 @@
 {
-  "schema_version": 0,
+  "schema_version": 1,
   "id": "todo",
   "title": "Todo",
   "description": "A rule of an unknown type must be rejected.",

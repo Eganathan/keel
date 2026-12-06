@@ -92,3 +92,55 @@ def test_an_unknown_field_error_lists_the_fields_the_collection_defines(ws: Work
         and "defined: " in message
         and "priority" in message
     )
+
+
+def _todo(ws: Workspace, item_id: str, priority: str | None, short: str = "x") -> None:
+    from tests.helpers import make_item
+
+    from keel.model import FieldValue
+
+    fields: dict[str, FieldValue] = {"project": short}
+    if priority is not None:
+        fields["priority"] = priority
+    ws.add_item(make_item(item_id, collection="todos", title=item_id, fields=fields))
+
+
+def field(ws: Workspace, name: str) -> dict[str, object]:
+    [todos] = schema_of(ws, "todos")["collections"]
+    return next(f for f in todos["fields"] if f["name"] == name)
+
+
+def test_a_short_text_field_with_a_few_values_in_use_shows_them_most_common_first(
+    ws: Workspace,
+) -> None:
+    """How an agent learns a convention nobody wrote down: priority is text, but the workspace says P1, P2, P3."""
+    for n, priority in enumerate(["P2", "P1", "P1", "P3", "P1", "P2"]):
+        _todo(ws, f"t{n}", priority)
+    assert field(ws, "priority")["in_use"] == ["P1", "P2", "P3"]
+
+
+def test_values_in_use_are_left_out_where_they_would_mislead_or_cost(ws: Workspace) -> None:
+    for n in range(4):
+        _todo(
+            ws, f"u{n}", None, short=f"project-number-{n}-with-a-long-name"
+        )  # long and varied: free text, not a vocabulary
+    assert "in_use" not in field(ws, "project")
+    assert "in_use" not in field(ws, "priority")  # nothing uses it yet
+    _todo(ws, "only-one", "P1")
+    assert "in_use" not in field(ws, "priority")  # one item is not a convention
+    for n, value in enumerate(["a", "b", "c", "d", "e", "f", "g", "h", "i"]):
+        _todo(ws, f"v{n}", value)
+    assert "in_use" not in field(ws, "priority")  # nine different values: free text
+
+
+def test_the_schema_command_and_the_guide_show_the_values_in_use(
+    ws: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from keel.cli import main
+    from keel.guide import agent_guide
+
+    for n in range(3):
+        _todo(ws, f"g{n}", "P1")
+    assert main(["schema", "todos", "--workspace", str(ws.root)]) == 0
+    assert "in use: P1" in capsys.readouterr().out
+    assert "in use: P1" in agent_guide(ws)

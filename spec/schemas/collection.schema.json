@@ -13,7 +13,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": 0
+      "const": 1
     },
     "id": {
       "type": "string",

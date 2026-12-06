@@ -14,7 +14,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from keel import __version__, modes
+from keel import __version__, actions, modes
 from keel.bootstrap import Bootstrap
 from keel.guide import agent_guide
 from keel.store import Workspace
@@ -156,6 +156,21 @@ def build_server(
                         ],
                     }
                 )
+            for row in actions.listing(live.toolbox.workspace.root):
+                if row.status == "approved" and row.action is not None and not row.action.on:
+                    prompts.append(
+                        {
+                            "name": actions.prompt_name(row.id),
+                            "description": row.action.description,
+                            "arguments": [
+                                {
+                                    "name": "request",
+                                    "description": "What to use it for",
+                                    "required": False,
+                                }
+                            ],
+                        }
+                    )
         return types.ListPromptsResult.model_validate({"prompts": prompts})
 
     async def on_get_prompt(
@@ -169,6 +184,27 @@ def build_server(
                 {
                     "description": mode.description,
                     "messages": [{"role": "user", "content": {"type": "text", "text": body}}],
+                }
+            )
+        if params.name.startswith(actions.prompt_name("")) and live.toolbox is not None:
+            row = actions.get(
+                live.toolbox.workspace.root, params.name[len(actions.prompt_name("")) :]
+            )
+            if row.status != "approved" or row.action is None:
+                raise ValueError("that action is not approved")
+            request = (params.arguments or {}).get("request", "").strip()
+            return types.GetPromptResult.model_validate(
+                {
+                    "description": row.action.description,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": {
+                                "type": "text",
+                                "text": actions.prompt_text(row.action, request),
+                            },
+                        }
+                    ],
                 }
             )
         if params.name != start_prompt:

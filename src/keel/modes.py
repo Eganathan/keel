@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from keel import __version__, modes_builtin
+from keel import __version__, frontmatter, modes_builtin
 from keel.errors import ConflictError, NotFoundError, ValidationError
 from keel.stamp import content_sha, read_stamp, stamp
 from keel.toolspec import load_specs
@@ -73,46 +73,11 @@ class Mode:
 
 
 def _split(text: str) -> tuple[dict[str, Any], str]:
-    """The frontmatter and the body of a mode file. A list is `a, b` on one line or `- item` lines below the key."""
-    lines = text.replace("\r\n", "\n").split("\n")
-    if not lines or lines[0].strip() != "---":
-        raise ValidationError("a mode file starts with a --- frontmatter block")
-    try:
-        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
-    except StopIteration:
-        raise ValidationError("the frontmatter of a mode file is not closed with ---") from None
-    values: dict[str, Any] = {}
-    key: str | None = None
-    for line in lines[1:end]:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue  # blank lines and comments
-        if key is not None and line.lstrip().startswith("- "):
-            values.setdefault(key, [])
-            if isinstance(values[key], list):
-                values[key].append(line.lstrip()[2:].strip())
-            continue
-        name, sep, value = line.partition(":")
-        if not sep or not name.strip() or name.startswith((" ", "\t")):
-            raise ValidationError(
-                f"a frontmatter line must look like key: value ({line.strip()!r})"
-            )
-        key = name.strip().lower()
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] == '"':
-            value = value[1:-1]
-        values[key] = value if value else []
-    return values, "\n".join(lines[end + 1 :]).strip("\n")
+    return frontmatter.split(text, "mode file")
 
 
-def _list(value: Any) -> tuple[str, ...]:
-    if isinstance(value, str):
-        value = [part for part in value.strip("[]").split(",")]
-    return tuple(str(v).strip() for v in value if str(v).strip())
-
-
-def _text(values: dict[str, Any], key: str) -> str:
-    value = values.get(key, "")
-    return " ".join(value).strip() if isinstance(value, list) else str(value).strip()
+_list = frontmatter.as_list
+_text = frontmatter.as_text
 
 
 def parse(mode_id: str, text: str, source: str = "yours") -> Mode:

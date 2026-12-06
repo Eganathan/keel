@@ -17,7 +17,7 @@ from jsonschema.exceptions import ValidationError as SchemaError
 
 from keel.errors import KeelError, ValidationError
 
-KINDS = ("collection", "item", "config", "workflow", "tool", "connectors")
+KINDS = ("collection", "item", "config", "workflow", "tool", "connectors", "action")
 
 
 @cache
@@ -76,6 +76,23 @@ def validate_with(checker: Draft202012Validator, document: object, what: str) ->
         raise ValidationError(f"invalid {what}", [_describe(e) for e in errors])
 
 
+_VALID: set[tuple[str, str]] = set()  # (kind, document text) pairs already known to pass
+
+
 def validate(kind: str, document: object) -> None:
-    """Raise ValidationError when `document` does not satisfy the `kind` schema."""
+    """Raise ValidationError when `document` does not satisfy the `kind` schema.
+
+    A document that passed once passes again, so it is remembered by its content: checking is the slow part of
+    reading a workspace (the same few hundred files, on every request), and most files do not change between reads.
+    Only passes are remembered, and the key is the content, so an edited file is simply checked afresh."""
+    try:
+        key = (kind, json.dumps(document, sort_keys=True))
+    except (TypeError, ValueError):
+        validate_with(validator(kind), document, kind)
+        return
+    if key in _VALID:
+        return
     validate_with(validator(kind), document, kind)
+    if len(_VALID) > 20000:
+        _VALID.clear()
+    _VALID.add(key)

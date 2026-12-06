@@ -67,7 +67,7 @@ Keel is for a person who works on several projects with an AI agent and is tired
 - **A web page** (`keel ui`): a projects sidebar that filters everything, lists you can search, sort and bulk-move, a board with drag and drop, notes, Markdown docs, import, reports, connectors and the setup checklist. It runs on your own machine only.
 - **Work you can hand over.** `start`, `note` and `done` leave notes the next session resumes from; claims keep two agents off the same item; verification records what passed at which commit. Only a person ever runs an item's own command.
 - **Safety built in.** Agents cannot delete, never see secrets (fields hold references such as `env:NAME`), send messages only after you see a preview, and write only inside `.keel/`. Every write is logged with who did it.
-- **Friendly to harnesses.** 36 MCP tools in three tiers (read, write, outbound), `dry_run` on writes, error codes with the fix as data, the guide as an MCP resource, and a `keel-start` prompt.
+- **Friendly to harnesses.** 39 MCP tools in three tiers (read, write, outbound), `dry_run` on writes, error codes with the fix as data, the guide as an MCP resource, and a `keel-start` prompt.
 - **Reports and messages.** PDF reports from Markdown and messages to Telegram, Cliq or email, with nothing for you to script.
 - **Quick links.** Pin the places your work lives (stores, internal docs, tools) in the sidebar, one click away; the agent's briefing names them so it knows where things are.
 - **A doctor** (`keel doctor`) that checks every file and warns about stale docs, untracked projects, merged-but-open branches and out-of-date agent files.
@@ -188,16 +188,16 @@ Everything, with options and examples, is in the [full guide](https://github.com
 
 ## What is not there yet
 
-- **Inbound messages** (replying in Telegram to drive a session), plugins, and sprints with carry-over.
+- **Inbound messages** (replying in Telegram to drive a session), actions, and sprints with carry-over.
 - **Editing a collection's fields from the web page** (creating one works).
 - **A session-start hook for agents other than Claude Code.** Others are told to call the briefing first, which is less reliable.
 - **A hosted, multi-user version** with a full audit trail. Keel is local first.
-- **It is an alpha.** Data formats (`schema_version` 0) may change between alphas. Keel is MIT licensed (see [`LICENSE`](https://github.com/Eganathan/keel/blob/main/LICENSE)); changes are listed in the [changelog](https://github.com/Eganathan/keel/blob/main/CHANGELOG.md).
+- **It is an alpha.** Until 0.1.0a3 the data format (`schema_version` 0) may change between alphas; from 0.1.0a3 it is frozen at 1 and the rules for what a release may do to your files are in [`docs/stability.md`](https://github.com/Eganathan/keel/blob/main/docs/stability.md). Keel is MIT licensed (see [`LICENSE`](https://github.com/Eganathan/keel/blob/main/LICENSE)); changes are listed in the [changelog](https://github.com/Eganathan/keel/blob/main/CHANGELOG.md).
 
 ## Learn more
 
 - [**The guide**](https://github.com/Eganathan/keel/blob/main/docs/guide.md): setup in ten minutes, many projects from one place, onboarding, messages and reports, importing, your own categories, what an agent can and cannot do, every command.
-- [**The specification**](https://github.com/Eganathan/keel/blob/main/spec/README.md): Keel is written spec first. The JSON Schemas in [`spec/schemas/`](https://github.com/Eganathan/keel/tree/main/spec/schemas) define every document in a workspace, and the 36 tool definitions in [`spec/mcp/`](https://github.com/Eganathan/keel/tree/main/spec/mcp) are the files the MCP server registers its tools from. Contract tests check that code, examples and specs agree.
+- [**The specification**](https://github.com/Eganathan/keel/blob/main/spec/README.md): Keel is written spec first. The JSON Schemas in [`spec/schemas/`](https://github.com/Eganathan/keel/tree/main/spec/schemas) define every document in a workspace, and the 39 tool definitions in [`spec/mcp/`](https://github.com/Eganathan/keel/tree/main/spec/mcp) are the files the MCP server registers its tools from. Contract tests check that code, examples and specs agree.
 - [Design, including parts not built yet](https://github.com/Eganathan/keel/blob/main/docs/design.md)
 - The [`site/`](https://github.com/Eganathan/keel/tree/main/site) folder builds the project's landing page, with the guide and a searchable tool catalogue.
 - [Contributing](https://github.com/Eganathan/keel/blob/main/CONTRIBUTING.md) and [security](https://github.com/Eganathan/keel/blob/main/SECURITY.md)
