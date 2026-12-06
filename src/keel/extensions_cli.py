@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from keel import notify
+from keel import logbook, notify
 from keel.connectors import SendError
 from keel.errors import KeelError, ValidationError
 
@@ -75,6 +75,35 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         one = sub.add_parser(name, parents=parents, help=text)
         one.add_argument("name", choices=sorted(BUILT_IN))
         one.add_argument("--here", action="store_true", required=True, help="this project's folder")
+    other = sub.add_parser(
+        "disable-others",
+        parents=parents,
+        help="switch off other tools' Telegram hooks in Claude Code's settings (preview, your yes, a backup)",
+    )
+    other.add_argument("name", choices=sorted(BUILT_IN))
+    sub.add_parser(
+        "status", parents=parents, help="what is connected, what it does now, and how to try it"
+    )
+    change = sub.add_parser(
+        "set", parents=parents, help="change how it behaves, without setting it up again"
+    )
+    change.add_argument("name", choices=sorted(BUILT_IN))
+    change.add_argument(
+        "--listen-when",
+        choices=["away", "always"],
+        help="away: wait for your reply only while you are away; always: after every stop",
+    )
+    change.add_argument(
+        "--listen-minutes", type=int, help="how long a stop waits for your reply (0: do not wait)"
+    )
+    change.add_argument(
+        "--detail",
+        choices=["status", "full"],
+        help="status: only that it finished; full: its last reply too",
+    )
+    change.add_argument(
+        "--away-seconds", type=int, help="no keyboard for this long counts as away (default 90)"
+    )
     sub.add_parser(
         "pause", parents=parents, help="stop every extension on this machine until resume"
     )
@@ -301,6 +330,198 @@ def _install(config: notify.Config) -> int:
         f"hooks installed in {path}: Stop, Notification, StopFailure (open /hooks in Claude Code once, or restart it)"
     )
     print("every project now uses it; mute one with: keel extensions off telegram --here")
+    print("next: restart Claude Code (or open /hooks), finish any task and your phone gets a ping.")
+    print(
+        "      see what is active any time: keel extensions status   change behaviour: keel extensions set telegram --help"
+    )
+    return 0
+
+
+def _script_name(command: str) -> str:
+    """The script a hook command runs, by file name (the word with `telegram` in it), for showing to a person."""
+    words = command.split()
+    named = next((w for w in words if "telegram" in w.lower()), words[-1] if words else "?")
+    return named.rsplit("/", 1)[-1][:60]
+
+
+def _hook_events(settings_text: str) -> tuple[list[str], list[str]]:
+    """(events that carry Keel's hook, other Telegram-looking hook commands from other programs)."""
+    try:
+        settings = json.loads(settings_text) if settings_text.strip() else {}
+    except ValueError:
+        return [], []
+    ours: list[str] = []
+    others: list[str] = []
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    for event, groups in (hooks or {}).items() if isinstance(hooks, dict) else []:
+        for group in groups if isinstance(groups, list) else []:
+            for hook in group.get("hooks", []) if isinstance(group, dict) else []:
+                command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+                if notify._is_ours(command):
+                    ours.append(event)
+                elif "telegram" in command.lower():
+                    others.append(_script_name(command))
+    return [e for e in notify.EVENTS if e in ours], sorted(set(others))
+
+
+def _status(home: Path) -> int:
+    config = notify.load_config(home)
+    if config is None:
+        print("telegram: not set up. Run: keel extensions add telegram")
+        return 1
+    path = notify.claude_settings_path()
+    events, others = _hook_events(path.read_text(encoding="utf-8") if path.is_file() else "")
+    print(
+        f"telegram: connected (chat {config.chat_id}), {'PAUSED' if notify.is_paused(home) else 'on'}"
+    )
+    if events:
+        print(f"Claude Code hooks: {', '.join(events)} ({path})")
+        if len(events) < len(notify.EVENTS):
+            print("  some are missing: run keel extensions add telegram again")
+    else:
+        print(f"Claude Code hooks: NOT installed in {path}: run keel extensions add telegram")
+    when = (
+        "only while you are away from the keyboard"
+        if config.listen_when == "away"
+        else "after every stop"
+    )
+    minutes = (
+        f"waits up to {config.listen_minutes} minute{'s' if config.listen_minutes != 1 else ''} for your reply, {when}"
+        if config.listen_minutes
+        else "does not wait for replies (listen minutes is 0)"
+    )
+    print(
+        f"after Claude stops: sends a ping ({'its last reply' if config.detail == 'full' else 'status only'}), {minutes}"
+    )
+    idle = notify.idle_seconds()
+    if config.listen_when == "away" and config.listen_minutes:
+        if idle is None:
+            print("  this system cannot tell whether you are at the keyboard, so you count as away")
+        elif notify.person_is_here(config):
+            print(
+                f"  you are at the keyboard now (idle {int(idle)} s), so it would not wait. To try it at your desk:"
+            )
+            print("    keel extensions set telegram --listen-when always")
+        else:
+            print(f"  you count as away now (idle {int(idle)} s), so it would wait")
+    here = str(Path.cwd().resolve())
+    print(f"this project ({Path.cwd().name}): {'muted' if here in config.muted else 'on'}")
+    if others:
+        print(f"WARNING another Telegram hook is installed in Claude Code: {', '.join(others)}")
+        print(
+            "  a bot's messages can be read by one program only: with two, replies go to whichever reads first and pings double."
+        )
+        print(
+            "  Remove the other one (Keel never edits hooks it did not write), or give Keel its own bot."
+        )
+    recent = [e for e in logbook.user_log().read(last=60) if e.where == "telegram"][-4:]
+    for entry in recent:
+        print(f"  {logbook.line_for(entry)}")
+    if not recent:
+        print(
+            "  nothing recorded yet: finish a task in Claude Code (open /hooks once, or restart it first)"
+        )
+    print("more detail: keel log")
+    return 0
+
+
+def _disable_others() -> int:
+    path = notify.claude_settings_path()
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    try:
+        settings = json.loads(existing) if existing.strip() else {}
+    except ValueError:
+        print("Claude Code settings are not valid JSON; fix them by hand first", file=sys.stderr)
+        return 1
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    found: list[tuple[str, str]] = []
+    if isinstance(hooks, dict):
+        for event, groups in hooks.items():
+            for group in groups if isinstance(groups, list) else []:
+                for hook in group.get("hooks", []) if isinstance(group, dict) else []:
+                    command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+                    if "telegram" in command.lower() and not notify._is_ours(command):
+                        found.append((event, _script_name(command)))
+    if not found:
+        print("no other Telegram hooks in Claude Code's settings")
+        return 0
+    print(f"These hooks (not Keel's) also use Telegram, in {path}:")
+    for event, name in found:
+        print(f"  {event}: {name}")
+    print(
+        "Switching them off stops what they do (progress messages, permission buttons, /commands, away detection)."
+    )
+    print(
+        "Keel does pings and replies; the rest is not in Keel yet. A backup is kept, so this can be undone."
+    )
+    if not sys.stdin.isatty():
+        print("a person decides this: run it yourself in a terminal.", file=sys.stderr)
+        return 2
+    if input("Type yes to switch them off: ").strip().lower() != "yes":
+        print("left as they were")
+        return 1
+    path.with_name(path.name + ".keel-backup").write_text(existing, encoding="utf-8")
+    assert isinstance(hooks, dict)
+    for event in list(hooks):
+        groups = hooks[event]
+        kept = []
+        for group in groups if isinstance(groups, list) else [groups]:
+            inner = [
+                h
+                for h in (group.get("hooks", []) if isinstance(group, dict) else [])
+                if not (
+                    isinstance(h, dict)
+                    and "telegram" in str(h.get("command", "")).lower()
+                    and not notify._is_ours(h.get("command"))
+                )
+            ]
+            if inner:
+                kept.append({**group, "hooks": inner})
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+    path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(
+        f"switched off {len(found)}; the previous file is {path.name}.keel-backup (copy it back to undo)"
+    )
+    return 0
+
+
+def _set(args: argparse.Namespace, home: Path) -> int:
+    config = notify.load_config(home)
+    if config is None:
+        print("telegram: not set up. Run: keel extensions add telegram", file=sys.stderr)
+        return 1
+    changes = {
+        k: v
+        for k, v in {
+            "listen_when": args.listen_when,
+            "listen_minutes": args.listen_minutes,
+            "detail": args.detail,
+            "away_seconds": args.away_seconds,
+        }.items()
+        if v is not None
+    }
+    if not changes:
+        print(
+            "nothing to change: give --listen-when, --listen-minutes, --detail or --away-seconds",
+            file=sys.stderr,
+        )
+        return 1
+    for key, value in changes.items():
+        setattr(config, key, max(0, value) if isinstance(value, int) else value)
+    notify.save_config(home, config)
+    print("changed: " + ", ".join(f"{k} = {getattr(config, k)}" for k in changes))
+    path = notify.claude_settings_path()
+    if "listen_minutes" in changes and path.is_file():
+        existing = path.read_text(encoding="utf-8")
+        text = notify.install_hooks(
+            notify.remove_hooks(existing), keel_command(), config.listen_minutes
+        )
+        path.with_name(path.name + ".keel-backup").write_text(existing, encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
+        print("Claude Code's hook timeout updated (open /hooks once, or restart it)")
     return 0
 
 
@@ -317,6 +538,12 @@ def run(args: argparse.Namespace) -> int:
             return 0
         if command == "add":
             return _add(args, home)
+        if command == "status":
+            return _status(home)
+        if command == "disable-others":
+            return _disable_others()
+        if command == "set":
+            return _set(args, home)
         if command in {"off", "on"}:
             notify.set_muted(home, str(Path.cwd()), command == "off")
             print(f"telegram is {command} for {Path.cwd().name}")

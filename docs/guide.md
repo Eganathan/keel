@@ -149,6 +149,7 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 - **Which project:** every message names its project. A reply to a message goes to that message's project; `@hub do the docs` goes
   to `hub`; a plain message goes to the one project waiting (or the last one that pinged you), and if several are waiting Keel asks
   which. Only messages from your own chat are read.
+- **See and change it:** `keel extensions status` shows what is connected, whether the hooks are installed, what happens after a stop right now (and whether you count as away), and warns if another Telegram hook (a different tool's, for example) is installed in Claude Code, because a bot can be read by one program only. `keel extensions set telegram --listen-when always --listen-minutes 30 --detail full` changes behaviour without setting up again. `keel extensions disable-others telegram` lists any other tool's Telegram hooks in Claude Code's settings and, once you type yes, switches them off (a backup is kept).
 - **When something looks stuck:** `keel log` shows what Keel recorded, newest last (`--level warn` for trouble only). The hook
   writes a line for each step: the stop, the ping, why it did or did not wait, a reply delivered, an error. The log is about
   20 KB: new lines push the oldest out. It holds facts, never your messages, tokens or file contents. `keel doctor` mentions

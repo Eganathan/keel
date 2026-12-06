@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **See and control the Telegram hooks**: `keel extensions status` says what is connected, whether the hooks are installed, what happens after a stop right now (and whether you count as away), the last few log lines, and warns when another tool's Telegram hooks are installed in Claude Code (two programs cannot read one bot). `keel extensions set telegram --listen-when/--listen-minutes/--detail/--away-seconds` changes behaviour without setting up again, and `keel extensions disable-others telegram` switches the other hooks off after a preview, your yes and a backup. The token is found inside whatever was pasted, and a rejection says what Telegram answered and the shape of what Keel received.
 - **Telegram setup is one command**: `keel extensions add telegram` asks for the bot's token (hidden), checks it with Telegram (three tries, in plain words), waits for you to message the bot, sends a test message and installs the hooks. The token is kept in a file only you can read in `~/.config/keel/` (or use `--token-env` / `--token-keychain`), and a token pasted with spaces, quotes, `NAME=` or a `bot` prefix is cleaned before use.
 
 ## [0.1.0a4] - 2026-12-06

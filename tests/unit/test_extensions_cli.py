@@ -291,3 +291,144 @@ def test_no_message_in_time_leaves_nothing_half_installed(
     assert main(["extensions", "add", "telegram", "--api-base", base, "--wait-seconds", "1"]) == 1
     assert "send your bot a message" in capsys.readouterr().err.lower()
     assert not (tmp / "home" / "telegram.key").exists() and not (tmp / "claude").exists()
+
+
+# -- seeing what is active, and changing it without starting over --------------------------------------------------------
+
+
+def connected(env: tuple[FakeTelegram, str, Path]) -> tuple[FakeTelegram, str, Path]:
+    state, base, tmp = env
+    state.reply("getMe", 200, {"ok": True, "result": {"username": "my_bot"}})
+    state.say("hi")
+    assert add(base) == 0
+    return env
+
+
+def test_status_says_what_is_connected_what_it_does_and_how_to_try_it(
+    env: tuple[FakeTelegram, str, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connected(env)
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 4.0)
+    capsys.readouterr()
+    assert main(["extensions", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Claude Code hooks: Stop, Notification, StopFailure" in out
+    assert "waits up to 1 minute" in out and "only while you are away" in out
+    assert "you are at the keyboard now" in out
+    assert "keel extensions set telegram --listen-when always" in out  # how to try it at your desk
+
+
+def test_status_warns_when_another_telegram_hook_is_installed(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, _, tmp = connected(env)
+    path = tmp / "claude" / "settings.json"
+    settings = json.loads(path.read_text())
+    settings["hooks"]["Stop"].append(
+        {
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": "bash /x/.tib/scripts/telegram-listen/telegram-listen.sh",
+                }
+            ]
+        }
+    )
+    path.write_text(json.dumps(settings))
+    capsys.readouterr()
+    assert main(["extensions", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "another Telegram hook" in out and "telegram-listen.sh" in out and "one program" in out
+
+
+def test_status_says_when_the_hooks_are_missing_and_what_to_run(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, _, tmp = connected(env)
+    (tmp / "claude" / "settings.json").write_text("{}")
+    capsys.readouterr()
+    main(["extensions", "status"])
+    assert "NOT installed" in capsys.readouterr().out
+
+
+def test_set_changes_the_behaviour_and_the_hooks_timeout_follows(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, _, tmp = connected(env)
+    assert (
+        main(
+            [
+                "extensions",
+                "set",
+                "telegram",
+                "--listen-when",
+                "always",
+                "--listen-minutes",
+                "10",
+                "--detail",
+                "full",
+            ]
+        )
+        == 0
+    )
+    config = notify.load_config(tmp / "home")
+    assert config is not None and (config.listen_when, config.listen_minutes, config.detail) == (
+        "always",
+        10,
+        "full",
+    )
+    settings = json.loads((tmp / "claude" / "settings.json").read_text())
+    timeouts = [h["timeout"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
+    assert timeouts == [10 * 60 + 60]  # exactly one Keel entry, with the new timeout
+    assert main(["extensions", "set", "telegram"]) == 1  # nothing to change says so
+
+
+def test_other_telegram_hooks_can_be_switched_off_with_a_preview_and_a_backup(
+    env: tuple[FakeTelegram, str, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, tmp = connected(env)
+    path = tmp / "claude" / "settings.json"
+    settings = json.loads(path.read_text())
+    mine = {"hooks": [{"type": "command", "command": "mine"}]}
+    settings["hooks"]["Stop"] += [
+        mine,
+        {"hooks": [{"type": "command", "command": "bash /x/telegram-listen.sh"}]},
+    ]
+    settings["hooks"]["UserPromptSubmit"] = [
+        {"hooks": [{"type": "command", "command": "bash /x/telegram-listen.sh --turn-start"}]}
+    ]
+    path.write_text(json.dumps(settings))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "no")
+    capsys.readouterr()
+    assert main(["extensions", "disable-others", "telegram"]) == 1  # declined: nothing changes
+    assert "telegram-listen.sh" in capsys.readouterr().out and "telegram-listen" in path.read_text()
+    monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
+    assert main(["extensions", "disable-others", "telegram"]) == 0
+    after = json.loads(path.read_text())
+    assert "UserPromptSubmit" not in after["hooks"]
+    commands = [h["command"] for g in after["hooks"]["Stop"] for h in g["hooks"]]
+    assert "mine" in commands and not any("telegram-listen" in c for c in commands)
+    assert any(c.endswith(" hook claude") for c in commands)  # Keel's own stays
+    assert "telegram-listen" in (tmp / "claude" / "settings.json.keel-backup").read_text()
+
+
+def test_disable_others_needs_a_person_at_a_terminal(
+    env: tuple[FakeTelegram, str, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, tmp = connected(env)
+    path = tmp / "claude" / "settings.json"
+    settings = json.loads(path.read_text())
+    settings["hooks"]["Stop"].append(
+        {"hooks": [{"type": "command", "command": "bash /x/telegram-notify.sh"}]}
+    )
+    path.write_text(json.dumps(settings))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
+    assert main(["extensions", "disable-others", "telegram"]) == 2
+    assert "telegram-notify" in path.read_text()  # nothing was touched
