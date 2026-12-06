@@ -169,9 +169,9 @@ def test_a_reply_to_the_ping_comes_back_as_the_next_instruction(
     out = quick(home, stop(cwd), minutes=0.2)
     assert out is not None and out["decision"] == "block"
     assert "run the tests" in out["reason"] and "Telegram" in out["reason"]
-    assert any(
-        "hub" in p["text"] and "📨" in p["text"] for p in state.sent()
-    )  # it said it passed it on
+    assert all(
+        "passed on" not in p["text"] for p in state.sent()
+    )  # shown by reactions, not by a message
 
 
 def test_no_reply_in_time_leaves_the_session_alone(home: Path, tmp_path: Path) -> None:
@@ -509,15 +509,19 @@ def test_a_limit_error_gets_its_own_icon(
     assert "⏳" in fake[0].sent()[0]["text"] and "⚠️" not in fake[0].sent()[0]["text"]
 
 
-def test_a_delivered_reply_gets_the_eyes_reaction_on_the_persons_own_message(
+def test_seen_then_handed_to_claude_shown_as_two_reactions_on_the_persons_own_message(
     home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
 ) -> None:
     fake[0].say("please continue", reply_to=101)
     out = quick(home, stop(project(tmp_path, "hub")), minutes=0.2)
     assert out is not None
-    [reaction] = fake[0].sent("setMessageReaction")
-    assert reaction["chat_id"] == CHAT and reaction["message_id"] == 1001
-    assert reaction["reaction"] == [{"type": "emoji", "emoji": "👀"}]
+    seen, handed = fake[0].sent("setMessageReaction")
+    assert seen["chat_id"] == CHAT and seen["message_id"] == handed["message_id"] == 1001
+    assert seen["reaction"] == [{"type": "emoji", "emoji": "👀"}]  # it arrived
+    assert handed["reaction"] == [{"type": "emoji", "emoji": "👌"}]  # Claude has it
+    assert all(
+        "passed on" not in p["text"] for p in fake[0].sent()
+    )  # no wording, only the reactions
 
 
 def test_giving_up_is_said_out_loud_and_says_what_happens_to_later_messages(
@@ -801,3 +805,188 @@ def test_zero_is_kept_in_the_config_not_mistaken_for_unset(home: Path) -> None:
     assert cfg is not None and cfg.listen_minutes == 0 and cfg.permissions is True
     use_config(home, permissions=False)
     assert notify.load_config(home).permissions is False  # type: ignore[union-attr]
+
+
+# -- accept only what is Keel's, skip the rest and leave it for whoever it is for ------------------------------------------
+
+
+def poll(home: Path) -> None:
+    cfg = notify.load_config(home)
+    assert cfg is not None
+    notify.poll_once(cfg, home, timeout=0)
+
+
+def stored_offset(home: Path) -> int:
+    path = home / "telegram" / "offset.json"
+    return int(json.loads(path.read_text()).get("offset", 0)) if path.exists() else 0
+
+
+def test_a_message_nobody_at_keel_is_waiting_for_is_skipped_not_claimed(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    fake[0].say("some other tool's command")  # no ping was sent and no session waits: not Keel's
+    poll(home)
+    assert fake[0].sent() == [] and notify.take_inbox(home, "hub") == []
+
+
+def test_a_skipped_message_is_not_confirmed_so_its_owner_can_still_read_it(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    fake[0].say("not for keel")
+    poll(home)
+    assert stored_offset(home) <= 1  # Telegram would drop it for everyone once Keel confirmed it
+
+
+def test_a_skipped_message_older_than_the_window_is_let_go(
+    home: Path, fake: tuple[FakeTelegram, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(notify, "SKIP_KEEP_SECONDS", 0)
+    fake[0].say("old and nobody's")
+    poll(home)
+    assert stored_offset(home) == 2
+
+
+def test_what_follows_a_skipped_message_is_handled_once_not_every_poll(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "hub")))  # ping 101: hub is Keel's now
+    fake[0].say("belongs to another tool", chat=999)
+    fake[0].say("for hub", reply_to=101)
+    poll(home)
+    poll(home)
+    poll(home)
+    assert notify.take_inbox(home, "hub") == ["for hub"]
+
+
+def test_a_message_sent_before_a_session_waits_becomes_its_own_once_one_does(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    fake[0].say("run the tests")
+    poll(home)
+    assert notify.take_inbox(home, "hub") == []
+    notify.register_waiting(home, "hub", minutes=5)
+    poll(home)
+    assert notify.take_inbox(home, "hub") == ["run the tests"]
+
+
+def test_an_at_name_for_a_project_keel_does_not_know_is_skipped(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    fake[0].say("@stranger do a thing")
+    poll(home)
+    assert fake[0].sent() == []
+
+
+def test_an_unknown_command_is_answered_only_when_it_was_addressed_to_keel(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(
+        home, stop(project(tmp_path, "hub"))
+    )  # a recent ping, so an unaddressed message is not skipped by time
+    before = len(fake[0].sent())
+    fake[0].say("/someone-elses-command")  # unaddressed: leave it alone
+    poll(home)
+    assert len(fake[0].sent()) == before
+    fake[0].say("/nonsense", reply_to=101)  # a reply to a Keel message is addressed to Keel
+    poll(home)
+    assert "don't know /nonsense" in fake[0].sent()[-1]["text"]
+
+
+def test_local_commands_are_not_taken_from_another_tool_by_guesswork(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "hub")))
+    before = len(fake[0].sent())
+    fake[0].say("/status")  # no reply, no @project, nobody waiting: could be any tool's /status
+    poll(home)
+    assert len(fake[0].sent()) == before
+    fake[0].say("/status", reply_to=101)
+    poll(home)
+    assert len(fake[0].sent()) == before + 1
+
+
+# -- the typing indicator while Claude works -----------------------------------------------------------------------------
+
+
+def test_typing_starts_after_a_reply_is_handed_over_and_stops_with_the_next_hook_run(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+    monkeypatch.setattr(notify, "start_typing", lambda h, key: started.append(key))
+    fake[0].say("go on", reply_to=101)
+    assert quick(home, stop(project(tmp_path, "hub")), minutes=0.2) is not None
+    assert started == ["hub"]
+    notify.typing_file(home, "hub").parent.mkdir(parents=True, exist_ok=True)
+    notify.typing_file(home, "hub").write_text("12345\n")
+    quick(home, stop(project(tmp_path, "hub")))  # Claude's next stop: the work is over
+    assert not notify.typing_file(home, "hub").exists()
+
+
+def test_the_typing_loop_keeps_sending_until_it_is_told_to_stop(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    import os
+    import threading
+
+    path = notify.typing_file(home, "hub")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{os.getpid()}\n")  # this process stands for the loop's own process
+    threading.Timer(0.25, lambda: notify.stop_typing(home, "hub")).start()
+    notify.typing_loop(home, "hub", tick=0.05, limit=5)
+    actions = [p["action"] for p in fake[0].sent("sendChatAction")]
+    assert len(actions) >= 2 and set(actions) == {"typing"}
+
+
+def test_a_typing_loop_gives_up_by_itself_and_a_replaced_one_stops(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    import os
+
+    path = notify.typing_file(home, "hub")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("999999\n")  # a newer loop owns the file
+    notify.typing_loop(home, "hub", tick=0.05, limit=5)
+    assert fake[0].sent("sendChatAction") == []
+    path.write_text(f"{os.getpid()}\n")
+    notify.typing_loop(home, "hub", tick=0.05, limit=0.12)  # the time limit ends it
+    assert not path.exists()
+
+
+# -- Markdown in a reply is shown as formatting, not as symbols ------------------------------------------------------------
+
+
+def test_a_full_reply_goes_out_as_formatted_text_with_a_bold_header(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, detail="full")
+    quick(
+        home, stop(project(tmp_path, "hub"), last_assistant_message="All **done**: see `keel log`.")
+    )
+    [sent] = fake[0].sent()
+    assert sent["parse_mode"] == "HTML"
+    assert (
+        sent["text"].startswith("<b>✅ hub")
+        and "All <b>done</b>: see <code>keel log</code>." in sent["text"]
+    )
+    assert "**" not in sent["text"]
+
+
+def test_if_telegram_refuses_the_formatting_the_message_is_sent_again_as_plain_text(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, detail="full")
+    fake[0].reply(
+        "sendMessage", 400, {"ok": False, "error_code": 400, "description": "can't parse entities"}
+    )
+    quick(home, stop(project(tmp_path, "hub"), last_assistant_message="**x**"))
+    tries = fake[0].sent()  # both attempts reached Telegram: the formatted one, then the plain one
+    assert len(tries) == 2 and tries[0]["parse_mode"] == "HTML" and "parse_mode" not in tries[1]
+    assert "**x**" in tries[1]["text"] or "x" in tries[1]["text"]
+
+
+def test_a_status_only_ping_stays_plain_text(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "hub")))
+    [sent] = fake[0].sent()
+    assert "parse_mode" not in sent and "<" not in sent["text"]

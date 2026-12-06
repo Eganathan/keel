@@ -8,6 +8,7 @@ import argparse
 import contextlib
 import getpass
 import json
+import os
 import shutil
 import signal
 import sys
@@ -83,7 +84,7 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     other = sub.add_parser(
         "disable-others",
         parents=parents,
-        help="switch off other tools' Telegram hooks in Claude Code's settings (preview, your yes, a backup)",
+        help="optional: switch off other tools' Telegram hooks in Claude Code's settings (preview, your yes, a backup)",
     )
     other.add_argument("name", choices=sorted(BUILT_IN))
     sub.add_parser(
@@ -130,7 +131,7 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     hook = commands.add_parser(
         "hook", parents=parents, help="what Claude Code runs on its events (not for typing)"
     )
-    hook.add_argument("agent", choices=["claude"])
+    hook.add_argument("agent", choices=["claude", "typing"])
 
 
 def keel_command() -> str:
@@ -147,6 +148,14 @@ def run_hook(_args: argparse.Namespace) -> int:
     It has a time budget (a hard alarm that ends before Claude Code would kill it) and ends cleanly on Esc (SIGTERM) or
     Ctrl+C, so a wait never outlives the session that started it."""
     home = notify.user_dir()
+    if (
+        getattr(_args, "agent", "claude") == "typing"
+    ):  # the small background loop that shows "typing"
+        key = os.environ.get("KEEL_TYPING_KEY", "")
+        if key:
+            with contextlib.suppress(Exception):
+                notify.typing_loop(home, key)
+        return 0
     payload: dict[str, Any] = {}
     previous: dict[
         int, Any
@@ -446,12 +455,23 @@ def _status(home: Path) -> int:
     here = str(Path.cwd().resolve())
     print(f"this project ({Path.cwd().name}): {'muted' if here in config.muted else 'on'}")
     if others:
-        print(f"WARNING another Telegram hook is installed in Claude Code: {', '.join(others)}")
         print(
-            "  a bot's messages can be read by one program only: with two, replies go to whichever reads first and pings double."
+            f"note: another tool's Telegram hooks are also installed in Claude Code: {', '.join(others)}"
         )
         print(
-            "  Remove the other one (Keel never edits hooks it did not write), or give Keel its own bot."
+            "  Keel only handles what is meant for it (replies to its messages, @project, its own /commands)"
+        )
+        print(
+            "  and leaves everything else in the chat alone, unconfirmed, for whoever it belongs to."
+        )
+        print(
+            "  The two only clash if they read the same bot (Telegram gives each message to one reader)."
+        )
+        print(
+            "  If they share a bot and replies go missing, give Keel its own bot: one minute with @BotFather,"
+        )
+        print(
+            "  then keel extensions add telegram. Keel never changes another tool's hooks unless you ask."
         )
     recent = [e for e in logbook.user_log().read(last=60) if e.where == "telegram"][-4:]
     for entry in recent:

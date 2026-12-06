@@ -14,3 +14,11 @@ def workspace(tmp_path: Path) -> Workspace:
     ws.create_collection(ACCOUNTS)
     ws.create_collection(LINKS)
     return ws
+
+
+@pytest.fixture(autouse=True)
+def no_typing_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The "typing" indicator is a small background process; tests must never leave one running."""
+    from keel import notify
+
+    monkeypatch.setattr(notify, "start_typing", lambda home, key: None)

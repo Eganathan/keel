@@ -141,7 +141,7 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 
 - **What you get:** `✅ hub/main · 4m · 17:42` (the turn's length; `⏳` for a usage limit, `⚠️` for an error) with "Done." (or `--detail full` for Claude's last reply, `❓` when it ended on a question).
 - **Replying:** after a stop the hook waits (up to 30 minutes, `--listen-minutes`) for your reply and hands it to Claude as its
-  next instruction. A reply sent when nothing is waiting is kept in that project's inbox until its next stop.
+  next instruction. A reply sent when nothing is waiting is kept in that project's inbox until its next stop. When your message arrives it gets 👀; when it reaches Claude it becomes 👌, and while Claude works the chat shows "typing". There is no extra message.
 - **It never holds your session hostage.** It waits only while you are away from the keyboard (`--listen-when always` waits after
   every stop), stops waiting the moment you touch the keyboard or mouse, does not wait while background agents or commands of that
   session are still running (a waiting hook would hold their reports back), ends on Esc, and has a hard time limit that ends
@@ -151,7 +151,7 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 - **Which project:** every message names its project. A reply to a message goes to that message's project; `@hub do the docs` goes
   to `hub`; a plain message goes to the one project waiting (or the last one that pinged you), and if several are waiting Keel asks
   which. Only messages from your own chat are read.
-- **See and change it:** `keel extensions status` shows what is connected, whether the hooks are installed, what happens after a stop right now (and whether you count as away), and warns if another Telegram hook (a different tool's, for example) is installed in Claude Code, because a bot can be read by one program only. `keel extensions set telegram --listen-when always --listen-minutes 30 --detail full` changes behaviour without setting up again. `keel extensions disable-others telegram` lists any other tool's Telegram hooks in Claude Code's settings and, once you type yes, switches them off (a backup is kept).
+- **See and change it:** `keel extensions status` shows what is connected, whether the hooks are installed, what happens after a stop right now (and whether you count as away), and notes if another tool's Telegram hooks are installed in Claude Code. Keel handles only what is meant for it (a reply to one of its messages, `@project`, its own `/commands`, or a plain message while one of its sessions waits or just pinged) and leaves everything else unconfirmed for whoever it belongs to; the two only clash if they read the same bot, and then the fix is to give Keel its own bot. `keel extensions set telegram --listen-when always --listen-minutes 30 --detail full` changes behaviour without setting up again. `keel extensions disable-others telegram` is optional: it lists any other tool's Telegram hooks in Claude Code's settings and, once you type yes, switches them off (a backup is kept).
 - **When something looks stuck:** `keel log` shows what Keel recorded, newest last (`--level warn` for trouble only). The hook
   writes a line for each step: the stop, the ping, why it did or did not wait, a reply delivered, an error. The log is about
   20 KB: new lines push the oldest out. It holds facts, never your messages, tokens or file contents. `keel doctor` mentions

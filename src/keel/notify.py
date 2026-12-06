@@ -36,7 +36,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import logbook
+from keel import logbook, notify_format
 from keel.connector_checks import _telegram_problem
 from keel.connectors import SendError, _check_url, split_text, tls_context
 from keel.errors import KeelError, ValidationError
@@ -57,6 +57,13 @@ PERMISSION_SECONDS = (
     300  # how long a permission prompt waits for a tap before the terminal asks as usual
 )
 MAX_SENT = 500
+SKIP_KEEP_SECONDS = (
+    600  # a message that is not Keel's is left unconfirmed this long, for whoever it is for
+)
+OWN_WINDOW_MINUTES = 30  # an unaddressed message is Keel's only this long after Keel last pinged
+TYPING_TICK = 4  # Telegram shows "typing" for about five seconds, so it is renewed this often
+TYPING_MAX_SECONDS = 1800
+MAX_DONE = 200
 MAX_REPLY = 3500
 LONG_POLL = (
     5  # seconds one getUpdates may wait: short, so a person coming back is noticed within seconds
@@ -360,7 +367,7 @@ def _remember_sent(home: Path, ids: list[int], key: str, cwd: str | None = None)
         sent[str(message_id)] = key
     sent = dict(list(sent.items())[-MAX_SENT:])
     _write(_state(home, "sent.json"), json.dumps(sent))
-    _write(_state(home, "last.json"), json.dumps({"key": key}))
+    _write(_state(home, "last.json"), json.dumps({"key": key, "at": time.time()}))
 
 
 def _alive(pid: int) -> bool:
@@ -490,20 +497,32 @@ def send(
 # -- receiving and routing --------------------------------------------------------------------------------------------
 
 
+def _known_projects(home: Path) -> set[str]:
+    """The projects Keel has pinged for, or has a session waiting for."""
+    known = set(_read_json(_state(home, "projects.json"), {})) | set(
+        _read_json(_state(home, "sent.json"), {}).values()
+    )
+    return known | set(waiting_projects(home))
+
+
 def _target(
     config: Config, home: Path, api: Api, text: str, replied: Any
-) -> tuple[str | None, str]:
-    """Which project a message is for, and the message without its `@project` prefix. None when it cannot be told
-    (several sessions wait and the person did not say), in which case the person has been asked."""
+) -> tuple[str | None, str, str]:
+    """Which project a message is for, the message without its `@project` prefix, and how that was told: `reply`,
+    `named`, `waiting` (one session waits), `last` (the project Keel pinged most recently, within the window) or
+    `asked`. A message that is not Keel's at all has no project (None, how empty): it is left alone."""
     sent = _read_json(_state(home, "sent.json"), {})
     if replied is not None and str(replied) in sent:
-        return sent[str(replied)], text
+        return sent[str(replied)], text, "reply"
     named = re.match(r"^@([A-Za-z0-9._-]+)\s+(.*)$", text, re.S)
     if named:
-        return slug(named.group(1)), named.group(2).strip()
+        key = slug(named.group(1))
+        if key in _known_projects(home):
+            return key, named.group(2).strip(), "named"
+        return None, text, ""  # an @name Keel does not know belongs to something else
     waiting = waiting_projects(home)
     if len(waiting) == 1:
-        return waiting[0], text
+        return waiting[0], text, "waiting"
     if len(waiting) > 1:
         names = ", ".join(f"@{w}" for w in waiting)
         send(
@@ -514,8 +533,11 @@ def _target(
             "for example @" + waiting[0] + " and then the instruction, or reply to its message.",
             api,
         )
-        return None, text
-    return _read_json(_state(home, "last.json"), {}).get("key"), text
+        return None, text, "asked"
+    last = _read_json(_state(home, "last.json"), {})
+    if last.get("key") and time.time() - float(last.get("at", 0)) < OWN_WINDOW_MINUTES * 60:
+        return last["key"], text, "last"
+    return None, text, ""  # nobody at Keel is expecting it
 
 
 def _reply(config: Config, home: Path, api: Api, text: str) -> None:
@@ -523,7 +545,9 @@ def _reply(config: Config, home: Path, api: Api, text: str) -> None:
         send(config, home, None, text, api)
 
 
-def _command(config: Config, home: Path, api: Api, key: str, text: str, mid: int | None) -> None:
+def _command(
+    config: Config, home: Path, api: Api, key: str, text: str, mid: int | None, how: str
+) -> None:
     """A `/command`: answered here, or turned into the instruction for the project's Claude session."""
     from keel import notify_commands as commands
 
@@ -532,6 +556,8 @@ def _command(config: Config, home: Path, api: Api, key: str, text: str, mid: int
         _queue(home, key, text, mid)
         return
     name, args = parsed
+    if how not in {"reply", "named", "waiting"}:
+        return  # a bare /command with no address may be another tool's: Keel does not guess
     cwd = _read_json(_state(home, "projects.json"), {}).get(key)
     if name == "help":
         _reply(config, home, api, commands.help_text(cwd))
@@ -562,13 +588,29 @@ def _command(config: Config, home: Path, api: Api, key: str, text: str, mid: int
             _reply(config, home, api, f"I don't know /{name} in {key}. Known: {known}")
         else:
             _queue(home, key, told, mid)
+            _react(config, api, mid, "👀")
 
 
-def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> None:
+def _react(config: Config, api: Api, message_id: int | None, emoji: str) -> None:
+    """Put a reaction on the person's own message (👀 seen, 👌 handed to Claude). Never raises."""
+    if isinstance(message_id, int):
+        with contextlib.suppress(KeelError):
+            api.call(
+                "setMessageReaction",
+                {
+                    "chat_id": config.chat_id,
+                    "message_id": message_id,
+                    "reaction": [{"type": "emoji", "emoji": emoji}],
+                },
+                timeout=API_TIMEOUT,
+            )
+
+
+def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> bool:
     """A button pressed. Only the owner's chat counts, and only for a request still waiting for its answer."""
     message = query.get("message") or {}
     if str((message.get("chat") or {}).get("id")) != config.chat_id:
-        return
+        return False
     parts = str(query.get("data", "")).split(":")
     if (
         len(parts) != 3
@@ -576,7 +618,7 @@ def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> None:
         or parts[2] not in {"allow", "deny"}
         or not re.fullmatch(r"[0-9a-f]{8}", parts[1])
     ):
-        return
+        return False  # some other tool's button
     pending = _state(home, "perm", f"{parts[1]}.pending")
     settled = not pending.is_file()
     if not settled:
@@ -592,31 +634,39 @@ def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> None:
             {"callback_query_id": query.get("id"), "text": said},
             timeout=API_TIMEOUT,
         )
+    return True
 
 
-def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None:
+def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> bool:
+    """Handle an update if it is Keel's and say so. A message that is not Keel's (another chat, another tool's
+    command, nobody expecting it) is left alone and returns False, so it is not confirmed away from its owner."""
     if isinstance(update.get("callback_query"), dict):
-        _tap(config, home, api, update["callback_query"])
-        return
+        return _tap(config, home, api, update["callback_query"])
     message = update.get("message")
     if (
         not isinstance(message, dict)
         or str((message.get("chat") or {}).get("id")) != config.chat_id
     ):
-        return  # another chat's message is nobody's business
+        return False
     text = str(message.get("text") or "").strip()
     mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
     if not text:
-        return
-    key, text = _target(
+        return False
+    key, text, how = _target(
         config, home, api, text, (message.get("reply_to_message") or {}).get("message_id")
     )
+    if how == "asked":
+        return True
     if key is None:
-        return
+        return False
     if text.startswith("/"):
-        _command(config, home, api, key, text, mid)
-    else:
-        _queue(home, key, text, mid)
+        if how not in {"reply", "named", "waiting"}:
+            return False
+        _command(config, home, api, key, text, mid, how)
+        return True
+    _queue(home, key, text, mid)
+    _react(config, api, mid, "👀")
+    return True
 
 
 @contextlib.contextmanager
@@ -640,7 +690,9 @@ def _poll_lock(home: Path) -> Iterator[bool]:
 
 
 def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = None) -> bool:
-    """Read new messages and file each in the right project's inbox. Returns False when another process is polling."""
+    """Read new messages and file each of Keel's in the right project's inbox. A message that is not Keel's is left
+    unconfirmed (Telegram keeps it for whoever it is for) for `SKIP_KEEP_SECONDS`, then let go, so a bot shared with
+    another tool is not emptied by Keel. Returns False when another process is polling."""
     with _poll_lock(home) as mine:
         if not mine:
             return False
@@ -658,12 +710,29 @@ def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = No
             )
             or []
         )
+        done = [int(i) for i in _read_json(_state(home, "done.json"), {}).get("ids", [])]
+        first_seen: dict[str, float] = _read_json(_state(home, "pinned.json"), {})
+        pin: int | None = (
+            None  # the first update left unconfirmed: nothing after it is confirmed either
+        )
+        top = offset
+        now = time.time()
         for update in updates:
-            _route(config, home, api, update)
-            offset = max(offset, int(update.get("update_id", 0)) + 1)
-            _write(
-                _state(home, "offset.json"), json.dumps({"offset": offset})
-            )  # after each: a crash never repeats one
+            uid = int(update.get("update_id", 0))
+            top = max(top, uid + 1)
+            if uid in done:
+                continue
+            if _route(config, home, api, update):
+                done.append(uid)
+                first_seen.pop(str(uid), None)
+            elif now - float(first_seen.setdefault(str(uid), now)) >= SKIP_KEEP_SECONDS:
+                first_seen.pop(str(uid), None)  # nobody took it in time: let it go
+            elif pin is None:
+                pin = uid
+        offset = top if pin is None else pin
+        _write(_state(home, "done.json"), json.dumps({"ids": done[-MAX_DONE:]}))
+        _write(_state(home, "pinned.json"), json.dumps(first_seen))
+        _write(_state(home, "offset.json"), json.dumps({"offset": offset}))
         return True
 
 
@@ -808,11 +877,47 @@ def _ping(config: Config, home: Path, payload: dict[str, Any], api: Api) -> str:
     else:
         reply = last_reply(payload)
         icon = "❓" if reply.rstrip().endswith("?") else "✅"
-        text = _header(icon, cwd, turn_seconds(payload)) + (
-            f"\n\n{reply[:MAX_REPLY]}" if config.detail == "full" and reply else "\n\nDone."
-        )
+        header = _header(icon, cwd, turn_seconds(payload))
+        if config.detail == "full" and reply:
+            send_rich(config, home, key, header, reply[:MAX_REPLY], api, cwd=cwd)
+            return key
+        text = header + "\n\nDone."
     send(config, home, key, text, api, cwd=cwd)
     return key
+
+
+def send_rich(
+    config: Config,
+    home: Path,
+    key: str,
+    header: str,
+    markdown: str,
+    api: Api,
+    cwd: str | None = None,
+) -> list[int]:
+    """Send a reply of Claude's as formatted Telegram text (bold header, then its Markdown turned into the tags
+    Telegram understands). If Telegram refuses the formatting, send the same words as plain text instead."""
+    ids: list[int] = []
+    try:
+        for index, part in enumerate(notify_format.to_html(markdown) or [""]):
+            text = f"<b>{notify_format.escape(header)}</b>\n\n{part}" if index == 0 else part
+            sent = api.call(
+                "sendMessage",
+                {"chat_id": config.chat_id, "text": text, "parse_mode": "HTML"},
+                timeout=API_TIMEOUT,
+            )
+            if isinstance(sent, dict) and "message_id" in sent:
+                ids.append(int(sent["message_id"]))
+    except SendError as error:
+        if ids or "code 400" not in str(error):
+            raise  # something other than a formatting refusal, or part of it is already there
+        note(home, "warn", "formatted message refused, sent as plain text", error=str(error))
+        return send(
+            config, home, key, f"{header}\n\n{notify_format.to_plain(markdown)}", api, cwd=cwd
+        )
+    if ids:
+        _remember_sent(home, ids, key, cwd)
+    return ids
 
 
 def _block(texts: list[str], key: str) -> dict[str, Any]:
@@ -846,6 +951,7 @@ def handle(
         ):
             return None
         key = slug(project_of(cwd))
+        stop_typing(home, key)  # a hook run means Claude's turn has ended (or needs the person)
         note(
             home,
             "info",
@@ -1022,21 +1128,61 @@ def handle_permission(
 def _acknowledge(
     config: Config, home: Path, key: str, api: Api, items: list[dict[str, Any]]
 ) -> None:
-    """Show the person it arrived: an eyes reaction on their own message, and a short line."""
+    """Show the person their message reached Claude: 👀 (seen) becomes 👌 on their own message, no text. Then show
+    that Claude is working: "typing" until the next hook run for this project ends it."""
     for item in items:
-        if isinstance(item.get("id"), int):
-            with contextlib.suppress(KeelError):
-                api.call(
-                    "setMessageReaction",
-                    {
-                        "chat_id": config.chat_id,
-                        "message_id": item["id"],
-                        "reaction": [{"type": "emoji", "emoji": "👀"}],
-                    },
-                    timeout=API_TIMEOUT,
-                )
-    with contextlib.suppress(KeelError):
-        send(config, home, key, f"📨 passed on to {key}", api)
+        _react(config, api, item.get("id"), "👌")
+    start_typing(home, key)
+
+
+def typing_file(home: Path, key: str) -> Path:
+    return _state(home, "typing", f"{key}.pid")
+
+
+def start_typing(home: Path, key: str) -> None:
+    """Start the small background loop that keeps the chat's "typing" indicator on while Claude works. Best effort."""
+    stop_typing(home, key)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        process = subprocess.Popen(  # noqa: S603 - our own module, fixed arguments
+            [sys.executable, "-m", "keel", "hook", "typing"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env={**os.environ, "KEEL_HOME": str(home), "KEEL_TYPING_KEY": key},
+        )
+        _write(typing_file(home, key), f"{process.pid}\n")
+
+
+def stop_typing(home: Path, key: str) -> None:
+    """Ask a running typing loop to end (it checks its own file on every tick)."""
+    typing_file(home, key).unlink(missing_ok=True)
+
+
+def typing_loop(
+    home: Path, key: str, tick: float = TYPING_TICK, limit: float = TYPING_MAX_SECONDS
+) -> None:
+    """Keep the typing indicator on until the project's file is removed (the next hook run) or the limit passes."""
+    config = load_config(home)
+    if config is None:
+        return
+    api = open_api(config, home)
+    mine = str(os.getpid())
+    deadline = time.time() + limit
+    while time.time() < deadline:
+        try:
+            if typing_file(home, key).read_text().strip() != mine:
+                return  # stopped, or replaced by a newer loop
+        except OSError:
+            return
+        with contextlib.suppress(KeelError):
+            api.call(
+                "sendChatAction",
+                {"chat_id": config.chat_id, "action": "typing"},
+                timeout=API_TIMEOUT,
+            )
+        time.sleep(tick)
+    stop_typing(home, key)
 
 
 # -- Claude Code settings -------------------------------------------------------------------------------------------------

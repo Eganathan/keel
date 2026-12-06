@@ -320,7 +320,7 @@ def test_status_says_what_is_connected_what_it_does_and_how_to_try_it(
     assert "keel extensions set telegram --listen-when always" in out  # how to try it at your desk
 
 
-def test_status_warns_when_another_telegram_hook_is_installed(
+def test_status_mentions_another_telegram_hook_without_telling_you_to_remove_it(
     env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     _, _, tmp = connected(env)
@@ -340,7 +340,8 @@ def test_status_warns_when_another_telegram_hook_is_installed(
     capsys.readouterr()
     assert main(["extensions", "status"]) == 0
     out = capsys.readouterr().out
-    assert "another Telegram hook" in out and "telegram-listen.sh" in out and "one program" in out
+    assert "another tool's Telegram hooks" in out and "telegram-listen.sh" in out
+    assert "its own bot" in out and "WARNING" not in out and "Remove the other" not in out
 
 
 def test_status_says_when_the_hooks_are_missing_and_what_to_run(
