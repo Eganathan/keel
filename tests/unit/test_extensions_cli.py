@@ -432,3 +432,22 @@ def test_disable_others_needs_a_person_at_a_terminal(
     monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
     assert main(["extensions", "disable-others", "telegram"]) == 2
     assert "telegram-notify" in path.read_text()  # nothing was touched
+
+
+def test_permission_prompts_are_turned_on_and_off_with_one_setting(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, _, tmp = connected(env)
+    path = tmp / "claude" / "settings.json"
+    assert "PermissionRequest" not in json.loads(path.read_text())["hooks"]
+    assert main(["extensions", "set", "telegram", "--permissions", "on"]) == 0
+    hooks = json.loads(path.read_text())["hooks"]
+    assert hooks["PermissionRequest"][0]["hooks"][0]["timeout"] == notify.PERMISSION_SECONDS + 30
+    assert set(hooks) >= {"Stop", "Notification", "StopFailure", "PermissionRequest"}
+    capsys.readouterr()
+    main(["extensions", "status"])
+    assert "Allow / Deny on Telegram" in capsys.readouterr().out
+    assert main(["extensions", "set", "telegram", "--permissions", "off"]) == 0
+    assert "PermissionRequest" not in json.loads(path.read_text())["hooks"]
+    config = notify.load_config(tmp / "home")
+    assert config is not None and config.permissions is False

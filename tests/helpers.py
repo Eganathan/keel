@@ -101,6 +101,21 @@ class FakeTelegram:
             message["reply_to_message"] = {"message_id": reply_to}
         self.updates.append({"update_id": number, "message": message})
 
+    def tap(self, data: str, *, message_id: int, chat: int = 42) -> None:
+        """A person pressing an inline button."""
+        number = len(self.updates) + 1
+        self.updates.append(
+            {
+                "update_id": number,
+                "callback_query": {
+                    "id": f"cb{number}",
+                    "data": data,
+                    "from": {"id": chat},
+                    "message": {"message_id": message_id, "chat": {"id": chat, "type": "private"}},
+                },
+            }
+        )
+
     def sent(self, method: str = "sendMessage") -> list[dict[str, Any]]:
         return [payload for name, payload in self.calls if name == method]
 

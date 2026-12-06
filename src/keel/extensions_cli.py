@@ -66,6 +66,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         default="away",
         help="away (default): wait for your reply only while nobody is at the keyboard; always: after every stop",
     )
+    add.add_argument(
+        "--permissions",
+        action="store_true",
+        help="also ask Allow / Deny on Telegram for permission prompts while you are away",
+    )
     add.add_argument("--no-hooks", action="store_true", help="do not touch Claude Code's settings")
     add.add_argument("--api-base", help=argparse.SUPPRESS)
     for name, text in (
@@ -100,6 +105,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         "--detail",
         choices=["status", "full"],
         help="status: only that it finished; full: its last reply too",
+    )
+    change.add_argument(
+        "--permissions",
+        choices=["on", "off"],
+        help="on: ask Allow / Deny on Telegram for permission prompts while you are away (never allows on its own)",
     )
     change.add_argument(
         "--away-seconds", type=int, help="no keyboard for this long counts as away (default 90)"
@@ -138,11 +148,18 @@ def run_hook(_args: argparse.Namespace) -> int:
     Ctrl+C, so a wait never outlives the session that started it."""
     home = notify.user_dir()
     payload: dict[str, Any] = {}
+    previous: dict[
+        int, Any
+    ] = {}  # put the process's own signal handling back afterwards (tests run this in-process)
     try:
         raw = json.loads(sys.stdin.read() or "{}")
         payload = raw if isinstance(raw, dict) else {}
         config = notify.load_config(home)
-        budget = notify.hook_budget_seconds(config) if config else 25
+        budget = (
+            notify.hook_budget_seconds(config, str(payload.get("hook_event_name")))
+            if config
+            else 25
+        )
 
         def _alarm(_signum: int, _frame: Any) -> None:
             raise _Budget
@@ -153,9 +170,12 @@ def run_hook(_args: argparse.Namespace) -> int:
         with contextlib.suppress(
             ValueError, AttributeError
         ):  # signals only work on the main thread, and not on Windows
-            signal.signal(signal.SIGALRM, _alarm)
-            signal.signal(signal.SIGTERM, _stop)
-            signal.signal(signal.SIGINT, _stop)
+            for number, handler in (
+                (signal.SIGALRM, _alarm),
+                (signal.SIGTERM, _stop),
+                (signal.SIGINT, _stop),
+            ):
+                previous[number] = signal.signal(number, handler)
             signal.alarm(budget)
         result = notify.handle(payload)
         if result:
@@ -179,6 +199,8 @@ def run_hook(_args: argparse.Namespace) -> int:
     finally:
         with contextlib.suppress(ValueError, AttributeError):
             signal.alarm(0)
+            for which, handler in previous.items():
+                signal.signal(which, handler)
     return 0
 
 
@@ -261,6 +283,7 @@ def _add(args: argparse.Namespace, home: Path) -> int:
         detail=args.detail,
         listen_minutes=max(0, args.listen_minutes),
         listen_when=args.listen_when,
+        permissions=args.permissions,
     )
     token = ""
     try:
@@ -316,7 +339,9 @@ def _install(config: notify.Config) -> int:
     path = notify.claude_settings_path()
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
     try:
-        text = notify.install_hooks(existing, keel_command(), config.listen_minutes)
+        text = notify.install_hooks(
+            existing, keel_command(), config.listen_minutes, permissions=config.permissions
+        )
     except ValueError as error:
         print(f"Claude Code settings not changed: {error}", file=sys.stderr)
         return 1
@@ -361,7 +386,7 @@ def _hook_events(settings_text: str) -> tuple[list[str], list[str]]:
                     ours.append(event)
                 elif "telegram" in command.lower():
                     others.append(_script_name(command))
-    return [e for e in notify.EVENTS if e in ours], sorted(set(others))
+    return [e for e in notify.HANDLED if e in ours], sorted(set(others))
 
 
 def _status(home: Path) -> int:
@@ -376,7 +401,7 @@ def _status(home: Path) -> int:
     )
     if events:
         print(f"Claude Code hooks: {', '.join(events)} ({path})")
-        if len(events) < len(notify.EVENTS):
+        if not set(notify.EVENTS) <= set(events):
             print("  some are missing: run keel extensions add telegram again")
     else:
         print(f"Claude Code hooks: NOT installed in {path}: run keel extensions add telegram")
@@ -404,6 +429,20 @@ def _status(home: Path) -> int:
             print("    keel extensions set telegram --listen-when always")
         else:
             print(f"  you count as away now (idle {int(idle)} s), so it would wait")
+    if config.permissions:
+        installed = "PermissionRequest" in events
+        print(
+            "permission prompts: Allow / Deny on Telegram while you are away (the terminal asks as usual if nobody answers)"
+            + (
+                ""
+                if installed
+                else "; the hook is MISSING: keel extensions set telegram --permissions on"
+            )
+        )
+    else:
+        print(
+            "permission prompts: stay in the terminal (turn on: keel extensions set telegram --permissions on)"
+        )
     here = str(Path.cwd().resolve())
     print(f"this project ({Path.cwd().name}): {'muted' if here in config.muted else 'on'}")
     if others:
@@ -500,6 +539,7 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             "listen_minutes": args.listen_minutes,
             "detail": args.detail,
             "away_seconds": args.away_seconds,
+            "permissions": None if args.permissions is None else args.permissions == "on",
         }.items()
         if v is not None
     }
@@ -510,14 +550,25 @@ def _set(args: argparse.Namespace, home: Path) -> int:
         )
         return 1
     for key, value in changes.items():
-        setattr(config, key, max(0, value) if isinstance(value, int) else value)
+        setattr(
+            config,
+            key,
+            value
+            if isinstance(value, bool)
+            else max(0, value)
+            if isinstance(value, int)
+            else value,
+        )
     notify.save_config(home, config)
     print("changed: " + ", ".join(f"{k} = {getattr(config, k)}" for k in changes))
     path = notify.claude_settings_path()
-    if "listen_minutes" in changes and path.is_file():
+    if ("listen_minutes" in changes or "permissions" in changes) and path.is_file():
         existing = path.read_text(encoding="utf-8")
         text = notify.install_hooks(
-            notify.remove_hooks(existing), keel_command(), config.listen_minutes
+            notify.remove_hooks(existing),
+            keel_command(),
+            config.listen_minutes,
+            permissions=config.permissions,
         )
         path.with_name(path.name + ".keel-backup").write_text(existing, encoding="utf-8")
         path.write_text(text, encoding="utf-8")

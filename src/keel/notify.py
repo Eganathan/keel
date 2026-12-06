@@ -24,6 +24,7 @@ import datetime
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,10 @@ STATE = "telegram"
 LOG = "telegram.log"
 HOOK_MARK = "hook claude"
 EVENTS = ("Stop", "Notification", "StopFailure")
+HANDLED = (*EVENTS, "PermissionRequest")
+PERMISSION_SECONDS = (
+    300  # how long a permission prompt waits for a tap before the terminal asks as usual
+)
 MAX_SENT = 500
 MAX_REPLY = 3500
 LONG_POLL = (
@@ -90,6 +95,7 @@ class Config:
         "away"  # away: wait for a reply only while nobody is at the keyboard; always: every stop
     )
     away_seconds: int = 90  # no keyboard or mouse for this long counts as away
+    permissions: bool = False  # ask Allow / Deny on Telegram for permission prompts while away
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> None:
@@ -129,7 +135,11 @@ def save_config(home: Path, config: Config) -> None:
         raise ValidationError("detail is status or full")
     if config.listen_when not in {"away", "always"}:
         raise ValidationError("listen_when is away or always")
-    document = {k: v for k, v in asdict(config).items() if v not in (None, [])}
+    document = {
+        k: v
+        for k, v in asdict(config).items()
+        if not (v is None or v is False or (isinstance(v, list) and not v))
+    }  # zero is a value (listen_minutes 0 means do not wait); only "unset" things are left out
     _write(home / CONFIG, json.dumps(document, indent=2) + "\n")
 
 
@@ -206,8 +216,10 @@ def background_active(payload: dict[str, Any]) -> bool:
     return newest > 0 and time.time() - newest < BACKGROUND_SECONDS
 
 
-def hook_budget_seconds(config: Config) -> int:
+def hook_budget_seconds(config: Config, event: str = "Stop") -> int:
     """How long one hook run may take in all. Claude Code kills a hook at `listen_minutes * 60 + 60`; this ends first."""
+    if event == "PermissionRequest":
+        return PERMISSION_SECONDS + 20
     return config.listen_minutes * 60 + 30 if config.listen_minutes > 0 else 25
 
 
@@ -552,7 +564,40 @@ def _command(config: Config, home: Path, api: Api, key: str, text: str, mid: int
             _queue(home, key, told, mid)
 
 
+def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> None:
+    """A button pressed. Only the owner's chat counts, and only for a request still waiting for its answer."""
+    message = query.get("message") or {}
+    if str((message.get("chat") or {}).get("id")) != config.chat_id:
+        return
+    parts = str(query.get("data", "")).split(":")
+    if (
+        len(parts) != 3
+        or parts[0] != "perm"
+        or parts[2] not in {"allow", "deny"}
+        or not re.fullmatch(r"[0-9a-f]{8}", parts[1])
+    ):
+        return
+    pending = _state(home, "perm", f"{parts[1]}.pending")
+    settled = not pending.is_file()
+    if not settled:
+        _write(_state(home, "perm", f"{parts[1]}.decision"), json.dumps({"decision": parts[2]}))
+    said = (
+        "That request is already settled"
+        if settled
+        else ("Allowed" if parts[2] == "allow" else "Denied")
+    )
+    with contextlib.suppress(KeelError):
+        api.call(
+            "answerCallbackQuery",
+            {"callback_query_id": query.get("id"), "text": said},
+            timeout=API_TIMEOUT,
+        )
+
+
 def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> None:
+    if isinstance(update.get("callback_query"), dict):
+        _tap(config, home, api, update["callback_query"])
+        return
     message = update.get("message")
     if (
         not isinstance(message, dict)
@@ -604,7 +649,11 @@ def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = No
         updates = (
             api.call(
                 "getUpdates",
-                {"offset": offset, "timeout": timeout, "allowed_updates": ["message"]},
+                {
+                    "offset": offset,
+                    "timeout": timeout,
+                    "allowed_updates": ["message", "callback_query"],
+                },
                 timeout=timeout + 10,
             )
             or []
@@ -780,6 +829,7 @@ def handle(
     *,
     tick: float = 1.0,
     wait_minutes: float | None = None,
+    permission_wait: float | None = None,
 ) -> dict[str, Any] | None:
     """Run one Claude Code hook event. Returns what to print for Claude Code (or None), and never raises."""
     home = home or user_dir()
@@ -792,7 +842,7 @@ def handle(
             config is None
             or is_paused(home)
             or str(Path(cwd).resolve()) in config.muted
-            or event not in EVENTS
+            or event not in HANDLED
         ):
             return None
         key = slug(project_of(cwd))
@@ -804,6 +854,15 @@ def handle(
             session=str(payload.get("session_id", ""))[:8],
         )
         api = open_api(config, home)
+        if event == "PermissionRequest":
+            return handle_permission(
+                config,
+                home,
+                payload,
+                api,
+                seconds=PERMISSION_SECONDS if permission_wait is None else permission_wait,
+                tick=tick,
+            )
         _ping(config, home, payload, api)
         note(home, "info", "ping sent", project=key, ms=round((time.time() - started) * 1000))
         if event != "Stop":
@@ -865,6 +924,101 @@ def handle(
     return None
 
 
+def _summarize_tool(payload: dict[str, Any]) -> str:
+    tool = str(payload.get("tool_name", "a tool"))
+    given = payload.get("tool_input")
+    given = given if isinstance(given, dict) else {}
+    target = next(
+        (str(given[k]) for k in ("command", "file_path", "url", "path", "pattern") if given.get(k)),
+        json.dumps(given, default=str),
+    )
+    return f"{tool}: {' '.join(target.split())[:300]}"
+
+
+def _edit(config: Config, api: Api, message_id: Any, text: str) -> None:
+    if isinstance(message_id, int):
+        with contextlib.suppress(KeelError):
+            api.call(
+                "editMessageText",
+                {"chat_id": config.chat_id, "message_id": message_id, "text": text},
+                timeout=API_TIMEOUT,
+            )
+
+
+def handle_permission(
+    config: Config, home: Path, payload: dict[str, Any], api: Api, *, seconds: float, tick: float
+) -> dict[str, Any] | None:
+    """Ask on Telegram whether Claude may do what it is asking for, and answer Claude Code with the tap. Only while the
+    person is away; at the keyboard, on timeout, on an error or on Esc it says nothing, so the normal prompt on the
+    Mac appears. Never allows anything by itself."""
+    cwd = str(payload.get("cwd") or os.getcwd())
+    key = slug(project_of(cwd))
+    if not config.permissions or person_is_here(config):
+        return None
+    request = secrets.token_hex(4)
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Allow", "callback_data": f"perm:{request}:allow"},
+                {"text": "❌ Deny", "callback_data": f"perm:{request}:deny"},
+            ]
+        ]
+    }
+    card = _header("🔐", cwd) + "\n\n" + _summarize_tool(payload)
+    sent = api.call(
+        "sendMessage",
+        {"chat_id": config.chat_id, "text": card, "reply_markup": keyboard},
+        timeout=API_TIMEOUT,
+    )
+    message_id = sent.get("message_id") if isinstance(sent, dict) else None
+    _write(_state(home, "perm", f"{request}.pending"), "pending\n")
+    note(home, "info", "permission asked", project=key, tool=payload.get("tool_name"))
+    deadline = time.time() + seconds
+    decision_file = _state(home, "perm", f"{request}.decision")
+    try:
+        while True:
+            decided = _read_json(decision_file, {}).get("decision")
+            if decided:
+                allowed = decided == "allow"
+                _edit(
+                    config,
+                    api,
+                    message_id,
+                    card + ("\n\n✅ Allowed" if allowed else "\n\n❌ Denied"),
+                )
+                note(home, "info", "permission answered", project=key, decision=decided)
+                answer: dict[str, Any] = (
+                    {"behavior": "allow"}
+                    if allowed
+                    else {"behavior": "deny", "message": "Denied from Telegram"}
+                )
+                return {
+                    "hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": answer}
+                }
+            if time.time() >= deadline:
+                _edit(
+                    config,
+                    api,
+                    message_id,
+                    card + "\n\n⌛ Request expired: the terminal will ask as usual",
+                )
+                note(home, "info", "permission expired", project=key)
+                return None
+            if person_is_here(config):
+                _edit(
+                    config, api, message_id, card + "\n\n↩️ You are back: answer it in the terminal"
+                )
+                note(home, "info", "permission handed back to the terminal", project=key)
+                return None
+            wait = min(LONG_POLL, max(0, int(deadline - time.time()))) if tick >= 1 else 0
+            polled = poll_once(config, home, timeout=wait, api=api)
+            if not polled or tick < 1:
+                time.sleep(min(tick, max(0.0, deadline - time.time())))
+    finally:
+        _state(home, "perm", f"{request}.pending").unlink(missing_ok=True)
+        decision_file.unlink(missing_ok=True)
+
+
 def _acknowledge(
     config: Config, home: Path, key: str, api: Api, items: list[dict[str, Any]]
 ) -> None:
@@ -902,7 +1056,13 @@ def _settings(existing: str) -> dict[str, Any]:
     return settings
 
 
-def install_hooks(existing: str, keel: str, listen_minutes: int) -> str:
+def install_hooks(
+    existing: str,
+    keel: str,
+    listen_minutes: int,
+    permissions: bool = False,
+    prune: bool = False,
+) -> str:
     """The Claude Code settings text with Keel's three notify hooks added once, beside the user's own. Anything it does
     not understand is refused (ValueError), never overwritten."""
     settings = _settings(existing)
@@ -912,7 +1072,29 @@ def install_hooks(existing: str, keel: str, listen_minutes: int) -> str:
             "settings.json has a hooks entry that is not an object; fix it by hand first"
         )
     command = f"{keel} {HOOK_MARK}"
-    for event in EVENTS:
+    if (
+        prune and not permissions
+    ):  # asked to turn the permission prompts off: take only Keel's entry away
+        groups = hooks.get("PermissionRequest")
+        if isinstance(groups, list):
+            kept = [
+                {
+                    **g,
+                    "hooks": [
+                        h
+                        for h in g.get("hooks", [])
+                        if not (isinstance(h, dict) and _is_ours(h.get("command")))
+                    ],
+                }
+                for g in groups
+                if isinstance(g, dict)
+            ]
+            kept = [g for g in kept if g["hooks"]]
+            if kept:
+                hooks["PermissionRequest"] = kept
+            else:
+                del hooks["PermissionRequest"]
+    for event in (*EVENTS, *(["PermissionRequest"] if permissions else [])):
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise ValueError(f"settings.json has a {event} entry that is not a list of groups")
@@ -923,7 +1105,13 @@ def install_hooks(existing: str, keel: str, listen_minutes: int) -> str:
             if isinstance(h, dict)
         ):
             continue
-        timeout = listen_minutes * 60 + 60 if event == "Stop" else 20
+        timeout = (
+            listen_minutes * 60 + 60
+            if event == "Stop"
+            else PERMISSION_SECONDS + 30
+            if event == "PermissionRequest"
+            else 20
+        )
         groups.append({"hooks": [{"type": "command", "command": command, "timeout": timeout}]})
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 

@@ -657,3 +657,147 @@ def test_keep_extends_a_wait_that_is_about_to_end(home: Path) -> None:
     notify.post_control(home, "hub", "keep")
     assert notify.take_control(home, "hub") == ["keep"]
     assert notify.take_control(home, "hub") == []
+
+
+# -- Allow / Deny on permission prompts -----------------------------------------------------------------------------------
+
+
+def permission(cwd: str, tool: str = "Bash", **tool_input: Any) -> dict[str, Any]:
+    return {
+        "hook_event_name": "PermissionRequest",
+        "cwd": cwd,
+        "session_id": "s",
+        "tool_name": tool,
+        "tool_input": tool_input or {"command": "rm -rf build"},
+    }
+
+
+def tap_later(
+    fake: tuple[FakeTelegram, str], which: str, *, after: float = 0.3, chat: int = 42
+) -> Any:
+    import threading
+
+    def press() -> None:
+        card = fake[0].sent()[0]
+        button = {
+            b["text"]: b["callback_data"]
+            for row in card["reply_markup"]["inline_keyboard"]
+            for b in row
+        }
+        fake[0].tap(button[which], message_id=101, chat=chat)
+
+    timer = threading.Timer(after, press)
+    timer.start()
+    return timer
+
+
+def asks(home: Path, payload: dict[str, Any], seconds: float = 3.0) -> dict[str, Any] | None:
+    return notify.handle(payload, home, tick=0.02, permission_wait=seconds)
+
+
+def test_permission_prompts_stay_with_the_terminal_unless_turned_on(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    assert asks(home, permission(project(tmp_path, "hub"))) is None
+    assert fake[0].sent() == []
+
+
+def test_allow_on_the_phone_answers_claude_code_with_allow(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, permissions=True)
+    tap_later(fake, "✅ Allow")
+    out = asks(home, permission(project(tmp_path, "hub")))
+    assert out == {
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {"behavior": "allow"},
+        }
+    }
+    card = fake[0].sent()[0]["text"]
+    assert "hub" in card and "Bash" in card and "rm -rf build" in card
+    assert fake[0].sent("answerCallbackQuery") and fake[0].sent(
+        "editMessageText"
+    )  # the buttons are closed
+
+
+def test_deny_says_so_to_claude(home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path) -> None:
+    use_config(home, permissions=True)
+    tap_later(fake, "❌ Deny")
+    out = asks(home, permission(project(tmp_path, "hub")))
+    assert out is not None
+    decision = out["hookSpecificOutput"]["decision"]
+    assert decision["behavior"] == "deny" and "Telegram" in decision["message"]
+
+
+def test_a_tap_from_another_chat_decides_nothing_and_the_wait_falls_back_to_the_terminal(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, permissions=True)
+    tap_later(fake, "✅ Allow", chat=999)
+    assert asks(home, permission(project(tmp_path, "hub")), seconds=1.0) is None
+    assert any("expired" in p["text"] for p in fake[0].sent("editMessageText"))
+
+
+def test_nobody_answering_never_allows_anything(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, permissions=True)
+    assert asks(home, permission(project(tmp_path, "hub")), seconds=0.3) is None
+
+
+def test_at_the_keyboard_the_normal_prompt_is_left_alone(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_config(home, permissions=True)
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 2.0)
+    assert asks(home, permission(project(tmp_path, "hub"))) is None
+    assert fake[0].sent() == []
+
+
+def test_coming_back_while_waiting_hands_the_prompt_back_to_the_terminal(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_config(home, permissions=True)
+    readings = iter([10_000.0, 10_000.0, 2.0])
+    monkeypatch.setattr(notify, "idle_seconds", lambda: next(readings, 2.0))
+    assert asks(home, permission(project(tmp_path, "hub")), seconds=5.0) is None
+    assert any("terminal" in p["text"] for p in fake[0].sent("editMessageText"))
+
+
+def test_a_decision_is_used_once(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    use_config(home, permissions=True)
+    tap_later(fake, "✅ Allow")
+    asks(home, permission(project(tmp_path, "hub")))
+    cfg = notify.load_config(home)
+    assert cfg is not None
+    before = len(fake[0].sent("answerCallbackQuery"))
+    button = fake[0].sent()[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    fake[0].tap(button, message_id=101)  # pressed again after it was settled
+    notify.poll_once(cfg, home, timeout=0)
+    assert (
+        len(fake[0].sent("answerCallbackQuery")) == before + 1
+    )  # answered ("already settled"), nothing decided
+    assert not list((home / "telegram" / "perm").glob("*.json"))
+
+
+def test_the_permission_hook_is_installed_only_when_asked() -> None:
+    off = json.loads(notify.install_hooks("{}", "/bin/keel", 30))
+    on = json.loads(notify.install_hooks("{}", "/bin/keel", 30, permissions=True))
+    assert "PermissionRequest" not in off["hooks"]
+    timeout = on["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"]
+    assert timeout > notify.PERMISSION_SECONDS
+    back = json.loads(
+        notify.install_hooks(json.dumps(on), "/bin/keel", 30, permissions=False, prune=True)
+    )
+    assert "PermissionRequest" not in back["hooks"]
+
+
+def test_zero_is_kept_in_the_config_not_mistaken_for_unset(home: Path) -> None:
+    use_config(home, listen_minutes=0, permissions=True)
+    cfg = notify.load_config(home)
+    assert cfg is not None and cfg.listen_minutes == 0 and cfg.permissions is True
+    use_config(home, permissions=False)
+    assert notify.load_config(home).permissions is False  # type: ignore[union-attr]
