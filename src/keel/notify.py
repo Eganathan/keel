@@ -770,6 +770,11 @@ def wait_for_reply(
             if "keep" in take_control(home, key):
                 deadline = time.time() + minutes * 60
                 register_waiting(home, key, minutes)
+            config = (
+                load_config(home) or config
+            )  # a setting changed while waiting takes effect at once
+            if is_paused(home):
+                return [], "paused"
             if person_is_here(config):
                 return [], "back"
             polled = poll_once(

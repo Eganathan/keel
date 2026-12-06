@@ -1023,3 +1023,30 @@ def test_always_lasts_until_its_end_time_and_then_goes_back_to_away(
         and notify.effective_listen_when(cfg) == "away"
         and notify.person_is_here(cfg) is True
     )
+
+
+# -- a hook that is already waiting follows the settings as they change ------------------------------------------------------
+
+
+def test_switching_to_away_ends_a_wait_that_began_on_always(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    use_config(home, listen_minutes=5, listen_when="always", always_until=time.time() + 600)
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 2.0)  # the person is at the keyboard
+    threading.Timer(0.4, lambda: use_config(home, listen_when="away", always_until=0.0)).start()
+    started = time.time()
+    assert quick(home, stop(project(tmp_path, "hub")), minutes=5) is None
+    assert time.time() - started < 5  # it let go as soon as the setting changed, no Esc needed
+    assert notify.waiting_projects(home) == []
+
+
+def test_pausing_ends_a_wait_that_is_in_progress(home: Path, tmp_path: Path) -> None:
+    import threading
+
+    use_config(home, listen_minutes=5)
+    threading.Timer(0.4, lambda: notify.set_paused(home, True)).start()
+    started = time.time()
+    assert quick(home, stop(project(tmp_path, "hub")), minutes=5) is None
+    assert time.time() - started < 5
