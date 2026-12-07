@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "release",
+  "title": "Release",
+  "description": "planned, testing, live. Anything can be put back to planned.",
+  "states": [
+    {
+      "id": "planned",
+      "title": "Planned",
+      "initial": true
+    },
+    {
+      "id": "testing",
+      "title": "Testing"
+    },
+    {
+      "id": "live",
+      "title": "Live",
+      "final": true
+    }
+  ],
+  "moves": [
+    {
+      "from": "planned",
+      "to": "testing"
+    },
+    {
+      "from": "testing",
+      "to": "live"
+    },
+    {
+      "from": "*",
+      "to": "planned"
+    }
+  ]
+}

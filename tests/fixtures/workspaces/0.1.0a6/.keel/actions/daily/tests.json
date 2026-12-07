@@ -1,0 +1,7 @@
+[
+  {
+    "name": "runs on any workspace and says what the focus is",
+    "args": { "date": "2026-01-01" },
+    "expect": { "ok": true, "contains": "Focus for 2026-01-01" }
+  }
+]

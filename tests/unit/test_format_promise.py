@@ -101,9 +101,10 @@ def test_an_upgraded_workspace_opens_and_is_healthy(old: Path) -> None:
 A3 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a3"
 A4 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a4"
 A5 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a5"
+A6 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a6"
 
 
-@pytest.mark.parametrize("fixture", [A3, A4, A5], ids=["a3", "a4", "a5"])
+@pytest.mark.parametrize("fixture", [A3, A4, A5, A6], ids=["a3", "a4", "a5", "a6"])
 def test_a_workspace_made_by_a_frozen_release_is_current_and_healthy(
     tmp_path: Path, fixture: Path
 ) -> None:
@@ -121,7 +122,7 @@ def test_a_workspace_made_by_a_frozen_release_is_current_and_healthy(
     ]  # it opens and reads
 
 
-@pytest.mark.parametrize("fixture", [A3, A4, A5], ids=["a3", "a4", "a5"])
+@pytest.mark.parametrize("fixture", [A3, A4, A5, A6], ids=["a3", "a4", "a5", "a6"])
 def test_the_example_actions_in_the_fixture_are_found_and_wait_for_approval(
     tmp_path: Path, fixture: Path
 ) -> None:

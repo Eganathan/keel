@@ -4,6 +4,10 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+(nothing yet)
+
+## [0.1.0a6] - 2026-12-07
+
 - **One topic per project (#57)**: `keel extensions link telegram` prints a one-time code (good for ten minutes and five tries; only its hash is kept) and waits. You make a Telegram group with Topics turned on, add your bot as an admin with Manage topics, and send `/link 123456` in it; only your own message counts, anyone else's and a wrong or spent code are ignored without a word, and a group that cannot hold topics is told exactly what to change (the code stays good). From then on each project's pings, progress message and permission buttons go to its own topic (made the first time it speaks; made again if you delete it; the private chat is used if one cannot be made, so nothing is lost), and a message you send in a topic goes to that project with no @name, with `/stop`, `/todos`, `/help` and the project's commands answered in the same topic. Your private chat and @names keep working. `keel extensions unlink telegram` goes back to one chat; status says which way it is set.
 - **Tool diet: every tool and field says what it is**: all 141 input fields now have a description (only 41 did), five descriptions that ran past 100 words are tightened with a "use it when" line, and `find_tool` learned more of the words people use for a task. A test now fails if a description passes 100 words, a field has none, or one of 25 everyday task sentences ("confirm that the work is live", "leave a note for the next session") stops finding its tool in the top three.
 - **`keel setup --guided`**: the questions that are yours, asked once in one sitting at a terminal: Telegram first, then the permission rules that depend on it (a git push from your phone). Each answer is yes, not now or never; never is remembered. Setup's checklist has a Telegram step and points both to this one command. Tests no longer read or write your real machine-wide Keel folder.
