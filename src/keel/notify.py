@@ -20,7 +20,10 @@ Only messages from the configured chat are read; any other chat's are dropped. T
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import datetime
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -118,6 +121,9 @@ class Config:
     progress: bool = True  # while you are away, one message shows Claude's progress, edited in place, gone at the end
     awake_minutes: int = (
         10  # hold the Mac awake this long while a reply is awaited (0: never); macOS only
+    )
+    group_id: str = (
+        ""  # a group with Topics turned on: one topic per project instead of one shared chat
     )
 
 
@@ -425,13 +431,19 @@ def waiting_projects(home: Path) -> list[str]:
 def _queue(home: Path, key: str, text: str, message_id: int | None = None) -> None:
     path = _state(home, "inbox", f"{key}.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
+    entry: dict[str, Any] = {"text": text, "id": message_id, "at": time.time()}
+    came = REPLY_TO.get()
+    if came is not None:
+        entry["chat"] = came[
+            "chat_id"
+        ]  # so the 👌 later lands on the message, wherever it was sent
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"text": text, "id": message_id, "at": time.time()}) + "\n")
+        handle.write(json.dumps(entry) + "\n")
 
 
 def take_inbox_items(home: Path, key: str) -> list[dict[str, Any]]:
-    """What was said to a project while no session of it was waiting, once each: `{"text", "id"}` (the id is the
-    person's own Telegram message, so it can be marked as seen)."""
+    """What was said to a project while no session of it was waiting, once each: `{"text", "id"}` and the chat when it was
+    not the private one (the id is the person's own Telegram message, so it can be marked as seen)."""
     path = _state(home, "inbox", f"{key}.jsonl")
     if not path.is_file():
         return []
@@ -446,7 +458,10 @@ def take_inbox_items(home: Path, key: str) -> list[dict[str, Any]]:
     for line in taken.read_text(encoding="utf-8").splitlines():
         entry = _read_json_text(line)
         if isinstance(entry, dict) and isinstance(entry.get("text"), str):
-            items.append({"text": entry["text"], "id": entry.get("id")})
+            item = {"text": entry["text"], "id": entry.get("id")}
+            if isinstance(entry.get("chat"), str):
+                item["chat"] = entry["chat"]
+            items.append(item)
     taken.unlink(missing_ok=True)
     return items
 
@@ -490,6 +505,94 @@ def _read_json_text(text: str) -> Any:
 # -- sending -----------------------------------------------------------------------------------------------------------
 
 
+# -- where a project's messages go: its own topic in the linked group, or the private chat ----------------------------
+
+REPLY_TO: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "keel_reply_to", default=None
+)  # while one incoming message is handled: where it came from, so the answer goes back there
+
+
+def _topics(home: Path) -> dict[str, Any]:
+    found = _read_json(_state(home, "topics.json"), {})
+    return found if isinstance(found, dict) else {}
+
+
+def topic_key(home: Path, thread: int) -> str | None:
+    """The project whose topic this is."""
+    for key, entry in _topics(home).items():
+        if isinstance(entry, dict) and entry.get("thread") == thread:
+            return key
+    return None
+
+
+def _forget_topic(home: Path, key: str) -> None:
+    topics = _topics(home)
+    if topics.pop(key, None) is not None:
+        _write(_state(home, "topics.json"), json.dumps(topics))
+
+
+def _topic_for(config: Config, home: Path, api: Api, key: str) -> int | None:
+    entry = _topics(home).get(key)
+    if isinstance(entry, dict) and isinstance(entry.get("thread"), int):
+        return int(entry["thread"])
+    try:
+        made = api.call(
+            "createForumTopic", {"chat_id": config.group_id, "name": key[:100]}, timeout=API_TIMEOUT
+        )
+    except KeelError as error:
+        note(
+            home,
+            "warn",
+            "could not make a topic, used the private chat",
+            project=key,
+            error=str(error),
+        )
+        return None
+    thread = made.get("message_thread_id") if isinstance(made, dict) else None
+    if not isinstance(thread, int):
+        return None
+    topics = _topics(home)
+    topics[key] = {"thread": thread}
+    _write(_state(home, "topics.json"), json.dumps(topics))
+    return thread
+
+
+def destination(config: Config, home: Path, api: Api, key: str | None) -> dict[str, Any]:
+    """Where this project's messages go: its topic when a group is linked (made the first time), else the chat."""
+    if config.group_id and key:
+        thread = _topic_for(config, home, api, key)
+        if thread is not None:
+            return {"chat_id": config.group_id, "message_thread_id": thread}
+    return {"chat_id": config.chat_id}
+
+
+def _post(
+    config: Config,
+    home: Path,
+    api: Api,
+    key: str | None,
+    method: str,
+    payload: dict[str, Any],
+    where: dict[str, Any] | None = None,
+) -> Any:
+    """Call `method` for a project's place. A topic someone deleted is made again, once."""
+    for attempt in (0, 1):
+        place = where or destination(config, home, api, key)
+        try:
+            return api.call(method, {**place, **payload}, timeout=API_TIMEOUT)
+        except SendError as error:
+            if (
+                attempt == 0
+                and key
+                and "message_thread_id" in place
+                and "thread not found" in str(error).lower()
+            ):
+                _forget_topic(home, key)
+                where = None
+                continue
+            raise
+
+
 def send(
     config: Config,
     home: Path,
@@ -501,10 +604,11 @@ def send(
     """Send `text` to the chat (split if long). Remembers each message id as `key`'s, so a reply to it finds `key`."""
     api = api or open_api(config, home)
     ids: list[int] = []
+    where = (
+        REPLY_TO.get() if key is None else None
+    )  # an answer to a message goes back where it came from
     for piece in split_text(text):
-        sent = api.call(
-            "sendMessage", {"chat_id": config.chat_id, "text": piece}, timeout=API_TIMEOUT
-        )
+        sent = _post(config, home, api, key, "sendMessage", {"text": piece}, where)
         if isinstance(sent, dict) and "message_id" in sent:
             ids.append(int(sent["message_id"]))
     if key is not None and ids:
@@ -597,7 +701,7 @@ def _command(
         _queue(home, key, text, mid)
         return
     name, args = parsed
-    if how not in {"reply", "named", "waiting"}:
+    if how not in {"reply", "named", "waiting", "topic"}:
         return  # a bare /command with no address may be another tool's: Keel does not guess
     cwd = _read_json(_state(home, "projects.json"), {}).get(key)
     if name == "help":
@@ -641,14 +745,17 @@ def _command(
             _react(config, api, mid, "👀")
 
 
-def _react(config: Config, api: Api, message_id: int | None, emoji: str) -> None:
+def _react(
+    config: Config, api: Api, message_id: int | None, emoji: str, chat_id: str | None = None
+) -> None:
     """Put a reaction on the person's own message (👀 seen, 👌 handed to Claude). Never raises."""
     if isinstance(message_id, int):
+        came = REPLY_TO.get()
         with contextlib.suppress(KeelError):
             api.call(
                 "setMessageReaction",
                 {
-                    "chat_id": config.chat_id,
+                    "chat_id": chat_id or (came or {}).get("chat_id") or config.chat_id,
                     "message_id": message_id,
                     "reaction": [{"type": "emoji", "emoji": emoji}],
                 },
@@ -659,7 +766,13 @@ def _react(config: Config, api: Api, message_id: int | None, emoji: str) -> None
 def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> bool:
     """A button pressed. Only the owner's chat counts, and only for a request still waiting for its answer."""
     message = query.get("message") or {}
-    if str((message.get("chat") or {}).get("id")) != config.chat_id:
+    chat = str((message.get("chat") or {}).get("id"))
+    mine = chat == config.chat_id or (
+        bool(config.group_id)
+        and chat == config.group_id
+        and str((query.get("from") or {}).get("id")) == config.chat_id
+    )
+    if not mine:
         return False
     parts = str(query.get("data", "")).split(":")
     if (
@@ -693,10 +806,18 @@ def active_projects(home: Path) -> list[str]:
     return sorted(p.stem for p in folder.glob("*.pid")) if folder.is_dir() else []
 
 
-def _stop_command(config: Config, home: Path, api: Api, mid: int | None) -> bool:
+def _stop_command(
+    config: Config, home: Path, api: Api, mid: int | None, only: str | None = None
+) -> bool:
     """/stop halts the one project that is working. Keel answers only when something of its own is working: with
-    nothing running, the word may be meant for another tool, so it is left alone."""
+    nothing running, the word may be meant for another tool, so it is left alone. Sent in a project's own topic it
+    is plainly Keel's: it stops that project, or says nothing is working there."""
     working = active_projects(home)
+    if only is not None:
+        if only not in working:
+            _reply(config, home, api, f"Nothing is working in {only} right now.")
+            return True
+        working = [only]
     if not working:
         return False
     if len(working) > 1:
@@ -714,23 +835,64 @@ def _stop_command(config: Config, home: Path, api: Api, mid: int | None) -> bool
     return True
 
 
+def _from_us(config: Config, message: dict[str, Any]) -> dict[str, Any] | None:
+    """Where a message came from, if it is the owner's: their private chat with the bot, or their own message in the
+    linked group (never anyone else's, whatever they send there)."""
+    chat_id = str((message.get("chat") or {}).get("id"))
+    if chat_id == config.chat_id:
+        return {"chat_id": chat_id}
+    if (
+        config.group_id
+        and chat_id == config.group_id
+        and str((message.get("from") or {}).get("id")) == config.chat_id
+    ):
+        where: dict[str, Any] = {"chat_id": chat_id}
+        if isinstance(message.get("message_thread_id"), int):
+            where["message_thread_id"] = message["message_thread_id"]
+        return where
+    return None
+
+
 def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> bool:
     """Handle an update if it is Keel's and say so. A message that is not Keel's (another chat, another tool's
     command, nobody expecting it) is left alone and returns False, so it is not confirmed away from its owner."""
     if isinstance(update.get("callback_query"), dict):
         return _tap(config, home, api, update["callback_query"])
     message = update.get("message")
-    if (
-        not isinstance(message, dict)
-        or str((message.get("chat") or {}).get("id")) != config.chat_id
-    ):
+    if not isinstance(message, dict):
         return False
+    if _link_attempt(config, home, api, message):
+        return True
+    where = _from_us(config, message)
+    if where is None:
+        return False
+    token = REPLY_TO.set(where)  # whatever is answered goes back to where this came from
+    try:
+        return _route_message(config, home, api, message, where)
+    finally:
+        REPLY_TO.reset(token)
+
+
+def _route_message(
+    config: Config, home: Path, api: Api, message: dict[str, Any], where: dict[str, Any]
+) -> bool:
     text = str(message.get("text") or "").strip()
     mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
     if not text:
         return False
+    thread = where.get("message_thread_id")
+    topic = topic_key(home, thread) if isinstance(thread, int) else None
+    if isinstance(thread, int) and topic is None:
+        return False  # a topic Keel did not make: not its to answer
     if re.fullmatch(r"/stop(@\w+)?", text.strip(), re.I):
-        return _stop_command(config, home, api, mid)
+        return _stop_command(config, home, api, mid, topic)
+    if topic is not None:  # the topic says which project: no guessing
+        if text.startswith("/"):
+            _command(config, home, api, topic, text, mid, "topic")
+        else:
+            _queue(home, topic, text, mid)
+            _react(config, api, mid, "👀")
+        return True
     written = message.get("date")
     key, text, how = _target(
         config,
@@ -751,6 +913,118 @@ def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> bool
         return True
     _queue(home, key, text, mid)
     _react(config, api, mid, "👀")
+    return True
+
+
+# -- linking a group: one topic per project --------------------------------------------------------------------------
+
+LINK_FILE = "link.json"
+LINK_SECONDS = 600
+LINK_TRIES = 5
+
+
+def start_link(home: Path) -> str:
+    """Make a one-time code, good for ten minutes and five tries. Only its hash is kept."""
+    code = f"{secrets.randbelow(10**6):06d}"
+    _write(
+        _state(home, LINK_FILE),
+        json.dumps(
+            {
+                "hash": hashlib.sha256(code.encode()).hexdigest(),
+                "expires": time.time() + LINK_SECONDS,
+                "tries": 0,
+            }
+        ),
+    )
+    return code
+
+
+def link_exists(home: Path) -> bool:
+    """A code is on file (it is removed the moment it is used)."""
+    return _state(home, LINK_FILE).is_file()
+
+
+def link_pending(home: Path) -> bool:
+    pending = _read_json(_state(home, LINK_FILE), {})
+    return bool(pending) and float(pending.get("expires", 0)) >= time.time()
+
+
+def _group_problem(api: Api, group: str) -> str | None:
+    """Why this group cannot hold project topics yet, in words for the person; None when it can."""
+    try:
+        info = api.call("getChat", {"chat_id": group}, timeout=API_TIMEOUT)
+    except KeelError:
+        return "I cannot read this group. Make me an admin, then send the code again."
+    if not isinstance(info, dict) or not info.get("is_forum"):
+        return "Turn on Topics in this group's settings, then send the code again."
+    try:
+        me = api.call("getMe", {}, timeout=API_TIMEOUT)
+        member = api.call(
+            "getChatMember",
+            {"chat_id": group, "user_id": (me or {}).get("id")},
+            timeout=API_TIMEOUT,
+        )
+    except KeelError:
+        member = None
+    status = (member or {}).get("status") if isinstance(member, dict) else None
+    if status == "creator" or (
+        status == "administrator" and member and member.get("can_manage_topics")
+    ):
+        return None
+    return "Make me an admin with the Manage topics permission, then send the code again."
+
+
+def _link_attempt(config: Config, home: Path, api: Api, message: dict[str, Any]) -> bool:
+    """`/link 123456` sent in a group by the owner while a code is waiting. Anyone else, any other text, a spent or
+    expired code: nothing happens and nothing is said, so the group learns nothing."""
+    chat = message.get("chat") or {}
+    found = re.fullmatch(r"/link(?:@\w+)?\s+(\d{6})", str(message.get("text") or "").strip())
+    if (
+        not found
+        or chat.get("type") not in {"group", "supergroup"}
+        or str((message.get("from") or {}).get("id")) != config.chat_id
+    ):
+        return False
+    pending = _read_json(_state(home, LINK_FILE), {})
+    if (
+        not pending
+        or float(pending.get("expires", 0)) < time.time()
+        or int(pending.get("tries", 0)) >= LINK_TRIES
+    ):
+        return False
+    group = str(chat.get("id"))
+    place: dict[str, Any] = {"chat_id": group}
+    if isinstance(message.get("message_thread_id"), int):
+        place["message_thread_id"] = message["message_thread_id"]
+
+    def say(text: str) -> None:
+        with contextlib.suppress(KeelError):
+            api.call("sendMessage", {**place, "text": text}, timeout=API_TIMEOUT)
+
+    given = hashlib.sha256(found.group(1).encode()).hexdigest()
+    if not hmac.compare_digest(given, str(pending.get("hash", ""))):
+        pending["tries"] = int(pending.get("tries", 0)) + 1
+        _write(_state(home, LINK_FILE), json.dumps(pending))
+        say(
+            "That code did not match."
+            + (" Ask for a new one." if pending["tries"] >= LINK_TRIES else "")
+        )
+        return True
+    problem = _group_problem(api, group)
+    if problem:
+        say(problem)  # the code stays good: fix it and send it again
+        return True
+    fresh = load_config(home) or config
+    if fresh.group_id and fresh.group_id != group:
+        _write(_state(home, "topics.json"), "{}")  # topics belong to one group
+    fresh.group_id = config.group_id = group
+    save_config(home, fresh)
+    _state(home, LINK_FILE).unlink(missing_ok=True)
+    note(home, "info", "group linked for project topics")
+    say(
+        "✅ Linked. Each project gets its own topic here the first time it has something to say. "
+        "Your private chat with me still works."
+    )
     return True
 
 
@@ -1062,10 +1336,8 @@ def send_rich(
     try:
         for index, part in enumerate(notify_format.to_html(markdown) or [""]):
             text = f"<b>{notify_format.escape(header)}</b>\n\n{part}" if index == 0 else part
-            sent = api.call(
-                "sendMessage",
-                {"chat_id": config.chat_id, "text": text, "parse_mode": "HTML"},
-                timeout=API_TIMEOUT,
+            sent = _post(
+                config, home, api, key, "sendMessage", {"text": text, "parse_mode": "HTML"}
             )
             if isinstance(sent, dict) and "message_id" in sent:
                 ids.append(int(sent["message_id"]))
@@ -1204,12 +1476,12 @@ def _summarize_tool(payload: dict[str, Any]) -> str:
     return f"{tool}: {' '.join(target.split())[:300]}"
 
 
-def _edit(config: Config, api: Api, message_id: Any, text: str) -> None:
+def _edit(config: Config, api: Api, message_id: Any, text: str, chat_id: str | None = None) -> None:
     if isinstance(message_id, int):
         with contextlib.suppress(KeelError):
             api.call(
                 "editMessageText",
-                {"chat_id": config.chat_id, "message_id": message_id, "text": text},
+                {"chat_id": chat_id or config.chat_id, "message_id": message_id, "text": text},
                 timeout=API_TIMEOUT,
             )
 
@@ -1234,10 +1506,9 @@ def handle_permission(
         ]
     }
     card = _header("🔐", cwd) + "\n\n" + _summarize_tool(payload)
-    sent = api.call(
-        "sendMessage",
-        {"chat_id": config.chat_id, "text": card, "reply_markup": keyboard},
-        timeout=API_TIMEOUT,
+    place = destination(config, home, api, key)
+    sent = _post(
+        config, home, api, key, "sendMessage", {"text": card, "reply_markup": keyboard}, place
     )
     message_id = sent.get("message_id") if isinstance(sent, dict) else None
     _write(_state(home, "perm", f"{request}.pending"), "pending\n")
@@ -1254,6 +1525,7 @@ def handle_permission(
                     api,
                     message_id,
                     card + ("\n\n✅ Allowed" if allowed else "\n\n❌ Denied"),
+                    place["chat_id"],
                 )
                 note(home, "info", "permission answered", project=key, decision=decided)
                 answer: dict[str, Any] = (
@@ -1270,12 +1542,17 @@ def handle_permission(
                     api,
                     message_id,
                     card + "\n\n⌛ Request expired: the terminal will ask as usual",
+                    place["chat_id"],
                 )
                 note(home, "info", "permission expired", project=key)
                 return None
             if person_is_here(config):
                 _edit(
-                    config, api, message_id, card + "\n\n↩️ You are back: answer it in the terminal"
+                    config,
+                    api,
+                    message_id,
+                    card + "\n\n↩️ You are back: answer it in the terminal",
+                    place["chat_id"],
                 )
                 note(home, "info", "permission handed back to the terminal", project=key)
                 return None
@@ -1294,7 +1571,7 @@ def _acknowledge(
     """Show the person their message reached Claude: 👀 (seen) becomes 👌 on their own message, no text. Then show
     that Claude is working: "typing" until the next hook run for this project ends it."""
     for item in items:
-        _react(config, api, item.get("id"), "👌")
+        _react(config, api, item.get("id"), "👌", item.get("chat"))
     start_typing(home, key)
 
 
@@ -1335,6 +1612,7 @@ def typing_loop(
     started = time.time()
     deadline = started + limit
     progress_id: int | None = None
+    progress_chat = config.chat_id
     shown, last_edit = "", 0.0
     try:
         while time.time() < deadline:
@@ -1350,10 +1628,11 @@ def typing_loop(
             if is_paused(home):
                 break
             if not person_is_here(config):
+                place = destination(config, home, api, key)
                 with contextlib.suppress(KeelError):
                     api.call(
                         "sendChatAction",
-                        {"chat_id": config.chat_id, "action": "typing"},
+                        {**place, "action": "typing"},
                         timeout=API_TIMEOUT,
                     )
                 if config.progress and began - last_edit >= PROGRESS_EVERY:
@@ -1361,22 +1640,23 @@ def typing_loop(
                     text = _progress_text(home, key, started)
                     with contextlib.suppress(KeelError):
                         if progress_id is None:
-                            sent = api.call(
+                            sent = _post(
+                                config,
+                                home,
+                                api,
+                                key,
                                 "sendMessage",
-                                {
-                                    "chat_id": config.chat_id,
-                                    "text": text,
-                                    "disable_notification": True,
-                                },
-                                timeout=API_TIMEOUT,
+                                {"text": text, "disable_notification": True},
+                                place,
                             )
                             progress_id = sent.get("message_id") if isinstance(sent, dict) else None
+                            progress_chat = place["chat_id"]
                             shown = text
                         elif text != shown:
                             api.call(
                                 "editMessageText",
                                 {
-                                    "chat_id": config.chat_id,
+                                    "chat_id": progress_chat,
                                     "message_id": progress_id,
                                     "text": text,
                                 },
@@ -1392,7 +1672,7 @@ def typing_loop(
             with contextlib.suppress(KeelError):
                 api.call(
                     "deleteMessage",
-                    {"chat_id": config.chat_id, "message_id": progress_id},
+                    {"chat_id": progress_chat, "message_id": progress_id},
                     timeout=API_TIMEOUT,
                 )
     stop_typing(home, key)
@@ -1419,7 +1699,7 @@ def deliver_midturn(payload: dict[str, Any], home: Path) -> dict[str, Any] | Non
         return None
     api = open_api(config, home)
     for item in items:
-        _react(config, api, item.get("id"), "👌")
+        _react(config, api, item.get("id"), "👌", item.get("chat"))
     note(home, "info", "message handed over mid-turn", project=key, messages=len(items))
     said = "\n\n".join(i["text"] for i in items)
     return {

@@ -88,18 +88,33 @@ class FakeTelegram:
         self.replies: dict[str, tuple[int, dict[str, Any]]] = {}
         self.updates: list[dict[str, Any]] = []  # what getUpdates hands out, by update_id
         self.next_message_id = 100
+        self.next_thread = 500
+        self.fail_once: dict[
+            str, tuple[int, dict[str, Any]]
+        ] = {}  # a method's next call fails, then works again
 
     def say(
-        self, text: str, *, chat: int = 42, reply_to: int | None = None, at: float | None = None
+        self,
+        text: str,
+        *,
+        chat: int = 42,
+        reply_to: int | None = None,
+        at: float | None = None,
+        sender: int | None = None,
+        thread: int | None = None,
     ) -> None:
-        """A message from a person to the bot, as it would arrive."""
+        """A message from a person to the bot, as it would arrive. A negative `chat` is a group (supergroup)."""
         number = len(self.updates) + 1
         message: dict[str, Any] = {
             "message_id": 1000 + number,
-            "chat": {"id": chat, "type": "private"},
+            "chat": {"id": chat, "type": "supergroup" if chat < 0 else "private"},
             "text": text,
             "date": int(time.time() if at is None else at),
         }
+        if chat < 0 or sender is not None:
+            message["from"] = {"id": 42 if sender is None else sender}
+        if thread is not None:
+            message["message_thread_id"] = thread
         if reply_to is not None:
             message["reply_to_message"] = {"message_id": reply_to}
         self.updates.append({"update_id": number, "message": message})
@@ -125,6 +140,16 @@ class FakeTelegram:
     def reply(self, method: str, status: int, document: dict[str, Any]) -> None:
         self.replies[method] = (status, document)
 
+    def make_group_ready(self) -> None:
+        """A forum group where the bot is an admin who may manage topics."""
+        self.reply("getChat", 200, {"ok": True, "result": {"is_forum": True}})
+        self.reply("getMe", 200, {"ok": True, "result": {"id": 7, "username": "keel_test_bot"}})
+        self.reply(
+            "getChatMember",
+            200,
+            {"ok": True, "result": {"status": "administrator", "can_manage_topics": True}},
+        )
+
 
 def start_fake_telegram() -> tuple[FakeTelegram, str, Callable[[], None]]:
     """Start the fake on a free local port. Returns it, its base address and a function that stops it."""
@@ -136,7 +161,15 @@ def start_fake_telegram() -> tuple[FakeTelegram, str, Callable[[], None]]:
             method = self.path.rsplit("/", 1)[-1]
             state.calls.append((method, json.loads(body or b"{}")))
             payload = state.calls[-1][1]
-            if method == "getUpdates" and method not in state.replies:
+            if method in state.fail_once:
+                status, document = state.fail_once.pop(method)
+            elif method == "createForumTopic" and method not in state.replies:
+                state.next_thread += 1
+                status, document = (
+                    200,
+                    {"ok": True, "result": {"message_thread_id": state.next_thread}},
+                )
+            elif method == "getUpdates" and method not in state.replies:
                 start = int(payload.get("offset", 0))
                 found = [u for u in state.updates if u["update_id"] >= start]
                 status, document = 200, {"ok": True, "result": found}

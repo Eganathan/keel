@@ -1040,7 +1040,7 @@ async function pageExtensions() {
   const telegram = !t.installed
     ? UI.card({ html: `<p>Telegram is not set up on this machine. It needs your bot's token, which only you should type, so it is done in a terminal:</p><pre class="code">keel setup --guided</pre><p class="muted">One setup serves every project.</p>` })
     : UI.card({ html: `<div class="row"><strong>Telegram</strong> ${UI.pill(t.paused ? "paused" : "on", t.paused ? "warn" : "ok")}<span class="spacer"></span>${UI.button(t.paused ? "Resume" : "Pause", { "data-pause": t.paused ? "0" : "1" })}</div>
-      <p class="muted">Chat ${esc(String(t.chat_id))}${t.muted ? ` · quiet in ${t.muted} project${t.muted === 1 ? "" : "s"}` : ""}. Pings you when Claude finishes and takes your reply into the session.</p>
+      <p class="muted">Chat ${esc(String(t.chat_id))}${t.muted ? ` · quiet in ${t.muted} project${t.muted === 1 ? "" : "s"}` : ""}. Pings you when Claude finishes and takes your reply into the session. ${t.group_linked ? "Each project posts in its own topic of your linked group." : "One chat for every project; <code>keel extensions link telegram</code> gives each project its own topic."}</p>
       ${SWITCHES.map(switchRow).join("")}
       <div class="row"><label>Ping contains <select data-choice="detail"><option value="status" ${t.detail === "status" ? "selected" : ""}>status only</option><option value="full" ${t.detail === "full" ? "selected" : ""}>its last reply too</option></select></label>
       <label>Wait for a reply (minutes) <input type="number" min="0" max="240" value="${t.listen_minutes}" data-number="listen_minutes" style="width:5em"></label>

@@ -164,6 +164,10 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 - **One poller per bot:** a bot's messages can only be read by one program at a time, so switch off any other Telegram listener that
   uses the same bot (or give Keel its own bot).
 
+## A topic for each project in Telegram
+
+One chat for every project gets messy. Make a Telegram group, turn on Topics in its settings, add your bot to it as an admin with the Manage topics permission, then run `keel extensions link telegram` and send the code it prints (`/link 123456`) in the group. After that each project posts in its own topic, and what you type in a topic goes to that project, with no @name. Only your own messages count in the group. `keel extensions unlink telegram` goes back to the private chat.
+
 ## Finding the right tool, and permissions
 
 - **`find_tool`:** not sure which tool does something? An agent says the task in plain words ("confirm that work is live", "save a script I keep repeating") and gets the best three to five tools and saved actions, with their arguments. It searches only what the server offers, so a read-only server never suggests a write tool, and it reads nothing off the machine.

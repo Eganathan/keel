@@ -84,6 +84,22 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         one = sub.add_parser(name, parents=parents, help=text)
         one.add_argument("name", choices=sorted(BUILT_IN))
         one.add_argument("--here", action="store_true", required=True, help="this project's folder")
+    link = sub.add_parser(
+        "link",
+        parents=parents,
+        help="one topic per project: link a Telegram group with Topics turned on, with a one-time code",
+        description="Gives each project its own topic in a group, so the history of each stays apart and a reply in a topic "
+        "goes to that project without any @name. Make a group, turn Topics on, add your bot as an admin with Manage "
+        "topics, then send the code this prints (/link 123456) in the group. Only your own message counts.",
+    )
+    link.add_argument("name", choices=sorted(BUILT_IN))
+    link.add_argument(
+        "--wait-seconds", type=int, default=notify.LINK_SECONDS, help=argparse.SUPPRESS
+    )
+    unlink = sub.add_parser(
+        "unlink", parents=parents, help="go back to one private chat (the topics stay in the group)"
+    )
+    unlink.add_argument("name", choices=sorted(BUILT_IN))
     other = sub.add_parser(
         "disable-others",
         parents=parents,
@@ -438,6 +454,12 @@ def _status(home: Path) -> int:
             print("  some are missing: run keel extensions add telegram again")
     else:
         print(f"Claude Code hooks: NOT installed in {path}: run keel extensions add telegram")
+    if config.group_id:
+        print(
+            "project topics: each project posts in its own topic of the linked group (keel extensions unlink telegram to stop)"
+        )
+    else:
+        print("one chat for every project (for a topic each: keel extensions link telegram)")
     always_now = notify.effective_listen_when(config) == "always"
     when = (
         "after every stop (testing mode, until "
@@ -597,6 +619,54 @@ def _disable_others() -> int:
     return 0
 
 
+def _link(args: argparse.Namespace, home: Path) -> int:
+    config = notify.load_config(home)
+    if config is None:
+        print("telegram: not set up. Run: keel extensions add telegram", file=sys.stderr)
+        return 1
+    api = notify.open_api(config, home)
+    try:
+        bot = "@" + str((api.call("getMe", {}) or {}).get("username", "your bot"))
+    except KeelError:
+        bot = "your bot"
+    code = notify.start_link(home)
+    if config.group_id:
+        print(
+            "a group is linked already: this replaces it, and each project gets a topic in the new one"
+        )
+    print("To give each project its own topic:")
+    print("  1. In Telegram make a group (or pick one) and turn on Topics in its settings.")
+    print(f"  2. Add {bot} to it and make it an admin with the Manage topics permission.")
+    print("  3. In that group, send this message (only your own message counts):")
+    print(f"       /link {code}")
+    print(f"The code works once, for {notify.LINK_SECONDS // 60} minutes. Waiting for it...")
+    deadline = time.time() + args.wait_seconds
+    while time.time() < deadline and notify.link_pending(home):
+        notify.poll_once(config, home, timeout=3, api=api)
+        if notify.link_pending(home):
+            time.sleep(1)
+    linked = notify.load_config(home)
+    if linked is not None and linked.group_id and not notify.link_exists(home):  # spent: it worked
+        print("linked: each project posts in its own topic of that group.")
+        return 0
+    print(
+        "not linked: no matching code arrived in time. Run it again for a new code.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _unlink(home: Path) -> int:
+    config = notify.load_config(home)
+    if config is None or not config.group_id:
+        print("no group is linked")
+        return 0
+    config.group_id = ""
+    notify.save_config(home, config)
+    print("unlinked: messages go to your private chat again (the topics stay in the group)")
+    return 0
+
+
 def _set(args: argparse.Namespace, home: Path) -> int:
     config = notify.load_config(home)
     if config is None:
@@ -687,6 +757,10 @@ def run(args: argparse.Namespace) -> int:
             return _add(args, home)
         if command == "status":
             return _status(home)
+        if command == "link":
+            return _link(args, home)
+        if command == "unlink":
+            return _unlink(home)
         if command == "disable-others":
             return _disable_others()
         if command == "set":

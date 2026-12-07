@@ -60,7 +60,9 @@ def run(
     out("Keel setup, one sitting. Nothing is changed without a yes.\n")
 
     if telegram_on():
-        out("Telegram: already set up for this machine.")
+        out(
+            "Telegram: already set up for this machine. (A topic for each project: keel extensions link telegram)"
+        )
     elif telegram_declined():
         out("Telegram: skipped (you said never). To set it up later: keel extensions add telegram")
     else:

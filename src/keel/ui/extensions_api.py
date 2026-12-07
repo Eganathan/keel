@@ -36,6 +36,7 @@ def api_extensions(_state: Any, _q: Query, _b: Any) -> dict[str, Any]:
             "progress": config.progress,
             "awake_minutes": config.awake_minutes,
             "muted": len(config.muted),
+            "group_linked": bool(config.group_id),
         }
     return {"telegram": telegram, "registries": registries.listing()}
 
