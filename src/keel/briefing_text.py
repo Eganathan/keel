@@ -212,7 +212,7 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
         if hidden > 0:  # the rest are one line, not a list every session
             block.lines.append(
                 _Line(
-                    f"  and {hidden} more stale docs: ask to refresh them, or list_items on docs",
+                    f"  and {hidden} more stale docs: keel docs lists them (--prompt gives the instruction to refresh them)",
                     attention,
                 )
             )

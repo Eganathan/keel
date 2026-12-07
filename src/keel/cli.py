@@ -18,6 +18,7 @@ from typing import Any
 from keel import (
     __version__,
     actions_cli,
+    docs_cli,
     extensions_cli,
     feedback,
     log_cli,
@@ -756,6 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
     modes_cli.register(commands, [common, readable])
     actions_cli.register(commands, [common, readable])
     extensions_cli.register(commands, [common, readable])
+    docs_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
 
     ui = commands.add_parser(
@@ -1712,6 +1714,14 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
         f"doctor: {report.errors} errors, {report.warnings} warnings"
         + ("" if report.ok else " (run keel doctor)")
     )
+    try:
+        from keel.docs_cli import gather
+
+        missing, stale = gather(Workspace.open(root))
+        if missing or stale:
+            print(f"docs: {len(missing)} missing, {len(stale)} stale (keel docs lists them)")
+    except KeelError:
+        pass  # a workspace the docs check cannot read is the doctor's to report
     if args.dry_run:
         print("dry run: nothing was written")
     return 0 if report.ok else 1
@@ -2081,6 +2091,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "actions": _cmd_actions,
     "extensions": lambda args: extensions_cli.run(args),
     "hook": lambda args: extensions_cli.run_hook(args),
+    "docs": lambda args: docs_cli.run(args, _resolve_workspace(args.workspace)),
     "log": lambda args: log_cli.run(
         args, log_cli.workspace_or_none(lambda: _workspace_folder(args.workspace))
     ),
