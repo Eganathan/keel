@@ -1191,3 +1191,57 @@ def test_no_caffeinate_means_waiting_works_all_the_same(
     assert notify.hold_awake(30) is None
     use_config(home, listen_minutes=5, awake_minutes=10)
     assert quick(home, stop(project(tmp_path, "hub")), minutes=0.03) is None
+
+
+# -- readable in the terminal, and short names on the phone -----------------------------------------------------------------
+
+
+def test_a_reply_handed_to_claude_also_shows_a_plain_line_in_the_terminal(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    fake[0].say("Push", reply_to=101)
+    out = quick(home, stop(project(tmp_path, "hub")), minutes=0.2)
+    assert out is not None and out["decision"] == "block"
+    assert (
+        out["systemMessage"].startswith("📲")
+        and "hub" in out["systemMessage"]
+        and "Push" in out["systemMessage"]
+    )
+
+
+def test_a_short_unique_name_addresses_a_project(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "ek-commandcenter")))
+    quick(home, stop(project(tmp_path, "keel")))
+    fake[0].say("@ek check the tools site")
+    fake[0].say("@kee and this one")
+    poll(home)
+    assert notify.take_inbox(home, "ek-commandcenter") == ["check the tools site"]
+    assert notify.take_inbox(home, "keel") == ["and this one"]
+
+
+def test_an_ambiguous_short_name_asks_instead_of_guessing(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "keel")))
+    quick(home, stop(project(tmp_path, "keel-site")))
+    fake[0].say("@kee do it")
+    poll(home)
+    asked = fake[0].sent()[-1]["text"]
+    assert "@keel" in asked and "@keel-site" in asked and "more than one" in asked
+    assert notify.take_inbox(home, "keel") == [] and notify.take_inbox(home, "keel-site") == []
+
+
+def test_projects_lists_the_names_keel_knows_and_what_each_is_doing(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path
+) -> None:
+    quick(home, stop(project(tmp_path, "hub")), minutes=0)
+    notify.typing_file(home, "hub").parent.mkdir(parents=True, exist_ok=True)
+    notify.typing_file(home, "hub").write_text("1\n")
+    quick(home, stop(project(tmp_path, "docs")))
+    notify.typing_file(home, "hub").write_text("1\n")  # hub is working again
+    fake[0].say("/projects", reply_to=101)
+    poll(home)
+    answer = fake[0].sent()[-1]["text"]
+    assert "@hub" in answer and "working" in answer and "@docs" in answer

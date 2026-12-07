@@ -21,7 +21,9 @@ LOCAL = {
     "help": "what you can send from here",
     "status": "this machine and the waiting sessions",
     "todos": "the next five open todos of the project",
-    "keep": "listen for another full window",
+    "keep": "listen for another full window (and hold the Mac awake again)",
+    "projects": "the project names Keel knows (use @name to address one)",
+    "stop": "halt the project that is working, at its next step",
 }
 PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3, "high": 1, "medium": 2, "low": 3}
 _COMMAND = re.compile(r"^/([A-Za-z][A-Za-z0-9_-]{0,40})(?:@\w+)?(?:\s+(.*))?$", re.S)

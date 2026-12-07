@@ -7,6 +7,7 @@ inside the project's folder (so a doc under `android/` belongs to the android pr
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -84,9 +85,21 @@ def project_ids(workspace: Workspace) -> list[str]:
     return ids + [pid for pid in folder_projects(workspace) if pid not in ids]
 
 
+SELF_NAMES = (
+    "workspace",
+    "hub",
+)  # reserved: "this item is about the workspace itself, not one project"
+
+
+def workspace_names(workspace: Workspace) -> set[str]:
+    """The names that mean the workspace itself: the reserved words, its own name and its folder's name."""
+    own = {str(workspace.config.get("name", "")), project_dir(workspace).name}
+    return {*SELF_NAMES, *(re.sub(r"[^a-z0-9]+", "-", n.lower()).strip("-") for n in own if n)}
+
+
 def check_project(workspace: Workspace, project: str) -> None:
     known = project_ids(workspace)
-    if project not in known:
+    if project not in known and project not in workspace_names(workspace):
         if project in folder_candidates(workspace):
             raise NotFoundError(
                 f"project {project} is a folder that is not tracked yet; "
@@ -98,7 +111,7 @@ def check_project(workspace: Workspace, project: str) -> None:
 
 def project_problems(workspace: Workspace) -> list[str]:
     """Items that name a project which is not tracked, one line per project, each ending with the fix."""
-    known = set(project_ids(workspace))
+    known = set(project_ids(workspace)) | workspace_names(workspace)
     suggested = folder_candidates(workspace)
     count: dict[str, int] = {}
     for collection in workspace.list_collections(skip_invalid=True):

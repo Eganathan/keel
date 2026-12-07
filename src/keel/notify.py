@@ -545,9 +545,21 @@ def _target(
         return sent[str(replied)], text, "reply"
     named = re.match(r"^@([A-Za-z0-9._-]+)\s+(.*)$", text, re.S)
     if named:
-        key = slug(named.group(1))
-        if key in _known_projects(home):
-            return key, named.group(2).strip(), "named"
+        wanted = slug(named.group(1))
+        known = _known_projects(home)
+        matches = [wanted] if wanted in known else sorted(k for k in known if k.startswith(wanted))
+        if len(matches) == 1:  # the whole name, or a short one that only one project starts with
+            return matches[0], named.group(2).strip(), "named"
+        if len(matches) > 1:
+            names = ", ".join(f"@{m}" for m in matches)
+            send(
+                config,
+                home,
+                None,
+                f"@{named.group(1)} matches more than one project ({names}). Use the full name.",
+                api,
+            )
+            return None, text, "asked"
         return None, text, ""  # an @name Keel does not know belongs to something else
     waiting = waiting_projects(home)
     if len(waiting) == 1:
@@ -599,6 +611,15 @@ def _command(
             api,
             commands.status_text(key, idle_seconds(), waiting_projects(home), is_paused(home)),
         )
+    elif name == "projects":
+        working = set(active_projects(home))
+        waiting = set(waiting_projects(home))
+        lines = [
+            f"@{p}"
+            + (" · working" if p in working else " · waiting for you" if p in waiting else "")
+            for p in sorted(_known_projects(home))
+        ]
+        _reply(config, home, api, "Projects Keel knows:\n" + "\n".join(lines or ["none yet"]))
     elif name == "keep":
         if key in waiting_projects(home):
             post_control(home, key, "keep")
@@ -1062,7 +1083,9 @@ def send_rich(
 
 def _block(texts: list[str], key: str) -> dict[str, Any]:
     said = "\n\n".join(texts)
+    shown = " ".join(said.split())
     return {
+        "systemMessage": f"📲 Telegram reply for {key}: {shown[:120]}{'…' if len(shown) > 120 else ''}",
         "decision": "block",
         "reason": f"The user replied from Telegram (project {key}). Treat this as their next instruction:\n\n{said}",
     }
