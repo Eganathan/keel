@@ -24,7 +24,8 @@ INSTRUCTIONS = (
     "Keel is a project workspace: collections of items (todos, root-cause analyses, releases, links, "
     "accounts, docs and more), search, and workflows. Call get_context first to see what exists. "
     "Secret values are never returned: secret fields show as masked and are stored only as references. "
-    "Change an item's state only with move_item."
+    "Change an item's state only with move_item. Not sure which tool does something? Call find_tool with the task in "
+    "plain words."
 )
 
 

@@ -1,0 +1,30 @@
+{
+  "name": "find_tool",
+  "description": "Not sure which Keel tool does something? Say the task in plain words and get the best three to five tools (and the workspace's saved actions) with what each does and its arguments. Use it before guessing, and when the tool list is long. Searches only what this server offers.",
+  "tier": "read",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 200,
+        "description": "The task in plain words, for example: confirm that work is live."
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10,
+        "description": "How many matches to return. Default 5."
+      }
+    },
+    "required": ["query"]
+  }
+}

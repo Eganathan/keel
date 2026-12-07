@@ -15,6 +15,7 @@ from keel.store import Workspace
 from keel.tools import Toolbox
 
 READ_TOOLS = {
+    "find_tool",
     "list_actions",
     "get_context",
     "get_schema",

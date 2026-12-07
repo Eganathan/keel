@@ -25,7 +25,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import actions, feedback, logbook, modes
+from keel import actions, feedback, logbook, modes, toolsearch
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -754,6 +754,51 @@ class Toolbox:
                 else "done: tell the user in one line per item"
             ),
         }
+
+    def _tool_find_tool(self, args: dict[str, Any]) -> dict[str, Any]:
+        docs = [toolsearch.from_spec(t) for t in self.tools() if t.name != "find_tool"]
+        for row in actions.listing(self.workspace.root):
+            if row.action is None:
+                continue
+            ready = row.status == "approved"
+            docs.append(
+                toolsearch.Doc(
+                    kind="action",
+                    name=row.id,
+                    summary=toolsearch.first_sentence(row.action.description),
+                    tier=row.action.tier,
+                    arguments=row.action.args,
+                    how=f'run_action {{"id": "{row.id}"}}'
+                    if ready
+                    else f"ask the user to approve it first: keel actions approve {row.id}",
+                    status="approved" if ready else "waiting for approval",
+                    description=f"{row.action.title}. {row.action.description}",
+                )
+            )
+        found = toolsearch.search(args["query"], docs, int(args.get("limit", 5)))
+        results = []
+        for d in found:
+            entry: dict[str, Any] = {
+                "kind": d.kind,
+                "name": d.name,
+                "summary": d.summary,
+                "tier": d.tier,
+            }
+            if d.arguments:
+                entry["arguments"] = list(d.arguments)
+            if d.required:
+                entry["required"] = list(d.required)
+            if d.how:
+                entry["how"] = d.how
+            if d.status:
+                entry["status"] = d.status
+            results.append(entry)
+        out: dict[str, Any] = {"results": results}
+        if not results:
+            out["tip"] = (
+                "nothing matched: try other words, or read keel agent-guide (get_schema) for what Keel can do"
+            )
+        return out
 
     def _tool_list_actions(self, _: dict[str, Any]) -> dict[str, Any]:
         rows = actions.listing(self.workspace.root)
