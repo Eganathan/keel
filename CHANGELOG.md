@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **Messages reach Claude while it works, and `/stop` halts it** (#58): a small background poller runs for a project while Claude works (started when you submit a prompt, or when a Telegram reply continues the session; ended by the next stop). It receives your messages at once and puts 👀 on them, shows "typing" while you are away, and a very quick hook after each tool call (about 100 ms when nothing is waiting, not the 270 ms of the full command, because it loads only the standard library) hands a waiting message to Claude as your own words, marked 👌. `/stop` in the chat halts the one project that is working at its next step. `keel extensions set telegram --midturn on|off` turns it on (setup installs it) and `keel extensions status` says whether its hooks are in place. Also fixed: a setting saved as `false` is now remembered (it was dropped, so switching a default-on setting off was forgotten).
 - **A plain Telegram message goes to the project you were looking at**: a message with no reply and no `@project` used to go to whichever session stopped and read it first (the last project that pinged *at that moment*). It now goes to the project that pinged last *before you wrote it*, within thirty minutes, using the message's own time, so a session that stops a moment later no longer collects messages meant for another.
 
 ## [0.1.0a5] - 2026-12-07

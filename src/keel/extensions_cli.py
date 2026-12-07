@@ -116,6 +116,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         help="on: ask Allow / Deny on Telegram for permission prompts while you are away (never allows on its own)",
     )
     change.add_argument(
+        "--midturn",
+        choices=["on", "off"],
+        help="on (default): a message sent while Claude works reaches it between tool calls, and /stop halts it",
+    )
+    change.add_argument(
         "--away-seconds", type=int, help="no keyboard for this long counts as away (default 90)"
     )
     sub.add_parser(
@@ -353,7 +358,12 @@ def _install(config: notify.Config) -> int:
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
     try:
         text = notify.install_hooks(
-            existing, keel_command(), config.listen_minutes, permissions=config.permissions
+            existing,
+            keel_command(),
+            config.listen_minutes,
+            permissions=config.permissions,
+            midturn=config.midturn,
+            python=sys.executable,
         )
     except ValueError as error:
         print(f"Claude Code settings not changed: {error}", file=sys.stderr)
@@ -399,7 +409,7 @@ def _hook_events(settings_text: str) -> tuple[list[str], list[str]]:
                     ours.append(event)
                 elif "telegram" in command.lower():
                     others.append(_script_name(command))
-    return [e for e in notify.HANDLED if e in ours], sorted(set(others))
+    return [e for e in (*notify.HANDLED, *notify.MIDTURN_EVENTS) if e in ours], sorted(set(others))
 
 
 def _status(home: Path) -> int:
@@ -458,6 +468,20 @@ def _status(home: Path) -> int:
     else:
         print(
             "permission prompts: stay in the terminal (turn on: keel extensions set telegram --permissions on)"
+        )
+    midturn_events = {"UserPromptSubmit", "PostToolUse"}
+    if config.midturn:
+        print(
+            "while Claude works: messages you send reach it between tool calls, with 👀 at once; /stop halts it"
+            + (
+                ""
+                if midturn_events <= set(events)
+                else "; the hooks are MISSING: keel extensions set telegram --midturn on"
+            )
+        )
+    else:
+        print(
+            "while Claude works: messages wait for its next stop (turn on: keel extensions set telegram --midturn on)"
         )
     here = str(Path.cwd().resolve())
     print(f"this project ({Path.cwd().name}): {'muted' if here in config.muted else 'on'}")
@@ -567,6 +591,7 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             "detail": args.detail,
             "away_seconds": args.away_seconds,
             "permissions": None if args.permissions is None else args.permissions == "on",
+            "midturn": None if args.midturn is None else args.midturn == "on",
         }.items()
         if v is not None
     }
@@ -599,13 +624,17 @@ def _set(args: argparse.Namespace, home: Path) -> int:
     notify.save_config(home, config)
     print("changed: " + ", ".join(f"{k} = {getattr(config, k)}" for k in changes))
     path = notify.claude_settings_path()
-    if ("listen_minutes" in changes or "permissions" in changes) and path.is_file():
+    if (
+        "listen_minutes" in changes or "permissions" in changes or "midturn" in changes
+    ) and path.is_file():
         existing = path.read_text(encoding="utf-8")
         text = notify.install_hooks(
             notify.remove_hooks(existing),
             keel_command(),
             config.listen_minutes,
             permissions=config.permissions,
+            midturn=config.midturn,
+            python=sys.executable,
         )
         path.with_name(path.name + ".keel-backup").write_text(existing, encoding="utf-8")
         path.write_text(text, encoding="utf-8")

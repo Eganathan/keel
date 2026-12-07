@@ -40,6 +40,13 @@ from keel import logbook, notify_format
 from keel.connector_checks import _telegram_problem
 from keel.connectors import SendError, _check_url, split_text, tls_context
 from keel.errors import KeelError, ValidationError
+from keel.projectkey import (
+    project_of as project_of,
+)  # re-exported: callers and tests use them from here
+from keel.projectkey import slug as slug
+from keel.projectkey import start_companion, stop_companion
+from keel.projectkey import typing_file as typing_file
+from keel.projectkey import user_dir as user_dir
 from keel.secrets import SecretRef, resolve
 
 try:  # one poller at a time; without fcntl (Windows) the sessions simply do not share polling
@@ -77,12 +84,6 @@ API_TIMEOUT = 8  # a ping must not hold Claude up
 TEMP_ROOTS = [Path(tempfile.gettempdir()), Path("/tmp"), Path("/private/tmp")]
 
 
-def user_dir() -> Path:
-    """The machine-wide Keel folder: `$KEEL_HOME`, or `~/.config/keel`."""
-    configured = os.environ.get("KEEL_HOME")
-    return Path(configured) if configured else Path.home() / ".config" / "keel"
-
-
 def claude_settings_path() -> Path:
     """The user's own Claude Code settings file (`$KEEL_CLAUDE_SETTINGS` overrides it, for tests)."""
     configured = os.environ.get("KEEL_CLAUDE_SETTINGS")
@@ -108,6 +109,9 @@ class Config:
         0.0  # "always" is for testing at the desk: it counts only until this time (epoch seconds)
     )
     permissions: bool = False  # ask Allow / Deny on Telegram for permission prompts while away
+    midturn: bool = (
+        True  # receive messages while Claude is working and hand them over between tool calls
+    )
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> None:
@@ -150,8 +154,8 @@ def save_config(home: Path, config: Config) -> None:
     document = {
         k: v
         for k, v in asdict(config).items()
-        if not (v is None or v is False or (isinstance(v, list) and not v))
-    }  # zero is a value (listen_minutes 0 means do not wait); only "unset" things are left out
+        if not (v is None or (isinstance(v, list) and not v))
+    }  # every value is written, so a later change of a default never changes someone's saved setting
     _write(home / CONFIG, json.dumps(document, indent=2) + "\n")
 
 
@@ -336,19 +340,6 @@ def open_api(config: Config, home: Path | None = None) -> Api:
                 f"the token file {path.name} is missing: run keel extensions add telegram again"
             ) from None
     return Api(config, clean_token(resolve(SecretRef.parse(config.token_ref))))
-
-
-def slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "project"
-
-
-def project_of(cwd: str) -> str:
-    """The project's name: the folder that holds its `.keel` (looking upward), else the folder itself."""
-    start = Path(cwd).resolve()
-    for folder in (start, *start.parents):
-        if (folder / ".keel" / "keel.config.json").is_file():
-            return folder.name
-    return start.name
 
 
 def branch_of(cwd: str) -> str | None:
@@ -668,6 +659,33 @@ def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> bool:
     return True
 
 
+def active_projects(home: Path) -> list[str]:
+    """The projects with a poller running: the ones whose Claude is working right now."""
+    folder = _state(home, "typing")
+    return sorted(p.stem for p in folder.glob("*.pid")) if folder.is_dir() else []
+
+
+def _stop_command(config: Config, home: Path, api: Api, mid: int | None) -> bool:
+    """/stop halts the one project that is working. Keel answers only when something of its own is working: with
+    nothing running, the word may be meant for another tool, so it is left alone."""
+    working = active_projects(home)
+    if not working:
+        return False
+    if len(working) > 1:
+        names = ", ".join(f"@{w}" for w in working)
+        _reply(
+            config,
+            home,
+            api,
+            f"Several are working ({names}). Reply with /stop to the one to stop.",
+        )
+        return True
+    post_control(home, working[0], "stop")
+    _react(config, api, mid, "👀")
+    _reply(config, home, api, f"🛑 Stopping {working[0]} at its next step.")
+    return True
+
+
 def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> bool:
     """Handle an update if it is Keel's and say so. A message that is not Keel's (another chat, another tool's
     command, nobody expecting it) is left alone and returns False, so it is not confirmed away from its owner."""
@@ -683,6 +701,8 @@ def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> bool
     mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
     if not text:
         return False
+    if re.fullmatch(r"/stop(@\w+)?", text.strip(), re.I):
+        return _stop_command(config, home, api, mid)
     written = message.get("date")
     key, text, how = _target(
         config,
@@ -1177,34 +1197,21 @@ def _acknowledge(
     start_typing(home, key)
 
 
-def typing_file(home: Path, key: str) -> Path:
-    return _state(home, "typing", f"{key}.pid")
-
-
 def start_typing(home: Path, key: str) -> None:
-    """Start the small background loop that keeps the chat's "typing" indicator on while Claude works. Best effort."""
-    stop_typing(home, key)
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        process = subprocess.Popen(  # noqa: S603 - our own module, fixed arguments
-            [sys.executable, "-m", "keel", "hook", "typing"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env={**os.environ, "KEEL_HOME": str(home), "KEEL_TYPING_KEY": key},
-        )
-        _write(typing_file(home, key), f"{process.pid}\n")
+    """Start the small background poller for the project: typing while Claude works, and it receives messages."""
+    start_companion(home, key)
 
 
 def stop_typing(home: Path, key: str) -> None:
-    """Ask a running typing loop to end (it checks its own file on every tick)."""
-    typing_file(home, key).unlink(missing_ok=True)
+    stop_companion(home, key)
 
 
 def typing_loop(
     home: Path, key: str, tick: float = TYPING_TICK, limit: float = TYPING_MAX_SECONDS
 ) -> None:
-    """Keep the typing indicator on until the project's file is removed (the next hook run) or the limit passes."""
+    """The background poller for one project, for as long as Claude works: show "typing" while the person is away,
+    and read Telegram so a message sent now is received (and marked 👀) at once and waits for the next tool call. It
+    ends when its file is removed (the next Stop), when Keel is paused, or at the limit."""
     config = load_config(home)
     if config is None:
         return
@@ -1212,26 +1219,71 @@ def typing_loop(
     mine = str(os.getpid())
     deadline = time.time() + limit
     while time.time() < deadline:
+        began = time.time()
         try:
             if typing_file(home, key).read_text().strip() != mine:
                 return  # stopped, or replaced by a newer loop
         except OSError:
             return
-        with contextlib.suppress(KeelError):
-            api.call(
-                "sendChatAction",
-                {"chat_id": config.chat_id, "action": "typing"},
-                timeout=API_TIMEOUT,
-            )
-        time.sleep(tick)
+        config = load_config(home) or config  # a setting changed while it ran takes effect at once
+        if is_paused(home):
+            break
+        if not person_is_here(config):
+            with contextlib.suppress(KeelError):
+                api.call(
+                    "sendChatAction",
+                    {"chat_id": config.chat_id, "action": "typing"},
+                    timeout=API_TIMEOUT,
+                )
+        if config.midturn:
+            with contextlib.suppress(KeelError):
+                poll_once(config, home, timeout=min(3, max(0, int(tick) - 1)), api=api)
+        time.sleep(max(0.02, tick - (time.time() - began)))
     stop_typing(home, key)
+
+
+def deliver_midturn(payload: dict[str, Any], home: Path) -> dict[str, Any] | None:
+    """After a tool call: a /stop from the phone halts Claude; a message that arrived while it works is added to what
+    Claude knows, as the person's own words, and marked 👌. Returns what Claude Code should read, or None."""
+    config = load_config(home)
+    cwd = str(payload.get("cwd") or os.getcwd())
+    if (
+        config is None
+        or not config.midturn
+        or is_paused(home)
+        or str(Path(cwd).resolve()) in config.muted
+    ):
+        return None
+    key = slug(project_of(cwd))
+    if "stop" in take_control(home, key):
+        note(home, "info", "stopped from the phone", project=key)
+        return {"continue": False, "stopReason": "Stopped from Telegram (/stop)"}
+    items = take_inbox_items(home, key)
+    if not items:
+        return None
+    api = open_api(config, home)
+    for item in items:
+        _react(config, api, item.get("id"), "👌")
+    note(home, "info", "message handed over mid-turn", project=key, messages=len(items))
+    said = "\n\n".join(i["text"] for i in items)
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": (
+                f"The user sent this from Telegram while you were working (project {key}). Treat it as their "
+                f"message to you now, and answer it in your next reply:\n\n{said}"
+            ),
+        }
+    }
 
 
 # -- Claude Code settings -------------------------------------------------------------------------------------------------
 
 
 def _is_ours(command: Any) -> bool:
-    return isinstance(command, str) and command.rstrip().endswith(" " + HOOK_MARK)
+    return isinstance(command, str) and (
+        command.rstrip().endswith(" " + HOOK_MARK) or command.rstrip().endswith(" " + FAST_MARK)
+    )
 
 
 def _settings(existing: str) -> dict[str, Any]:
@@ -1244,15 +1296,46 @@ def _settings(existing: str) -> dict[str, Any]:
     return settings
 
 
+FAST_MARK = "-m keel.hookfast"
+MIDTURN_EVENTS = ("UserPromptSubmit", "PostToolUse")
+
+
+def _drop_ours(hooks: dict[str, Any], event: str) -> None:
+    """Take Keel's own entries out of one event; the person's own stay."""
+    groups = hooks.get(event)
+    if not isinstance(groups, list):
+        return
+    kept = []
+    for group in groups:
+        if not isinstance(group, dict):
+            kept.append(group)
+            continue
+        inner = [
+            h
+            for h in group.get("hooks", [])
+            if not (isinstance(h, dict) and _is_ours(h.get("command")))
+        ]
+        if inner:
+            kept.append({**group, "hooks": inner})
+    if kept:
+        hooks[event] = kept
+    else:
+        del hooks[event]
+
+
 def install_hooks(
     existing: str,
     keel: str,
     listen_minutes: int,
     permissions: bool = False,
     prune: bool = False,
+    midturn: bool = False,
+    python: str | None = None,
 ) -> str:
-    """The Claude Code settings text with Keel's three notify hooks added once, beside the user's own. Anything it does
-    not understand is refused (ValueError), never overwritten."""
+    """The Claude Code settings text with Keel's notify hooks added once, beside the user's own: stop, notification
+    and failure; permission prompts when asked; and, for messages that arrive while Claude works, a prompt hook and a
+    hook after each tool call (a small quick module). With `prune`, an optional set that is off is taken out. Anything
+    it does not understand is refused (ValueError), never overwritten."""
     settings = _settings(existing)
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -1260,29 +1343,18 @@ def install_hooks(
             "settings.json has a hooks entry that is not an object; fix it by hand first"
         )
     command = f"{keel} {HOOK_MARK}"
-    if (
-        prune and not permissions
-    ):  # asked to turn the permission prompts off: take only Keel's entry away
-        groups = hooks.get("PermissionRequest")
-        if isinstance(groups, list):
-            kept = [
-                {
-                    **g,
-                    "hooks": [
-                        h
-                        for h in g.get("hooks", [])
-                        if not (isinstance(h, dict) and _is_ours(h.get("command")))
-                    ],
-                }
-                for g in groups
-                if isinstance(g, dict)
-            ]
-            kept = [g for g in kept if g["hooks"]]
-            if kept:
-                hooks["PermissionRequest"] = kept
-            else:
-                del hooks["PermissionRequest"]
-    for event in (*EVENTS, *(["PermissionRequest"] if permissions else [])):
+    fast = f"{python or sys.executable} {FAST_MARK}"
+    if prune and not midturn:
+        for event in MIDTURN_EVENTS:
+            _drop_ours(hooks, event)
+    if prune and not permissions:
+        _drop_ours(hooks, "PermissionRequest")
+    wanted = (
+        *EVENTS,
+        *(["PermissionRequest"] if permissions else []),
+        *(MIDTURN_EVENTS if midturn else ()),
+    )
+    for event in wanted:
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise ValueError(f"settings.json has a {event} entry that is not a list of groups")
@@ -1298,9 +1370,12 @@ def install_hooks(
             if event == "Stop"
             else PERMISSION_SECONDS + 30
             if event == "PermissionRequest"
+            else 10
+            if event in MIDTURN_EVENTS
             else 20
         )
-        groups.append({"hooks": [{"type": "command", "command": command, "timeout": timeout}]})
+        entry = fast if event in MIDTURN_EVENTS else command
+        groups.append({"hooks": [{"type": "command", "command": entry, "timeout": timeout}]})
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 

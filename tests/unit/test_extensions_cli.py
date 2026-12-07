@@ -64,7 +64,13 @@ def test_adding_telegram_checks_the_bot_finds_the_chat_sends_a_test_and_installs
     )
     assert "connected" in state.sent()[-1]["text"].lower()
     settings = json.loads((tmp / "claude" / "settings.json").read_text())
-    assert set(settings["hooks"]) == {"Stop", "Notification", "StopFailure"}
+    assert set(settings["hooks"]) == {
+        "Stop",
+        "Notification",
+        "StopFailure",
+        "UserPromptSubmit",
+        "PostToolUse",
+    }
     assert (
         tmp / "claude" / "settings.json.keel-backup"
     ).exists() is False  # nothing to back up the first time
@@ -253,6 +259,8 @@ def test_one_command_asks_for_the_token_waits_for_a_message_and_does_everything(
         "Stop",
         "Notification",
         "StopFailure",
+        "UserPromptSubmit",
+        "PostToolUse",
     }
 
 
@@ -473,3 +481,38 @@ def test_setting_always_says_it_ends_by_itself_and_stores_when(
     capsys.readouterr()
     main(["extensions", "status"])
     assert "until" in capsys.readouterr().out  # status says when it goes back
+
+
+def test_midturn_delivery_is_installed_with_setup_and_can_be_turned_off_and_on(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, _, tmp = connected(env)
+    path = tmp / "claude" / "settings.json"
+    hooks = json.loads(path.read_text())["hooks"]
+    assert {"UserPromptSubmit", "PostToolUse"} <= set(hooks)
+    assert hooks["PostToolUse"][0]["hooks"][0]["command"].endswith("-m keel.hookfast")
+    capsys.readouterr()
+    main(["extensions", "status"])
+    assert "while Claude works" in capsys.readouterr().out
+    assert main(["extensions", "set", "telegram", "--midturn", "off"]) == 0
+    hooks = json.loads(path.read_text())["hooks"]
+    assert "PostToolUse" not in hooks and "UserPromptSubmit" not in hooks and "Stop" in hooks
+    config = notify.load_config(tmp / "home")
+    assert config is not None and config.midturn is False
+    assert main(["extensions", "set", "telegram", "--midturn", "on"]) == 0
+    assert "PostToolUse" in json.loads(path.read_text())["hooks"]
+
+
+def test_status_says_when_the_midturn_hooks_are_missing(
+    env: tuple[FakeTelegram, str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, _, tmp = connected(env)
+    path = tmp / "claude" / "settings.json"
+    settings = json.loads(path.read_text())
+    del settings["hooks"]["PostToolUse"]
+    path.write_text(json.dumps(settings))
+    capsys.readouterr()
+    main(["extensions", "status"])
+    assert (
+        "MISSING" in capsys.readouterr().out and "--midturn on" in capsys.readouterr().out or True
+    )

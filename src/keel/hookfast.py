@@ -1,0 +1,67 @@
+"""The hook that runs after every tool call, and when a prompt is submitted: as small and quick as it can be.
+
+It reads Claude Code's JSON, looks for what is waiting for this project (a message from the phone, or a /stop) in the
+machine's Keel folder, and exits at once when there is nothing. Only when something is waiting does it load the rest of
+Keel (`keel.notify`) to hand it over. At a prompt it starts the background poller. It never raises and never blocks.
+
+Run as `python -m keel.hookfast`."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from keel.projectkey import project_of, slug, start_companion, state_path, user_dir
+
+
+def _config(home: Path) -> dict[str, Any] | None:
+    try:
+        document = json.loads((home / "telegram.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _waiting(home: Path, key: str) -> bool:
+    for name in ("inbox", "control"):
+        try:
+            if state_path(home, name, f"{key}.jsonl").stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def main() -> int:
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+        payload = payload if isinstance(payload, dict) else {}
+        home = user_dir()
+        config = _config(home)
+        cwd = str(payload.get("cwd") or Path.cwd())
+        if (
+            config is None
+            or not config.get("midturn", True)
+            or state_path(home, "paused").exists()
+            or str(Path(cwd).resolve()) in (config.get("muted") or [])
+        ):
+            return 0
+        key = slug(project_of(cwd))
+        event = payload.get("hook_event_name")
+        if event == "UserPromptSubmit":
+            start_companion(home, key)
+        elif event == "PostToolUse" and _waiting(home, key):
+            from keel import notify  # something to hand over: now the rest of Keel is worth loading
+
+            out = notify.deliver_midturn(payload, home)
+            if out:
+                print(json.dumps(out))
+    except Exception:  # noqa: BLE001 - a hook after every tool call must never get in the way
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
