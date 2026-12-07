@@ -1,6 +1,6 @@
 {
   "name": "confirm",
-  "description": "Confirm that work which sat in testing works for real: its changelog rows (status testing) become live, the todos they name move from testing to done, and a release in testing whose version matches moves to live. With nothing chosen it only lists what is waiting. Choose with `match` (a keyword in the title, description, todo or version), `version`, `project`, or `all` (say it outright to confirm everything). `dry_run` shows what would change. The result names the stale docs of the confirmed projects first: ask the user whether to refresh them. Ask the user which work is confirmed before calling this with a choice.",
+  "description": "Confirm that work which sat in testing works for real: its changelog rows go live, the todos they name move to done, and a matching release moves to live. Use it only when the user says it works. With nothing chosen it only lists what is waiting. Choose with `match`, `version`, `project` or `all` (say it outright); `dry_run` previews. The result names stale docs of the confirmed projects first: ask the user whether to refresh them.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -12,11 +12,31 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "match": { "type": "string", "minLength": 1, "maxLength": 100 },
-      "version": { "type": "string", "minLength": 1, "maxLength": 50 },
-      "project": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-      "all": { "type": "boolean" },
-      "dry_run": { "type": "boolean" }
+      "match": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "A keyword in the title, description, todo or version of what to confirm."
+      },
+      "version": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 50,
+        "description": "A release version such as 0.4.0; confirms the rows and release with that version."
+      },
+      "project": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "Confirm only this project's rows."
+      },
+      "all": {
+        "type": "boolean",
+        "description": "If true, confirm everything waiting. Say it outright; never assume it."
+      },
+      "dry_run": {
+        "type": "boolean",
+        "description": "If true, show what would change and change nothing."
+      }
     },
     "required": []
   }

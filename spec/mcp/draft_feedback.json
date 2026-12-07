@@ -15,19 +15,22 @@
       "title": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 120
+        "maxLength": 120,
+        "description": "A short title for the issue."
       },
       "body": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 8000
+        "maxLength": 8000,
+        "description": "What happened, what you expected and how to repeat it; no secrets or private names."
       },
       "label": {
         "enum": [
           "bug",
           "idea",
           "docs"
-        ]
+        ],
+        "description": "The kind of feedback: bug, idea or docs."
       }
     },
     "required": [

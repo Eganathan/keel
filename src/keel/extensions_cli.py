@@ -622,12 +622,21 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             file=sys.stderr,
         )
         return 1
+    for line in apply_changes(home, config, changes):
+        print(line)
+    return 0
+
+
+def apply_changes(home: Path, config: notify.Config, changes: dict[str, Any]) -> list[str]:
+    """Apply setting changes to the saved Telegram config (and the hook entries they affect). Shared by `keel extensions
+    set` and the Extensions page, so the two cannot disagree. Returns the lines to show the person."""
+    lines: list[str] = []
     if changes.get("listen_when") == "always":
         config.always_until = time.time() + notify.ALWAYS_SECONDS
-        print(
+        lines.append(
             "always: it waits for your reply after every stop, for the next hour only, then goes back to away."
         )
-        print(
+        lines.append(
             "        (a waiting hook holds the terminal until you press Esc: use it only to test)"
         )
     elif changes.get("listen_when") == "away":
@@ -643,7 +652,7 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             else value,
         )
     notify.save_config(home, config)
-    print("changed: " + ", ".join(f"{k} = {getattr(config, k)}" for k in changes))
+    lines.append("changed: " + ", ".join(f"{k} = {getattr(config, k)}" for k in changes))
     path = notify.claude_settings_path()
     if (
         "listen_minutes" in changes or "permissions" in changes or "midturn" in changes
@@ -659,8 +668,8 @@ def _set(args: argparse.Namespace, home: Path) -> int:
         )
         path.with_name(path.name + ".keel-backup").write_text(existing, encoding="utf-8")
         path.write_text(text, encoding="utf-8")
-        print("Claude Code's hook timeout updated (open /hooks once, or restart it)")
-    return 0
+        lines.append("Claude Code's hook timeout updated (open /hooks once, or restart it)")
+    return lines
 
 
 def run(args: argparse.Namespace) -> int:

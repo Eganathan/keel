@@ -14,14 +14,17 @@
     "properties": {
       "collection": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The collection's id, for example todos or changelog (see get_context for the list)."
       },
       "id": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The item's id: lowercase letters, digits and dashes, unique within its collection."
       },
       "passed": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "True if the check passed, false if it failed."
       },
       "summary": {
         "type": "string",
@@ -29,7 +32,8 @@
         "description": "One line: what ran and what it said."
       },
       "force": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "If true, record even though someone else holds a claim on the item."
       }
     },
     "required": [

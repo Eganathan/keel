@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from keel import modes, permissions
+from keel import modes, permissions, setup_guided
 from keel.agents import plan_agent_files
 from keel.assets import asset_statuses
 from keel.briefing import onboarding
@@ -205,7 +205,25 @@ def _permissions(ws: Workspace) -> Step:
         question="Allow these exact rules in this project's local settings (not committed)? See them with: keel permissions",
         options=["allow", "no thanks (do not ask again)"],
         default=None,
-        action={"command": "keel permissions add"},
+        action={"command": "keel setup --guided"},
+    )
+
+
+def _telegram(ws: Workspace) -> Step:
+    title = "Telegram (optional)"
+    if setup_guided.telegram_on():
+        return Step("telegram", title, "done", "Set up for this machine: every project can use it.")
+    if setup_guided.telegram_declined():
+        return Step("telegram", title, "done", "You chose not to be asked about Telegram.")
+    return Step(
+        "telegram",
+        title,
+        "decide",
+        "Telegram pings your phone when Claude finishes and takes your reply into the session; set up once for every project.",
+        question="Set up Telegram on this machine? It needs your bot's token typed by you, at a terminal.",
+        options=["set it up", "no thanks (do not ask again)"],
+        default=None,
+        action={"command": "keel setup --guided"},
     )
 
 
@@ -227,6 +245,7 @@ STEPS: list[StepFn] = [
     ),
     _modes,
     _docs,
+    _telegram,
     _permissions,
     _health,
 ]

@@ -24,7 +24,8 @@
       },
       "title": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "description": "A short title in plain words."
       },
       "description": {
         "type": "string",
@@ -51,7 +52,8 @@
         "items": {
           "type": "string"
         },
-        "uniqueItems": true
+        "uniqueItems": true,
+        "description": "Free-form labels, as a list of short words."
       },
       "last_verified": {
         "type": "string",

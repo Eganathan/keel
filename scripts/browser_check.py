@@ -155,6 +155,34 @@ def actions_page(page, base: str, hub: Path) -> None:  # type: ignore[no-untyped
     check(not (folder / "hello.md").exists(), "deleting removes the files")
 
 
+FAKE_REF = "env:FAKE_BOT"
+
+
+def extensions_page(page) -> None:  # type: ignore[no-untyped-def]
+    """The Extensions page: without Telegram it says how to set it up (in a terminal); with it, settings save from the page
+    and Pause pauses it (a refused tool list address is covered by the API test)."""
+    page.evaluate("h => (location.hash = h)", "#/extensions")
+    page.wait_for_selector("h1:has-text('Extensions')")
+    check(
+        "keel setup --guided" in page.inner_text("main"),
+        "no Telegram: the page says how to set it up",
+    )
+    from keel import notify
+
+    notify.save_config(notify.user_dir(), notify.Config(token_ref=FAKE_REF, chat_id="42"))
+    page.evaluate("h => (location.hash = h)", "#/home")
+    page.evaluate("h => (location.hash = h)", "#/extensions")
+    page.wait_for_selector("[data-switch='midturn']")
+    page.uncheck("[data-switch='midturn']")
+    page.wait_for_selector("[data-switch='midturn']:not(:checked)")
+    check(notify.load_config(notify.user_dir()).midturn is False, "unticking a switch saves it")  # type: ignore[union-attr]
+    page.click("[data-pause='1']")
+    page.wait_for_selector("text=Resume")
+    check(notify.is_paused(notify.user_dir()), "Pause pauses Telegram")
+    page.click("[data-pause='0']")
+    page.wait_for_selector("text=Pause")
+
+
 def modes_page(page, base: str) -> None:  # type: ignore[no-untyped-def]
     """The Modes page: built-in and forked modes, the proposal an agent made (approve, edit, reject) and the preview
     before generating files."""
@@ -523,6 +551,7 @@ def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-u
         connectors(page, base, fake, fake_base)
         modes_page(page, base)
         actions_page(page, base, hub)
+        extensions_page(page)
         page.goto(base + "#/setup")
         page.wait_for_selector("#setup-mode")
         page.select_option("#setup-mode", "auto")
@@ -550,6 +579,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         hub = Path(folder) / "hub"
         hub.mkdir()
+        os.environ["KEEL_HOME"] = str(
+            Path(folder) / "keel-home"
+        )  # never the real machine-wide folder
         build(hub)
         from tests.helpers import start_fake_telegram
 

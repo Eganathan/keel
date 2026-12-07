@@ -14,15 +14,18 @@
     "properties": {
       "collection": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The collection's id, for example todos or changelog (see get_context for the list)."
       },
       "id": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The item's id: lowercase letters, digits and dashes, unique within its collection."
       },
       "to_state": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The state to move to; it must be one the workflow allows from the current state."
       },
       "through": {
         "type": "boolean",

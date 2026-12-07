@@ -15,12 +15,14 @@
       "id": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]*$",
-        "maxLength": 41
+        "maxLength": 41,
+        "description": "The item's id: lowercase letters, digits and dashes, unique within its collection."
       },
       "token_budget": {
         "type": "integer",
         "minimum": 100,
-        "maximum": 8000
+        "maximum": 8000,
+        "description": "The most tokens the mode's context may use (100 to 8000, default 2000)."
       }
     },
     "required": [

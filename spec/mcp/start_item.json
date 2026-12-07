@@ -14,16 +14,19 @@
     "properties": {
       "collection": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The collection's id, for example todos or changelog (see get_context for the list)."
       },
       "id": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The item's id: lowercase letters, digits and dashes, unique within its collection."
       },
       "branch": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 100
+        "maxLength": 100,
+        "description": "The git branch the work happens on, recorded on the item."
       },
       "to_state": {
         "type": "string",
@@ -33,7 +36,8 @@
       "minutes": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 1440
+        "maximum": 1440,
+        "description": "How long the claim lasts in minutes (1 to 1440) before it lapses on its own."
       },
       "force": {
         "type": "boolean",

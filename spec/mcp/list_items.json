@@ -1,6 +1,6 @@
 {
   "name": "list_items",
-  "description": "List the items of one collection, optionally only the children of a parent, only the top-level items, or only items in given workflow states (`open`, a list such as `open,in-progress`, or a leading `!` to exclude them, such as `!done`). Secret fields are shown masked. By default each item is just its id, title and state (and parent), which keeps a list cheap: call get_item for one item in full, search to find by words, or pass `fields` for more. Returns at most `limit` items (default 50, maximum 100) and says if more exist; when the collection has a workflow it also returns `by_state`, the number of matching items in each state (ignoring the state filter). Pass `project` to limit the result to one project of the workspace (an item belongs to a project through its project field or because its path lies inside the project's folder). Pass `fields` (for example [\"description\", \"priority\"]) to add those, or [\"*\"] for everything. Pass `where` to filter on field values, for example to find work that only a person can do or that is blocked.",
+  "description": "List the items of one collection: id, title and state by default, so a list stays cheap. Use it to browse or filter (`state` such as open or !done, `parent`, `roots_only`, `project`, `where` on field values); use get_item for one item in full and search to find by words. `fields` adds more (['*'] for everything). Returns at most `limit` items and says if more exist; with a workflow it also returns `by_state`, the count in each state. Secret fields are masked.",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,
@@ -14,27 +14,33 @@
     "properties": {
       "collection": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The collection's id, for example todos or changelog (see get_context for the list)."
       },
       "parent": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The id of a parent item; only its children are returned."
       },
       "roots_only": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "If true, only top-level items (those with no parent)."
       },
       "state": {
         "type": "string",
-        "pattern": "^!?[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$"
+        "pattern": "^!?[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$",
+        "description": "A workflow state or states: one name, a comma list, or a leading ! to exclude them (!done)."
       },
       "limit": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 100
+        "maximum": 100,
+        "description": "The most results to return; the default is small to keep the answer cheap."
       },
       "project": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "Limit to one project of the workspace, by name (see list_projects or get_context)."
       },
       "fields": {
         "type": "array",

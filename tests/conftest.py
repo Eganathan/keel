@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -22,3 +23,12 @@ def no_typing_processes(monkeypatch: pytest.MonkeyPatch) -> None:
     from keel import notify
 
     monkeypatch.setattr(notify, "start_typing", lambda home, key: None)
+
+
+@pytest.fixture(autouse=True)
+def own_keel_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No test reads or writes the real machine-wide Keel folder (Telegram config, registries, logs)."""
+    if "KEEL_HOME" not in os.environ:
+        monkeypatch.setenv("KEEL_HOME", str(tmp_path_factory.mktemp("keel-home")))

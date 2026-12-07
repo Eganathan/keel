@@ -121,7 +121,7 @@ def test_setup_asks_once_and_is_done_after_a_yes_or_a_no_thanks(
     def step() -> dict[str, object]:
         return next(s for s in setup_steps(ws) if s.id == "permissions").to_document()
 
-    assert step()["state"] == "decide" and "keel permissions add" in str(step()["action"])
+    assert step()["state"] == "decide" and "keel setup --guided" in str(step()["action"])
     permissions.decline(ws)
     assert step()["state"] == "done"
     (ws.root / "local" / "permissions-declined").unlink()

@@ -96,6 +96,7 @@ function renderNav(key) {
     link("#/connectors", "Connectors", "", key === "connectors") +
     link("#/secrets", "Secrets", "", key === "secrets") +
     link("#/actions", "Actions", "", key === "actions") +
+    link("#/extensions", "Extensions", "", key === "extensions") +
     link("#/modes", "Modes", "", key === "modes") +
     link("#/reports", "Reports", "", key === "reports") +
     link("#/setup", "Setup", "", key === "setup") +
@@ -1022,6 +1023,44 @@ async function pageActions() {
   }));
 }
 
+// -- the Extensions page: Telegram's settings and the lists of tools find_tool can suggest -------------------------
+
+const SWITCHES = [
+  ["midturn", "Messages while Claude works", "What you send from your phone reaches Claude between its tool calls; /stop halts it."],
+  ["progress", "Progress message", "While you are away, one message shows what Claude is doing, edited in place and removed at the end."],
+  ["permissions", "Permission buttons", "Allow or Deny a permission prompt from your phone while you are away."],
+];
+
+const onChange = (root, selector, handler) => root.querySelectorAll(selector).forEach((el) => (el.onchange = () => handler(el)));
+
+async function pageExtensions() {
+  const data = await api("/api/extensions");
+  const t = data.telegram;
+  const switchRow = ([key, label, help]) => `<label class="row"><input type="checkbox" data-switch="${key}" ${t[key] ? "checked" : ""}> <strong>${esc(label)}</strong></label><p class="muted">${esc(help)}</p>`;
+  const telegram = !t.installed
+    ? UI.card({ html: `<p>Telegram is not set up on this machine. It needs your bot's token, which only you should type, so it is done in a terminal:</p><pre class="code">keel setup --guided</pre><p class="muted">One setup serves every project.</p>` })
+    : UI.card({ html: `<div class="row"><strong>Telegram</strong> ${UI.pill(t.paused ? "paused" : "on", t.paused ? "warn" : "ok")}<span class="spacer"></span>${UI.button(t.paused ? "Resume" : "Pause", { "data-pause": t.paused ? "0" : "1" })}</div>
+      <p class="muted">Chat ${esc(String(t.chat_id))}${t.muted ? ` · quiet in ${t.muted} project${t.muted === 1 ? "" : "s"}` : ""}. Pings you when Claude finishes and takes your reply into the session.</p>
+      ${SWITCHES.map(switchRow).join("")}
+      <div class="row"><label>Ping contains <select data-choice="detail"><option value="status" ${t.detail === "status" ? "selected" : ""}>status only</option><option value="full" ${t.detail === "full" ? "selected" : ""}>its last reply too</option></select></label>
+      <label>Wait for a reply (minutes) <input type="number" min="0" max="240" value="${t.listen_minutes}" data-number="listen_minutes" style="width:5em"></label>
+      <label>Keep the Mac awake (minutes) <input type="number" min="0" max="120" value="${t.awake_minutes}" data-number="awake_minutes" style="width:5em"></label></div>
+      <p class="muted">Waiting happens only while you are away from the keyboard (${esc(String(t.away_seconds))} s idle)${t.listen_when === "always" ? "; testing mode is on for the next hour" : ""}.</p>` });
+  const lists = data.registries.length
+    ? data.registries.map((r) => `<div class="row"><code>${esc(r.url)}</code> <span class="muted">${r.count} tools, fetched ${esc(r.fetched.slice(0, 10))}</span><span class="spacer"></span>${UI.button("Remove", { kind: "danger", "data-reg-remove": r.url })}</div>`).join("") + `<p>${UI.button("Refresh all", { "data-reg-refresh": "1" })}</p>`
+    : `<p class="muted">None yet. Add one so your agent can also be pointed to tools published elsewhere.</p>`;
+  const registry = UI.card({ html: `<strong>Tool lists</strong><p class="muted">Lists of tools published on the web (for example the Tools site). They are fetched only when you add or refresh one; searching reads the saved copy and never goes online. What they say is only a suggestion: Keel never runs it.</p>${lists}
+    <div class="row"><input type="url" id="reg-url" placeholder="https://tools.eknath.dev/index.json" style="flex:1">${UI.button("Add", { kind: "primary", "data-reg-add": "1" })}</div>` });
+  main.innerHTML = UI.header({ title: "Extensions", lead: "Things that live on this machine rather than in one project. They are set up once and every project uses them." }) + telegram + registry;
+  onChange(main, "[data-switch]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.switch, value: el.checked }); toast("Saved"); await pageExtensions(); }));
+  onChange(main, "[data-choice]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.choice, value: el.value }); toast("Saved"); }));
+  onChange(main, "[data-number]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.number, value: parseInt(el.value, 10) || 0 }); toast("Saved"); }));
+  on(main, "[data-pause]", guard(async (el) => { await api("/api/extensions/pause", { paused: el.dataset.pause === "1" }); await pageExtensions(); }));
+  on(main, "[data-reg-add]", guard(async () => { await api("/api/extensions/registry/add", { url: document.getElementById("reg-url").value }); toast("Added"); await pageExtensions(); }));
+  on(main, "[data-reg-refresh]", guard(async () => { await api("/api/extensions/registry/refresh", {}); toast("Refreshed"); await pageExtensions(); }));
+  on(main, "[data-reg-remove]", guard(async (el) => { await api("/api/extensions/registry/remove", { url: el.dataset.regRemove }); toast("Removed"); await pageExtensions(); }));
+}
+
 // -- the Quick links page: pin, order, and add -----------------------------------------------------------------
 
 async function pageQuickLinks() {
@@ -1249,6 +1288,7 @@ async function route() {
     else if (parts[0] === "links") await pageQuickLinks();
     else if (parts[0] === "reports") await pageReports();
     else if (parts[0] === "actions") await pageActions();
+    else if (parts[0] === "extensions") await pageExtensions();
     else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();

@@ -1,6 +1,6 @@
 {
   "name": "draft_action",
-  "description": "Save a script for later use as an action: a Markdown file (title, when to use it, what it does, the instructions to follow) and the script beside it, in .keel/actions/. Use it when the user asks for a reusable script or listener. Nothing is written unless the whole action is valid, and it does nothing until the user approves it with `keel actions approve <id>` (you cannot). The script reads one JSON document on stdin ({action, args, event, workspace}) and prints JSON or text; it runs with the user's permissions, so keep it small, readable and honest about its `tier` (read: only looks; write: changes files or the workspace; outbound: sends something off the machine). A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with `match` (key=value: collection, project, from, to, id); a before_ listener must have no side effects. Existing actions are not overwritten unless `replace` is true, which switches an approved one off until approved again.",
+  "description": "Save a reusable script as an action: a Markdown file (title, when to use it) plus the script, in .keel/actions/. Use it when the user asks for a reusable script or a listener. It does nothing until the user approves it with `keel actions approve <id>`, which you cannot. The script reads one JSON document on stdin and prints JSON or text, runs with the user's permissions, and must be honest about its `tier`. A listener sets `on` and may narrow it with `match`. Nothing is written unless it is valid; `replace` overwrites and switches approval off.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -12,10 +12,31 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$" },
-      "title": { "type": "string", "minLength": 1, "maxLength": 80 },
-      "description": { "type": "string", "minLength": 1, "maxLength": 300 },
-      "tier": { "enum": ["read", "write", "outbound"] },
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,40}$",
+        "description": "The action's id: lowercase letters, digits and dashes; it names the files and the /command."
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "A short title shown in lists."
+      },
+      "description": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300,
+        "description": "When to use this action and what it does, in a sentence or two; find_tool searches this text."
+      },
+      "tier": {
+        "enum": [
+          "read",
+          "write",
+          "outbound"
+        ],
+        "description": "read (only looks), write (changes files or the workspace) or outbound (sends something off the machine)."
+      },
       "instructions": {
         "type": "string",
         "maxLength": 8000,
@@ -31,14 +52,50 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$",
         "description": "The script's file name, with its extension (.py, .sh, .js). Default <id>.py."
       },
-      "args": { "type": "array", "maxItems": 10, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,30}$" } },
-      "timeout": { "type": "integer", "minimum": 1, "maximum": 120 },
+      "args": {
+        "type": "array",
+        "maxItems": 10,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,30}$"
+        },
+        "description": "Arguments passed to the script, as a list of strings."
+      },
+      "timeout": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 120,
+        "description": "Seconds the script may run before it is stopped; the default is short."
+      },
       "on": {
         "type": "array",
-        "items": { "enum": ["before_move", "after_move", "after_add", "after_update", "session_start"] }
+        "items": {
+          "enum": [
+            "before_move",
+            "after_move",
+            "after_add",
+            "after_update",
+            "session_start"
+          ]
+        },
+        "description": "The events this listens for: before_move, after_move, after_add, after_update, session_start."
       },
-      "match": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 90 } },
-      "mode": { "enum": ["advise", "block"] },
+      "match": {
+        "type": "array",
+        "maxItems": 10,
+        "items": {
+          "type": "string",
+          "maxLength": 90
+        },
+        "description": "Narrows a listener with key=value pairs: collection, project, from, to, id."
+      },
+      "mode": {
+        "enum": [
+          "advise",
+          "block"
+        ],
+        "description": "advise (say something) or block (refuse the change; only before_move listeners)."
+      },
       "tests": {
         "type": "array",
         "maxItems": 20,
@@ -47,20 +104,48 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "name": { "type": "string", "maxLength": 80 },
-            "args": { "type": "object", "additionalProperties": { "type": "string" } },
-            "event": { "type": "object" },
+            "name": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "event": {
+              "type": "object"
+            },
             "expect": {
               "type": "object",
               "additionalProperties": false,
-              "properties": { "ok": { "type": "boolean" }, "output": {}, "contains": { "type": "string" } }
+              "properties": {
+                "ok": {
+                  "type": "boolean"
+                },
+                "output": {},
+                "contains": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "required": ["name"]
+          "required": [
+            "name"
+          ]
         }
       },
-      "replace": { "type": "boolean" }
+      "replace": {
+        "type": "boolean",
+        "description": "If true, overwrite an existing action with this id; it must then be approved again."
+      }
     },
-    "required": ["id", "title", "description", "tier"]
+    "required": [
+      "id",
+      "title",
+      "description",
+      "tier"
+    ]
   }
 }

@@ -15,17 +15,20 @@
       "title": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 200
+        "maxLength": 200,
+        "description": "The report's title."
       },
       "markdown": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 200000
+        "maxLength": 200000,
+        "description": "The report as Markdown; it becomes the PDF."
       },
       "name": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]*$",
-        "maxLength": 80
+        "maxLength": 80,
+        "description": "The PDF's file name, without extension."
       }
     },
     "required": [

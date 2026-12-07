@@ -1,6 +1,6 @@
 {
   "name": "list_collections",
-  "description": "List the collections: id, title, description, fields and workflow of each.",
+  "description": "List the collections of this workspace (todos, changelog, docs and so on): the id, title, description, fields and workflow of each. Use it to see what kinds of things the workspace tracks before listing or adding items.",
   "tier": "read",
   "annotations": {
     "readOnlyHint": true,

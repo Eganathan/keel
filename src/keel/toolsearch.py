@@ -90,7 +90,7 @@ STOPWORDS = frozenset(
 
 # What people say when they mean a tool, in the words they use. Each is plain data: add a line to teach the search.
 HINTS: dict[str, str] = {
-    "briefing": "what is in flight now status overview summary start of session where things stand progress",
+    "briefing": "what is in flight now status overview summary start of session where things stand progress where we left off last session next steps",
     "confirm": "confirm verified shipped live released works testing done changelog finished for real",
     "start_item": "start begin work on todo claim take pick up branch",
     "finish_item": "finish complete close work done todo changelog row release claim",
@@ -106,7 +106,6 @@ HINTS: dict[str, str] = {
     "doctor": "check problems health errors validate broken repair workspace files",
     "draft_action": "save script reusable repeat repeating automate automation action chore listener hook write a script",
     "list_actions": "saved scripts actions available reusable what can i run",
-    "run_action": "run execute saved script action",
     "send_message": "send message telegram chat team notify email tell",
     "render_report": "report pdf export summary document",
     "mark_verified": "doc verified up to date fresh stale docs",
@@ -114,6 +113,22 @@ HINTS: dict[str, str] = {
     "setup_status": "setup checklist what is left to configure onboarding",
     "draft_feedback": "feedback report bug idea issue problem with keel",
     "batch": "many several bulk together at once operations all or nothing",
+    "get_history": "history changed who did it when audit trail previous log of changes",
+    "add_collection": "new kind of collection category type create define track a new thing",
+    "list_collections": "kinds of things collections categories what does this workspace track",
+    "list_workflows": "workflows states moves allowed transitions rules which exist",
+    "record_verification": "tests passed verified verification result build lint ran green",
+    "overflow": "archive old items overflow retention trim move out of the way",
+    "overflow_due": "due overflow archive old items what is old enough",
+    "set_retention": "retention keep how long archive after days",
+    "list_modes": "modes roles design review audit available",
+    "get_mode": "mode role switch read the mode instructions",
+    "draft_mode": "create a mode role new custom",
+    "discover": "discover find unknown folders projects not tracked yet new",
+    "init_workspace": "create new workspace start keel here initialise first time",
+    "apply_setup": "apply setup decision track projects ask auto",
+    "list_connectors": "connectors telegram email cliq configured channels",
+    "run_action": "run execute saved script action now",
 }
 
 

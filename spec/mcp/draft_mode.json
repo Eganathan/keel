@@ -15,35 +15,41 @@
       "id": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]*$",
-        "maxLength": 41
+        "maxLength": 41,
+        "description": "The mode's id: lowercase letters, digits and dashes."
       },
       "title": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 80
+        "maxLength": 80,
+        "description": "A short title shown in lists."
       },
       "description": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 300
+        "maxLength": 300,
+        "description": "What the mode is for, in a sentence."
       },
       "body": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 8000
+        "maxLength": 8000,
+        "description": "The mode's instructions to the agent, in Markdown."
       },
       "tier": {
         "enum": [
           "read",
           "write"
-        ]
+        ],
+        "description": "read or write: the highest tier of tool this mode may use."
       },
       "tools": {
         "type": "array",
         "items": {
           "type": "string"
         },
-        "maxItems": 40
+        "maxItems": 40,
+        "description": "The tool names this mode allows, as a list."
       },
       "context": {
         "type": "array",
@@ -51,7 +57,8 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$"
         },
-        "maxItems": 10
+        "maxItems": 10,
+        "description": "What this mode reads first, as a list of doc or collection ids."
       },
       "rules": {
         "type": "array",
@@ -59,7 +66,8 @@
           "type": "string",
           "maxLength": 240
         },
-        "maxItems": 10
+        "maxItems": 10,
+        "description": "Plain-language rules this mode follows, one per entry."
       }
     },
     "required": [

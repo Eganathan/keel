@@ -14,15 +14,18 @@
     "properties": {
       "id": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The collection's id: lowercase letters, digits and dashes."
       },
       "title": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "description": "The collection's name in plain words."
       },
       "description": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "description": "What the collection holds."
       },
       "view": {
         "enum": [
@@ -30,14 +33,17 @@
           "tree",
           "cards",
           "links"
-        ]
+        ],
+        "description": "How the collection is shown in the UI: table, tree, cards or links."
       },
       "sensitive": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "True if its items hold private values, so they are masked and kept out of search and reports."
       },
       "workflow": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The id of the workflow whose states items move through; leave out for none."
       },
       "fields": {
         "type": "array",
@@ -71,7 +77,8 @@
             "name",
             "type"
           ]
-        }
+        },
+        "description": "The fields each item has, as a list of {name, label, type, required}."
       }
     },
     "required": [

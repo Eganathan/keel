@@ -15,21 +15,25 @@
       "name": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 80
+        "maxLength": 80,
+        "description": "The workspace's name."
       },
       "preset": {
         "enum": [
           "command-center",
           "tracker"
-        ]
+        ],
+        "description": "The starting set of collections: tracker (todos, changelog, docs) or command-center (more collections for a hub)."
       },
       "definition_of_done": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "If true, items must pass a definition-of-done check before they move to done."
       },
       "projects_root": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 200
+        "maxLength": 200,
+        "description": "A folder whose subfolders are tracked as projects; leave out to decide later."
       }
     },
     "required": []

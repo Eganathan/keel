@@ -14,10 +14,12 @@
     "properties": {
       "project": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "Limit to one project of the workspace, by name (see list_projects or get_context)."
       },
       "all_projects": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "If true, show every project instead of only the current one."
       }
     },
     "required": []

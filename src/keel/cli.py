@@ -232,6 +232,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["ask", "auto"],
         help="ask: agents put setup decisions to you; auto: agents decide and report",
     )
+    setup.add_argument(
+        "--guided",
+        action="store_true",
+        help="ask the questions that are yours (Telegram, permission rules) in one sitting, at a terminal",
+    )
 
     news = commands.add_parser(
         "whats-new", parents=[common, readable], help="what changed in Keel since a version"
@@ -1169,6 +1174,10 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         Audit(workspace.root / "local" / "audit.jsonl").record(
             "set_setup_mode", True, None, args.mode, "cli"
         )
+    if getattr(args, "guided", False):
+        from keel import setup_guided
+
+        return setup_guided.run(workspace)
     _emit(setup_status(workspace), args.json, _setup_lines)
     return 0
 

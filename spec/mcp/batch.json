@@ -35,10 +35,12 @@
             "op",
             "arguments"
           ]
-        }
+        },
+        "description": "The operations to apply in order, each {op: add_item, update_item or move_item, arguments}; all are applied or none (1 to 200)."
       },
       "dry_run": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "If true, show what would change and change nothing."
       }
     },
     "required": [

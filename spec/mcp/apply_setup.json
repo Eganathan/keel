@@ -16,7 +16,8 @@
         "enum": [
           "projects",
           "mode"
-        ]
+        ],
+        "description": "The setup step to apply: projects (track found folders) or mode (how agents treat setup decisions)."
       },
       "ids": {
         "type": "array",
@@ -24,7 +25,8 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]*$"
         },
-        "maxItems": 100
+        "maxItems": 100,
+        "description": "For step projects: the folder names to track as projects."
       },
       "ignore": {
         "type": "array",
@@ -33,13 +35,15 @@
           "minLength": 1,
           "maxLength": 100
         },
-        "maxItems": 100
+        "maxItems": 100,
+        "description": "For step projects: folder names never to suggest again."
       },
       "choice": {
         "enum": [
           "ask",
           "auto"
-        ]
+        ],
+        "description": "For step mode: ask (agents ask first) or auto (agents decide; only when the user asked for it)."
       }
     },
     "required": [

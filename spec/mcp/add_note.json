@@ -14,16 +14,19 @@
     "properties": {
       "collection": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The collection's id, for example todos or changelog (see get_context for the list)."
       },
       "id": {
         "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9-]*$"
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The id of the item to add the note to."
       },
       "text": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 2000
+        "maxLength": 2000,
+        "description": "The note: what you tried and what comes next, not code."
       }
     },
     "required": [

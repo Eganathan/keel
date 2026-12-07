@@ -63,7 +63,7 @@ from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
-from keel.ui import actions_api, modes_api
+from keel.ui import actions_api, extensions_api, modes_api
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
@@ -847,6 +847,8 @@ GET_ROUTES.update(modes_api.GET)
 POST_ROUTES.update(modes_api.POST)
 GET_ROUTES.update(actions_api.GET)
 POST_ROUTES.update(actions_api.POST)
+GET_ROUTES.update(extensions_api.GET)
+POST_ROUTES.update(extensions_api.POST)
 
 
 NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>
