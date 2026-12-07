@@ -25,7 +25,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import actions, feedback, logbook, modes, toolsearch
+from keel import actions, feedback, logbook, modes, registries, toolsearch
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -775,6 +775,19 @@ class Toolbox:
                     description=f"{row.action.title}. {row.action.description}",
                 )
             )
+        for ext in registries.entries():  # remembered copies only: searching never goes online
+            docs.append(
+                toolsearch.Doc(
+                    kind="external",
+                    name=ext.id,
+                    summary=ext.title,
+                    arguments=ext.params,
+                    how=ext.run or (f"open {ext.page}" if ext.page else ""),
+                    status=f"from {ext.source} (a suggestion: not run by Keel)",
+                    description=ext.title,
+                    extra={"source": ext.source},
+                )
+            )
         found = toolsearch.search(args["query"], docs, int(args.get("limit", 5)))
         results = []
         for d in found:
@@ -792,6 +805,8 @@ class Toolbox:
                 entry["how"] = d.how
             if d.status:
                 entry["status"] = d.status
+            if d.extra.get("source"):
+                entry["source"] = d.extra["source"]
             results.append(entry)
         out: dict[str, Any] = {"results": results}
         if not results:

@@ -23,7 +23,9 @@ from keel import (
     feedback,
     log_cli,
     modes_cli,
+    permissions_cli,
     quicklinks,
+    registry_cli,
     secret_status,
 )
 from keel import modes as modes_mod
@@ -758,6 +760,8 @@ def build_parser() -> argparse.ArgumentParser:
     actions_cli.register(commands, [common, readable])
     extensions_cli.register(commands, [common, readable])
     docs_cli.register(commands, [common, readable])
+    permissions_cli.register(commands, [common, readable])
+    registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
 
     ui = commands.add_parser(
@@ -2091,7 +2095,9 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "actions": _cmd_actions,
     "extensions": lambda args: extensions_cli.run(args),
     "hook": lambda args: extensions_cli.run_hook(args),
+    "registry": lambda args: registry_cli.run(args),
     "docs": lambda args: docs_cli.run(args, _resolve_workspace(args.workspace)),
+    "permissions": lambda args: permissions_cli.run(args, _resolve_workspace(args.workspace)),
     "log": lambda args: log_cli.run(
         args, log_cli.workspace_or_none(lambda: _workspace_folder(args.workspace))
     ),

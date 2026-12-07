@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from keel import modes
+from keel import modes, permissions
 from keel.agents import plan_agent_files
 from keel.assets import asset_statuses
 from keel.briefing import onboarding
@@ -187,6 +187,28 @@ def _health(ws: Workspace) -> Step:
     return Step("health", "Health check", "done", f"No errors ({report.warnings} warning(s)).")
 
 
+def _permissions(ws: Workspace) -> Step:
+    title = "Permissions"
+    if permissions.declined(ws):
+        return Step(
+            "permissions", title, "done", "You chose not to be asked about permission rules."
+        )
+    todo = permissions.missing(ws)
+    if not todo:
+        return Step("permissions", title, "done", "Every rule Keel's features need is allowed.")
+    names = ", ".join(s.id for s in todo)
+    return Step(
+        "permissions",
+        title,
+        "decide",
+        f"Claude Code will stop to ask about these the first time they are needed: {names}.",
+        question="Allow these exact rules in this project's local settings (not committed)? See them with: keel permissions",
+        options=["allow", "no thanks (do not ask again)"],
+        default=None,
+        action={"command": "keel permissions add"},
+    )
+
+
 STEPS: list[StepFn] = [
     _workspace,
     _projects,
@@ -205,6 +227,7 @@ STEPS: list[StepFn] = [
     ),
     _modes,
     _docs,
+    _permissions,
     _health,
 ]
 SLOW: list[StepFn] = [_health]  # the doctor reads the whole workspace

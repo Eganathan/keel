@@ -32,7 +32,15 @@ def test_a_fresh_hub_lists_what_is_left(hub: Workspace) -> None:
     status = setup_status(hub)
     found = steps(hub)
     assert [s["id"] for s in status["steps"]] == [
-        "workspace", "projects", "agent-files", "hook", "mcp", "modes", "docs", "health"
+        "workspace",
+        "projects",
+        "agent-files",
+        "hook",
+        "mcp",
+        "modes",
+        "docs",
+        "permissions",
+        "health",
     ]  # fmt: skip
     assert found["workspace"]["state"] == "done"
     assert found["projects"]["state"] == "decide" and found["projects"]["default"] == "all"
@@ -112,7 +120,7 @@ def test_setup_command_shows_the_checklist_and_sets_the_mode(
 
 
 def test_every_step_is_data_a_new_feature_adds_one_function() -> None:
-    assert len(STEPS) == 8 and all(callable(s) for s in STEPS)
+    assert len(STEPS) == 9 and all(callable(s) for s in STEPS)
 
 
 def test_setup_and_the_mcp_registration_work_before_a_workspace_exists(

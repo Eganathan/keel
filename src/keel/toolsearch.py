@@ -10,10 +10,13 @@ then the description, then an argument name. Nothing is learned and nothing is g
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
 from keel.toolspec import ToolSpec
+
+WEAKEST = 0.35  # a result must score at least this much of the best one to be shown
 
 STOPWORDS = frozenset(
     [
@@ -163,16 +166,22 @@ def from_spec(spec: ToolSpec) -> Doc:
     )
 
 
-def _score(query: list[str], doc: Doc) -> float:
-    name, hint, text, args = (
+def _fields(doc: Doc) -> tuple[set[str], set[str], set[str], set[str]]:
+    return (
         set(words(doc.name.replace("_", " ").replace("-", " "))),
         set(words(doc.hints)),
         set(words(doc.description + " " + doc.summary)),
         set(words(" ".join(doc.arguments))),
     )
+
+
+def _score(query: list[str], doc: Doc, weight: dict[str, float]) -> float:
+    name, hint, text, args = _fields(doc)
     total = 0.0
     for word in query:
-        total += 4 * (word in name) + 3 * (word in hint) + 1 * (word in text) + 0.5 * (word in args)
+        total += weight[word] * (
+            4 * (word in name) + 3 * (word in hint) + 1 * (word in text) + 0.5 * (word in args)
+        )
     matched = sum(1 for w in query if w in name | hint | text | args)
     return total * (
         0.5 + matched / max(1, len(query)) / 2
@@ -184,7 +193,13 @@ def search(query: str, docs: list[Doc], limit: int = 5) -> list[Doc]:
     asked = list(dict.fromkeys(words(query)))
     if not asked:
         return []
-    scored = [(_score(asked, d), d) for d in docs]
+    seen = [set().union(*_fields(d)) for d in docs]
+    weight = {  # a word few tools contain says more than one most of them contain
+        w: math.log(1 + len(docs) / max(1, sum(1 for words_ in seen if w in words_))) for w in asked
+    }
+    scored = [(_score(asked, d, weight), d) for d in docs]
     scored = [(s, d) for s, d in scored if s > 0]
     scored.sort(key=lambda pair: (-pair[0], pair[1].name))
+    if scored:  # leave out matches far weaker than the best: they only cost the reader attention
+        scored = [(s, d) for s, d in scored if s >= scored[0][0] * WEAKEST]
     return [d for _, d in scored[:limit]]

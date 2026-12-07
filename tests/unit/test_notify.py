@@ -1171,12 +1171,14 @@ def test_a_long_gap_between_checks_is_reported_as_the_mac_having_slept(
     use_config(home, listen_minutes=5, awake_minutes=0)
     monkeypatch.setattr(notify, "SLEEP_GAP_SECONDS", 0.2)
     real = notify.poll_once
-    slept = {"once": False}
+    calls = {"n": 0}
 
     def slow(*args: Any, **kwargs: Any) -> bool:
-        if not slept["once"]:
-            slept["once"] = True
-            time.sleep(0.6)  # the Mac "sleeps" between two checks
+        calls["n"] += 1
+        if (
+            calls["n"] == 2
+        ):  # the first poll is the backlog read before waiting; the second is inside the wait
+            time.sleep(0.6)  # the Mac "sleeps" between two checks of the wait
         return real(*args, **kwargs)
 
     monkeypatch.setattr(notify, "poll_once", slow)

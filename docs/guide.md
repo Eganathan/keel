@@ -164,6 +164,12 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 - **One poller per bot:** a bot's messages can only be read by one program at a time, so switch off any other Telegram listener that
   uses the same bot (or give Keel its own bot).
 
+## Finding the right tool, and permissions
+
+- **`find_tool`:** not sure which tool does something? An agent says the task in plain words ("confirm that work is live", "save a script I keep repeating") and gets the best three to five tools and saved actions, with their arguments. It searches only what the server offers, so a read-only server never suggests a write tool, and it reads nothing off the machine.
+- **Tools published elsewhere:** `keel registry add https://tools.eknath.dev/index.json` fetches a list of tools once and keeps a copy; `find_tool` then suggests them too, marked with their source and never run by Keel. `keel registry refresh` updates it, `remove` forgets it.
+- **Permissions:** Claude Code asks before it runs a tool or command the first time. `keel permissions` lists the exact rules Keel's features need (the Keel tools, the read-only `keel` commands, and a git push of `main` if you use Telegram replies) and where each stands; `keel permissions add` writes them to `.claude/settings.local.json`, not committed, after you type yes at a terminal. An agent cannot write them. `keel permissions decline` stops setup asking.
+
 ## Send messages: Telegram, Cliq and email
 
 Keel can send a message out (a briefing, a report, a note) without you writing a script. Sending is off until you set up a connector, and the connector settings are personal: they live in `.keel/local/connectors.json`, which is git-ignored, and hold only the *names* of environment variables, never a token.
