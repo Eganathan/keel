@@ -40,11 +40,11 @@ from keel import logbook, notify_format
 from keel.connector_checks import _telegram_problem
 from keel.connectors import SendError, _check_url, split_text, tls_context
 from keel.errors import KeelError, ValidationError
+from keel.projectkey import progress_file, start_companion, stop_companion
 from keel.projectkey import (
     project_of as project_of,
 )  # re-exported: callers and tests use them from here
 from keel.projectkey import slug as slug
-from keel.projectkey import start_companion, stop_companion
 from keel.projectkey import typing_file as typing_file
 from keel.projectkey import user_dir as user_dir
 from keel.secrets import SecretRef, resolve
@@ -70,6 +70,7 @@ SKIP_KEEP_SECONDS = (
 OWN_WINDOW_MINUTES = 30  # an unaddressed message is Keel's only this long after Keel last pinged
 TYPING_TICK = 4  # Telegram shows "typing" for about five seconds, so it is renewed this often
 TYPING_MAX_SECONDS = 1800
+PROGRESS_EVERY = 10.0  # seconds between edits of the progress message
 MAX_DONE = 200
 MAX_PINGS = 100
 CLOCK_SLACK = 5  # seconds: Telegram's clock and this machine's may differ a little
@@ -112,6 +113,7 @@ class Config:
     midturn: bool = (
         True  # receive messages while Claude is working and hand them over between tool calls
     )
+    progress: bool = True  # while you are away, one message shows Claude's progress, edited in place, gone at the end
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> None:
@@ -1206,39 +1208,94 @@ def stop_typing(home: Path, key: str) -> None:
     stop_companion(home, key)
 
 
+def _progress_text(home: Path, key: str, started: float) -> str:
+    seen = _read_json(progress_file(home, key), {})
+    seen = seen if isinstance(seen, dict) else {}
+    seconds = int(time.time() - started)
+    text = f"⚙️ {key} · working {seconds // 60}m{seconds % 60:02d}s"
+    steps = int(seen.get("steps", 0) or 0)
+    if steps:
+        text += f" · {steps} steps"
+    if seen.get("tool"):
+        text += f"\nnow: {seen['tool']}"
+    return text
+
+
 def typing_loop(
     home: Path, key: str, tick: float = TYPING_TICK, limit: float = TYPING_MAX_SECONDS
 ) -> None:
-    """The background poller for one project, for as long as Claude works: show "typing" while the person is away,
-    and read Telegram so a message sent now is received (and marked 👀) at once and waits for the next tool call. It
-    ends when its file is removed (the next Stop), when Keel is paused, or at the limit."""
+    """The background poller for one project, for as long as Claude works: show "typing" and one progress message
+    (edited in place, removed at the end) while the person is away, and read Telegram so a message sent now is received
+    (and marked 👀) at once and waits for the next tool call. It ends when its file is removed (the next Stop), when
+    Keel is paused, or at the limit."""
     config = load_config(home)
     if config is None:
         return
     api = open_api(config, home)
     mine = str(os.getpid())
-    deadline = time.time() + limit
-    while time.time() < deadline:
-        began = time.time()
-        try:
-            if typing_file(home, key).read_text().strip() != mine:
-                return  # stopped, or replaced by a newer loop
-        except OSError:
-            return
-        config = load_config(home) or config  # a setting changed while it ran takes effect at once
-        if is_paused(home):
-            break
-        if not person_is_here(config):
+    started = time.time()
+    deadline = started + limit
+    progress_id: int | None = None
+    shown, last_edit = "", 0.0
+    try:
+        while time.time() < deadline:
+            began = time.time()
+            try:
+                if typing_file(home, key).read_text().strip() != mine:
+                    return  # stopped, or replaced by a newer loop
+            except OSError:
+                return
+            config = (
+                load_config(home) or config
+            )  # a setting changed while it ran takes effect at once
+            if is_paused(home):
+                break
+            if not person_is_here(config):
+                with contextlib.suppress(KeelError):
+                    api.call(
+                        "sendChatAction",
+                        {"chat_id": config.chat_id, "action": "typing"},
+                        timeout=API_TIMEOUT,
+                    )
+                if config.progress and began - last_edit >= PROGRESS_EVERY:
+                    last_edit = began
+                    text = _progress_text(home, key, started)
+                    with contextlib.suppress(KeelError):
+                        if progress_id is None:
+                            sent = api.call(
+                                "sendMessage",
+                                {
+                                    "chat_id": config.chat_id,
+                                    "text": text,
+                                    "disable_notification": True,
+                                },
+                                timeout=API_TIMEOUT,
+                            )
+                            progress_id = sent.get("message_id") if isinstance(sent, dict) else None
+                            shown = text
+                        elif text != shown:
+                            api.call(
+                                "editMessageText",
+                                {
+                                    "chat_id": config.chat_id,
+                                    "message_id": progress_id,
+                                    "text": text,
+                                },
+                                timeout=API_TIMEOUT,
+                            )
+                            shown = text
+            if config.midturn:
+                with contextlib.suppress(KeelError):
+                    poll_once(config, home, timeout=min(3, max(0, int(tick) - 1)), api=api)
+            time.sleep(max(0.02, tick - (time.time() - began)))
+    finally:
+        if progress_id is not None:  # the stop ping carries the result: leave the history clean
             with contextlib.suppress(KeelError):
                 api.call(
-                    "sendChatAction",
-                    {"chat_id": config.chat_id, "action": "typing"},
+                    "deleteMessage",
+                    {"chat_id": config.chat_id, "message_id": progress_id},
                     timeout=API_TIMEOUT,
                 )
-        if config.midturn:
-            with contextlib.suppress(KeelError):
-                poll_once(config, home, timeout=min(3, max(0, int(tick) - 1)), api=api)
-        time.sleep(max(0.02, tick - (time.time() - began)))
     stop_typing(home, key)
 
 

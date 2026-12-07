@@ -234,3 +234,83 @@ def test_the_midturn_hooks_are_installed_beside_the_others_and_taken_out_again()
         and "UserPromptSubmit" not in off["hooks"]
         and "Stop" in off["hooks"]
     )
+
+
+# -- the progress message: one message, edited in place, gone when Claude finishes ------------------------------------------
+
+
+def start_poller(home: Path, key: str = "hub") -> None:
+    path = notify.typing_file(home, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{os.getpid()}\n")
+
+
+def test_each_tool_call_is_counted_for_the_progress_message_only_while_a_poller_runs(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cwd = project(tmp_path)
+    run_fast(tool_done(cwd), monkeypatch, capsys)
+    assert not (home / "telegram" / "progress" / "hub.json").exists()  # no poller: nothing written
+    start_poller(home)
+    run_fast({**tool_done(cwd), "tool_name": "Edit"}, monkeypatch, capsys)
+    run_fast({**tool_done(cwd), "tool_name": "Bash"}, monkeypatch, capsys)
+    counted = json.loads((home / "telegram" / "progress" / "hub.json").read_text())
+    assert counted["steps"] == 2 and counted["tool"] == "Bash"
+
+
+def test_the_progress_message_is_sent_silently_edited_as_work_goes_on_and_removed_at_the_end(
+    home: Path, fake: tuple[FakeTelegram, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(notify, "PROGRESS_EVERY", 0.0)
+    start_poller(home)
+    progress = home / "telegram" / "progress"
+    progress.mkdir(parents=True, exist_ok=True)
+    (progress / "hub.json").write_text(json.dumps({"steps": 3, "tool": "Edit"}))
+
+    def more_work() -> None:
+        (progress / "hub.json").write_text(json.dumps({"steps": 9, "tool": "Bash"}))
+
+    threading.Timer(0.5, more_work).start()
+    threading.Timer(1.3, lambda: notify.stop_typing(home, "hub")).start()
+    notify.typing_loop(home, "hub", tick=0.1, limit=10)
+    first = fake[0].sent()[0]
+    assert (
+        first["disable_notification"] is True
+        and "hub" in first["text"]
+        and "3 steps" in first["text"]
+    )
+    edits = [p["text"] for p in fake[0].sent("editMessageText")]
+    assert any("9 steps" in e and "Bash" in e for e in edits)
+    assert fake[0].sent("deleteMessage")  # gone at the end: the stop ping carries the result
+
+
+def test_no_progress_message_for_someone_at_the_keyboard_or_when_it_is_off(
+    home: Path, fake: tuple[FakeTelegram, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(notify, "PROGRESS_EVERY", 0.0)
+    progress = home / "telegram" / "progress"
+    progress.mkdir(parents=True, exist_ok=True)
+    (progress / "hub.json").write_text(json.dumps({"steps": 3, "tool": "Edit"}))
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 1.0)  # at the keyboard
+    start_poller(home)
+    threading.Timer(0.5, lambda: notify.stop_typing(home, "hub")).start()
+    notify.typing_loop(home, "hub", tick=0.1, limit=10)
+    assert fake[0].sent() == []
+    monkeypatch.setattr(notify, "idle_seconds", lambda: 10_000.0)  # away, but the setting is off
+    cfg = notify.load_config(home)
+    assert cfg is not None
+    notify.save_config(home, notify.Config(**{**cfg.__dict__, "progress": False}))
+    start_poller(home)
+    threading.Timer(0.5, lambda: notify.stop_typing(home, "hub")).start()
+    notify.typing_loop(home, "hub", tick=0.1, limit=10)
+    assert fake[0].sent() == []
+
+
+def test_a_new_turn_starts_its_count_from_nothing(home: Path) -> None:
+    from keel.projectkey import state_path
+
+    progress = state_path(home, "progress", "hub.json")
+    progress.parent.mkdir(parents=True, exist_ok=True)
+    progress.write_text(json.dumps({"steps": 40, "tool": "Bash"}))
+    notify.stop_typing(home, "hub")
+    assert not progress.exists()

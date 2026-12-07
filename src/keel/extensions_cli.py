@@ -121,6 +121,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         help="on (default): a message sent while Claude works reaches it between tool calls, and /stop halts it",
     )
     change.add_argument(
+        "--progress",
+        choices=["on", "off"],
+        help="on (default): while you are away, one message shows Claude's progress (time, steps, tool), edited in place and removed at the end",
+    )
+    change.add_argument(
         "--away-seconds", type=int, help="no keyboard for this long counts as away (default 90)"
     )
     sub.add_parser(
@@ -479,6 +484,10 @@ def _status(home: Path) -> int:
                 else "; the hooks are MISSING: keel extensions set telegram --midturn on"
             )
         )
+        if config.progress:
+            print(
+                "  while you are away it also shows one progress message, edited in place and removed at the end"
+            )
     else:
         print(
             "while Claude works: messages wait for its next stop (turn on: keel extensions set telegram --midturn on)"
@@ -592,6 +601,7 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             "away_seconds": args.away_seconds,
             "permissions": None if args.permissions is None else args.permissions == "on",
             "midturn": None if args.midturn is None else args.midturn == "on",
+            "progress": None if args.progress is None else args.progress == "on",
         }.items()
         if v is not None
     }

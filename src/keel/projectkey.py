@@ -44,8 +44,14 @@ def typing_file(home: Path, key: str) -> Path:
     return state_path(home, "typing", f"{key}.pid")
 
 
+def progress_file(home: Path, key: str) -> Path:
+    """What the progress message shows: the steps counted so far and the tool just used. Cleared with the poller."""
+    return state_path(home, "progress", f"{key}.json")
+
+
 def stop_companion(home: Path, key: str) -> None:
     typing_file(home, key).unlink(missing_ok=True)
+    progress_file(home, key).unlink(missing_ok=True)  # the next turn counts from nothing
 
 
 def start_companion(home: Path, key: str) -> None:

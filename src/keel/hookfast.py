@@ -13,7 +13,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from keel.projectkey import project_of, slug, start_companion, state_path, user_dir
+from keel.projectkey import (
+    progress_file,
+    project_of,
+    slug,
+    start_companion,
+    state_path,
+    typing_file,
+    user_dir,
+)
 
 
 def _config(home: Path) -> dict[str, Any] | None:
@@ -34,6 +42,20 @@ def _waiting(home: Path, key: str) -> bool:
     return False
 
 
+def _count_step(home: Path, key: str, tool: str) -> None:
+    """One more step for the progress message, but only while a poller runs for this project (otherwise no file)."""
+    if not typing_file(home, key).exists():
+        return
+    path = progress_file(home, key)
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    steps = int(seen.get("steps", 0)) + 1 if isinstance(seen, dict) else 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"steps": steps, "tool": tool[:40]}), encoding="utf-8")
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -52,7 +74,9 @@ def main() -> int:
         event = payload.get("hook_event_name")
         if event == "UserPromptSubmit":
             start_companion(home, key)
-        elif event == "PostToolUse" and _waiting(home, key):
+        elif event == "PostToolUse":
+            _count_step(home, key, str(payload.get("tool_name") or ""))
+        if event == "PostToolUse" and _waiting(home, key):
             from keel import notify  # something to hand over: now the rest of Keel is worth loading
 
             out = notify.deliver_midturn(payload, home)
