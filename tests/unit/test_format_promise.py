@@ -100,13 +100,15 @@ def test_an_upgraded_workspace_opens_and_is_healthy(old: Path) -> None:
 
 A3 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a3"
 A4 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a4"
+A5 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a5"
 
 
-def test_a_workspace_made_by_the_first_frozen_release_is_current_and_healthy(
-    tmp_path: Path,
+@pytest.mark.parametrize("fixture", [A3, A4, A5], ids=["a3", "a4", "a5"])
+def test_a_workspace_made_by_a_frozen_release_is_current_and_healthy(
+    tmp_path: Path, fixture: Path
 ) -> None:
-    """The a3 fixture was made by 0.1.0a3, the first release of format 1. Every later Keel must open it as it is."""
-    shutil.copytree(A3, tmp_path / "p")
+    """Each fixture was made by that release (a3 was the first of format 1). Every later Keel must open it as it is."""
+    shutil.copytree(fixture, tmp_path / "p")
     root = tmp_path / "p" / ".keel"
     assert workspace_format(root) == 1 and pending(root) == []
     before = documents(root)
@@ -119,9 +121,12 @@ def test_a_workspace_made_by_the_first_frozen_release_is_current_and_healthy(
     ]  # it opens and reads
 
 
-def test_the_example_actions_in_the_fixture_are_found_and_wait_for_approval(tmp_path: Path) -> None:
+@pytest.mark.parametrize("fixture", [A3, A4, A5], ids=["a3", "a4", "a5"])
+def test_the_example_actions_in_the_fixture_are_found_and_wait_for_approval(
+    tmp_path: Path, fixture: Path
+) -> None:
     from keel import actions
 
-    shutil.copytree(A3, tmp_path / "p")
+    shutil.copytree(fixture, tmp_path / "p")
     rows = actions.listing(tmp_path / "p" / ".keel")
     assert {r.id: r.status for r in rows} == {"daily": "unapproved", "stacking-guard": "unapproved"}

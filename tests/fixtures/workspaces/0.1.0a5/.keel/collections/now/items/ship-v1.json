@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "ship-v1",
+  "collection": "now",
+  "title": "Ship version one",
+  "description": "Everything for the first release.",
+  "state": "planning",
+  "state_since": "2026-12-06",
+  "fields": {
+    "project": "app"
+  }
+}

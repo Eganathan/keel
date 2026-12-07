@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "setup",
+  "collection": "changelog",
+  "title": "Project set up",
+  "description": "The example app was added to Keel.",
+  "state": "dev",
+  "state_since": "2026-12-06",
+  "fields": {
+    "entry": "first-screen",
+    "type": "chore"
+  }
+}

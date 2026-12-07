@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "rca",
+  "title": "Root cause analysis",
+  "description": "open, analysing, fixed, closed. A closed analysis can be reopened.",
+  "states": [
+    {
+      "id": "open",
+      "title": "Open",
+      "initial": true
+    },
+    {
+      "id": "analysing",
+      "title": "Analysing"
+    },
+    {
+      "id": "fixed",
+      "title": "Fixed"
+    },
+    {
+      "id": "closed",
+      "title": "Closed",
+      "final": true
+    }
+  ],
+  "moves": [
+    {
+      "from": "open",
+      "to": "analysing"
+    },
+    {
+      "from": "analysing",
+      "to": "fixed"
+    },
+    {
+      "from": "fixed",
+      "to": "closed"
+    },
+    {
+      "from": "closed",
+      "to": "open"
+    }
+  ]
+}

@@ -41,7 +41,9 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     add.add_argument("name", choices=sorted(BUILT_IN))
     where = add.add_mutually_exclusive_group()
     where.add_argument(
-        "--token-env", metavar="NAME", help="the environment variable holding the bot token"
+        "--token-env",
+        metavar="NAME",
+        help="use a token kept in this environment variable (the default is to ask for it, hidden)",
     )
     where.add_argument(
         "--token-keychain", metavar="NAME", help="or the keychain entry (service keel) holding it"
