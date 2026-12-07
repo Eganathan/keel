@@ -1050,3 +1050,51 @@ def test_pausing_ends_a_wait_that_is_in_progress(home: Path, tmp_path: Path) -> 
     started = time.time()
     assert quick(home, stop(project(tmp_path, "hub")), minutes=5) is None
     assert time.time() - started < 5
+
+
+# -- a plain message belongs to the project you were looking at when you wrote it -----------------------------------------
+
+
+def write_pings(home: Path, pings: list[tuple[float, str]]) -> None:
+    folder = home / "telegram"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "pings.json").write_text(json.dumps({"pings": [[t, k] for t, k in pings]}))
+
+
+def test_a_plain_message_goes_to_the_project_that_pinged_last_before_it_was_written(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    now = time.time()
+    write_pings(home, [(now - 300, "alpha"), (now - 120, "beta"), (now - 5, "alpha")])
+    fake[0].say("what about the docs?", at=now - 200)  # written after alpha's ping, before beta's
+    poll(home)
+    assert notify.take_inbox(home, "alpha") == ["what about the docs?"]
+    assert notify.take_inbox(home, "beta") == []
+
+
+def test_a_ping_that_came_after_the_message_does_not_claim_it(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    """The session that stops first must not collect messages meant for the one the person was looking at."""
+    now = time.time()
+    write_pings(
+        home, [(now - 100, "hub"), (now - 3, "keel")]
+    )  # keel pinged just now, while the backlog is read
+    fake[0].say("for hub, I think", at=now - 60)
+    poll(home)
+    assert notify.take_inbox(home, "keel") == [] and notify.take_inbox(home, "hub") == [
+        "for hub, I think"
+    ]
+
+
+def test_a_message_older_than_any_ping_or_the_window_is_not_guessed_at(
+    home: Path, fake: tuple[FakeTelegram, str]
+) -> None:
+    now = time.time()
+    write_pings(home, [(now - 7200, "alpha")])  # two hours ago: outside the window
+    fake[0].say("hello", at=now - 60)
+    write_pings(
+        home, [(now - 7200, "alpha"), (now - 30, "beta")]
+    )  # beta pinged only after the message
+    poll(home)
+    assert notify.take_inbox(home, "alpha") == [] and notify.take_inbox(home, "beta") == []

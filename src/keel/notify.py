@@ -64,6 +64,8 @@ OWN_WINDOW_MINUTES = 30  # an unaddressed message is Keel's only this long after
 TYPING_TICK = 4  # Telegram shows "typing" for about five seconds, so it is renewed this often
 TYPING_MAX_SECONDS = 1800
 MAX_DONE = 200
+MAX_PINGS = 100
+CLOCK_SLACK = 5  # seconds: Telegram's clock and this machine's may differ a little
 MAX_REPLY = 3500
 LONG_POLL = (
     5  # seconds one getUpdates may wait: short, so a person coming back is noticed within seconds
@@ -382,6 +384,10 @@ def _remember_sent(home: Path, ids: list[int], key: str, cwd: str | None = None)
     sent = dict(list(sent.items())[-MAX_SENT:])
     _write(_state(home, "sent.json"), json.dumps(sent))
     _write(_state(home, "last.json"), json.dumps({"key": key, "at": time.time()}))
+    pings = _read_json(_state(home, "pings.json"), {}).get("pings", [])
+    _write(
+        _state(home, "pings.json"), json.dumps({"pings": [*pings, [time.time(), key]][-MAX_PINGS:]})
+    )
 
 
 def _alive(pid: int) -> bool:
@@ -519,8 +525,19 @@ def _known_projects(home: Path) -> set[str]:
     return known | set(waiting_projects(home))
 
 
+def _looking_at(home: Path, written: float) -> str | None:
+    """The project that pinged last before a message was written: what the person was looking at when they wrote it.
+    Not the project that happens to stop and read the message first."""
+    pings = _read_json(_state(home, "pings.json"), {}).get("pings", [])
+    before = [(float(t), str(k)) for t, k in pings if float(t) <= written + CLOCK_SLACK]
+    if not before:
+        return None
+    when, key = max(before)
+    return key if written - when < OWN_WINDOW_MINUTES * 60 else None
+
+
 def _target(
-    config: Config, home: Path, api: Api, text: str, replied: Any
+    config: Config, home: Path, api: Api, text: str, replied: Any, written: float | None = None
 ) -> tuple[str | None, str, str]:
     """Which project a message is for, the message without its `@project` prefix, and how that was told: `reply`,
     `named`, `waiting` (one session waits), `last` (the project Keel pinged most recently, within the window) or
@@ -548,9 +565,9 @@ def _target(
             api,
         )
         return None, text, "asked"
-    last = _read_json(_state(home, "last.json"), {})
-    if last.get("key") and time.time() - float(last.get("at", 0)) < OWN_WINDOW_MINUTES * 60:
-        return last["key"], text, "last"
+    key = _looking_at(home, written if written is not None else time.time())
+    if key is not None:
+        return key, text, "last"
     return None, text, ""  # nobody at Keel is expecting it
 
 
@@ -666,8 +683,14 @@ def _route(config: Config, home: Path, api: Api, update: dict[str, Any]) -> bool
     mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
     if not text:
         return False
+    written = message.get("date")
     key, text, how = _target(
-        config, home, api, text, (message.get("reply_to_message") or {}).get("message_id")
+        config,
+        home,
+        api,
+        text,
+        (message.get("reply_to_message") or {}).get("message_id"),
+        float(written) if isinstance(written, int | float) else None,
     )
     if how == "asked":
         return True

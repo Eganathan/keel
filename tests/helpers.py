@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
@@ -88,14 +89,16 @@ class FakeTelegram:
         self.updates: list[dict[str, Any]] = []  # what getUpdates hands out, by update_id
         self.next_message_id = 100
 
-    def say(self, text: str, *, chat: int = 42, reply_to: int | None = None) -> None:
+    def say(
+        self, text: str, *, chat: int = 42, reply_to: int | None = None, at: float | None = None
+    ) -> None:
         """A message from a person to the bot, as it would arrive."""
         number = len(self.updates) + 1
         message: dict[str, Any] = {
             "message_id": 1000 + number,
             "chat": {"id": chat, "type": "private"},
             "text": text,
-            "date": 1_700_000_000 + number,
+            "date": int(time.time() if at is None else at),
         }
         if reply_to is not None:
             message["reply_to_message"] = {"message_id": reply_to}

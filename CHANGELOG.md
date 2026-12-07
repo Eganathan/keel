@@ -4,7 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
-(nothing yet)
+- **A plain Telegram message goes to the project you were looking at**: a message with no reply and no `@project` used to go to whichever session stopped and read it first (the last project that pinged *at that moment*). It now goes to the project that pinged last *before you wrote it*, within thirty minutes, using the message's own time, so a session that stops a moment later no longer collects messages meant for another.
 
 ## [0.1.0a5] - 2026-12-07
 
