@@ -565,9 +565,9 @@ def _target(
             api,
         )
         return None, text, "asked"
-    key = _looking_at(home, written if written is not None else time.time())
-    if key is not None:
-        return key, text, "last"
+    seen_last = _looking_at(home, written if written is not None else time.time())
+    if seen_last is not None:
+        return seen_last, text, "last"
     return None, text, ""  # nobody at Keel is expecting it
 
 
