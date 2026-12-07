@@ -1098,3 +1098,96 @@ def test_a_message_older_than_any_ping_or_the_window_is_not_guessed_at(
     )  # beta pinged only after the message
     poll(home)
     assert notify.take_inbox(home, "alpha") == [] and notify.take_inbox(home, "beta") == []
+
+
+# -- keeping the Mac awake while a reply is awaited, and saying so when it slept ----------------------------------------------
+
+
+class Held:
+    """Stands in for the `caffeinate` process."""
+
+    def __init__(self, seconds: float, log: list[str]) -> None:
+        self.seconds, self.log = seconds, log
+        log.append(f"hold {seconds}")
+
+    def release(self) -> None:
+        self.log.append("release")
+
+
+def track_awake(monkeypatch: pytest.MonkeyPatch, seconds: float = 30.0) -> list[str]:
+    log: list[str] = []
+    monkeypatch.setattr(notify, "hold_awake", lambda s: Held(s, log))
+    monkeypatch.setattr(
+        notify, "awake_seconds", lambda config: seconds if config.awake_minutes else 0
+    )
+    return log
+
+
+def test_the_mac_is_held_awake_while_waiting_and_let_go_at_the_end(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = track_awake(monkeypatch)
+    use_config(home, listen_minutes=5, awake_minutes=10)
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.03)
+    assert log[0].startswith("hold") and log[-1] == "release"
+
+
+def test_when_the_awake_window_ends_it_says_so_and_lets_the_mac_sleep(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = track_awake(monkeypatch, seconds=0.3)
+    use_config(home, listen_minutes=5, awake_minutes=1)
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.1)  # waits six seconds
+    said = [p["text"] for p in fake[0].sent() if "sleep" in p["text"]]
+    assert len(said) == 1 and "/keep" in said[0]
+    assert log.count("release") >= 1
+
+
+def test_keep_from_the_phone_holds_the_mac_awake_again(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    log = track_awake(monkeypatch, seconds=0.2)
+    use_config(home, listen_minutes=5, awake_minutes=1)
+    threading.Timer(1.0, lambda: notify.post_control(home, "hub", "keep")).start()
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.06)
+    assert sum(1 for line in log if line.startswith("hold")) >= 2
+
+
+def test_with_awake_minutes_zero_nothing_is_held(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = track_awake(monkeypatch)
+    use_config(home, listen_minutes=5, awake_minutes=0)
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.03)
+    assert log == []
+
+
+def test_a_long_gap_between_checks_is_reported_as_the_mac_having_slept(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    track_awake(monkeypatch)
+    use_config(home, listen_minutes=5, awake_minutes=0)
+    monkeypatch.setattr(notify, "SLEEP_GAP_SECONDS", 0.2)
+    real = notify.poll_once
+    slept = {"once": False}
+
+    def slow(*args: Any, **kwargs: Any) -> bool:
+        if not slept["once"]:
+            slept["once"] = True
+            time.sleep(0.6)  # the Mac "sleeps" between two checks
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(notify, "poll_once", slow)
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.1)
+    assert any("asleep" in p["text"] for p in fake[0].sent())
+
+
+def test_no_caffeinate_means_waiting_works_all_the_same(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert notify.hold_awake(30) is None
+    use_config(home, listen_minutes=5, awake_minutes=10)
+    assert quick(home, stop(project(tmp_path, "hub")), minutes=0.03) is None

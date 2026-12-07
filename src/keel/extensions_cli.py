@@ -126,6 +126,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         help="on (default): while you are away, one message shows Claude's progress (time, steps, tool), edited in place and removed at the end",
     )
     change.add_argument(
+        "--awake-minutes",
+        type=int,
+        help="hold the Mac awake this long while a reply is awaited (default 10, 0: never; macOS only)",
+    )
+    change.add_argument(
         "--away-seconds", type=int, help="no keyboard for this long counts as away (default 90)"
     )
     sub.add_parser(
@@ -460,6 +465,11 @@ def _status(home: Path) -> int:
             print("    keel extensions set telegram --listen-when always")
         else:
             print(f"  you count as away now (idle {int(idle)} s), so it would wait")
+    if config.awake_minutes:
+        print(
+            f"while it waits for your reply the Mac is held awake up to {config.awake_minutes} min, then it says so and lets it sleep (/keep holds it again)"
+            + ("" if sys.platform == "darwin" else " (macOS only: not on this system)")
+        )
     if config.permissions:
         installed = "PermissionRequest" in events
         print(
@@ -600,6 +610,7 @@ def _set(args: argparse.Namespace, home: Path) -> int:
             "detail": args.detail,
             "away_seconds": args.away_seconds,
             "permissions": None if args.permissions is None else args.permissions == "on",
+            "awake_minutes": args.awake_minutes,
             "midturn": None if args.midturn is None else args.midturn == "on",
             "progress": None if args.progress is None else args.progress == "on",
         }.items()

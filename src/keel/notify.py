@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,7 @@ OWN_WINDOW_MINUTES = 30  # an unaddressed message is Keel's only this long after
 TYPING_TICK = 4  # Telegram shows "typing" for about five seconds, so it is renewed this often
 TYPING_MAX_SECONDS = 1800
 PROGRESS_EVERY = 10.0  # seconds between edits of the progress message
+SLEEP_GAP_SECONDS = 45  # a pause this long between two checks means the Mac slept
 MAX_DONE = 200
 MAX_PINGS = 100
 CLOCK_SLACK = 5  # seconds: Telegram's clock and this machine's may differ a little
@@ -114,6 +116,9 @@ class Config:
         True  # receive messages while Claude is working and hand them over between tool calls
     )
     progress: bool = True  # while you are away, one message shows Claude's progress, edited in place, gone at the end
+    awake_minutes: int = (
+        10  # hold the Mac awake this long while a reply is awaited (0: never); macOS only
+    )
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> None:
@@ -795,17 +800,69 @@ def poll_once(config: Config, home: Path, timeout: int = 0, api: Api | None = No
         return True
 
 
+class _Awake:
+    """The `caffeinate` process that keeps the Mac from idle-sleeping, for a bounded time."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.process = process
+
+    def release(self) -> None:
+        with contextlib.suppress(OSError):
+            self.process.terminate()
+
+
+def awake_seconds(config: Config) -> float:
+    return max(0, config.awake_minutes) * 60.0
+
+
+def hold_awake(seconds: float) -> _Awake | None:
+    """Keep the Mac awake for `seconds` (never longer: `caffeinate -t` ends by itself, and Keel releases it earlier).
+    macOS only; returns None where there is nothing to hold with. It reads no input and changes no setting."""
+    if sys.platform != "darwin" or not shutil.which("caffeinate") or seconds <= 0:
+        return None
+    try:
+        return _Awake(
+            subprocess.Popen(  # noqa: S603, S607 - fixed arguments
+                ["caffeinate", "-i", "-t", str(int(seconds))],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+    except OSError:
+        return None
+
+
 def wait_for_reply(
     config: Config, home: Path, key: str, minutes: float, tick: float = 1.0, api: Api | None = None
 ) -> tuple[list[dict[str, Any]], str]:
     """Wait up to `minutes` for something said to project `key`. Returns the texts and why it stopped: `reply`,
     `timeout`, or `back` (a person returned to the keyboard, so the session is theirs again). Registers as waiting so an
-    unaddressed message can find this session, and always unregisters, even when interrupted."""
+    unaddressed message can find this session, and always unregisters, even when interrupted. While waiting the Mac is
+    held awake for a bounded time (a sleeping Mac hears nothing), and a long gap between checks is reported as sleep."""
     api = api or open_api(config, home)
     deadline = time.time() + minutes * 60
     register_waiting(home, key, minutes)
+    awake = hold_awake(awake_seconds(config)) if awake_seconds(config) > 0 else None
+    awake_until = time.time() + awake_seconds(config)
+    last_check = time.time()
     try:
         while True:
+            now = time.time()
+            if (
+                now - last_check > SLEEP_GAP_SECONDS
+            ):  # the clock jumped: the Mac was asleep, so say why it was quiet
+                gap = round((now - last_check) / 60)
+                note(home, "info", "the Mac was asleep", project=key, minutes=gap)
+                with contextlib.suppress(KeelError):
+                    send(
+                        config,
+                        home,
+                        None,
+                        f"💤 The Mac was asleep for about {max(1, gap)} min; listening again ({key}).",
+                        api,
+                    )
+            last_check = now
             texts = take_inbox_items(home, key)
             if texts:
                 return texts, "reply"
@@ -815,6 +872,23 @@ def wait_for_reply(
             if "keep" in take_control(home, key):
                 deadline = time.time() + minutes * 60
                 register_waiting(home, key, minutes)
+                if awake is not None:
+                    awake.release()
+                awake = hold_awake(awake_seconds(config)) if awake_seconds(config) > 0 else None
+                awake_until = time.time() + awake_seconds(config)
+            if awake is not None and time.time() > awake_until:
+                awake.release()
+                awake = None  # the window ended: let the Mac sleep, and say so once
+                note(home, "info", "stopped holding the Mac awake", project=key)
+                with contextlib.suppress(KeelError):
+                    send(
+                        config,
+                        home,
+                        None,
+                        f"💤 No message for {config.awake_minutes} min, so I let the Mac sleep ({key}). "
+                        "Send /keep to hold it awake again.",
+                        api,
+                    )
             config = (
                 load_config(home) or config
             )  # a setting changed while waiting takes effect at once
@@ -834,6 +908,8 @@ def wait_for_reply(
             if not polled or tick < 1:
                 time.sleep(min(tick, max(0.0, remaining)))
     finally:
+        if awake is not None:
+            awake.release()
         unregister_waiting(home, key)
 
 
