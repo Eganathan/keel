@@ -110,5 +110,5 @@ def test_agents_are_told_they_can_save_repeated_work_as_actions(tmp_path: Path) 
     ws = Workspace.init(tmp_path / ".keel", "G")
     install_tracker(ws)
     text = agent_guide(ws)
-    assert "draft_action" in text and "cannot approve" in text and "list_actions" in text
+    assert "draft_action" in text and "ready at once" in text and "list_actions" in text
     assert "draft_action" in agents_md_block()  # the always-loaded block points to it

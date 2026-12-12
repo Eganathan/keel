@@ -1,7 +1,7 @@
 """Verification of work: has a passing check been recorded for the code as it is now?
 
 A verification is recorded on the item (`verify_result`, `verified_commit`) by `record_verification` (an agent that
-ran its own tests) or `keel verify` (a person at a terminal, running the item's `verify` command). It counts for a
+ran its own tests) or `keel verify` (which runs the item's `verify` command, from a terminal or an agent's shell). It counts for a
 move that carries the `require_verified` rule while the repository is still at the commit it was recorded at; with
 no repository a passing result is enough. Nothing here runs a command.
 """

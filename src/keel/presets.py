@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from keel.errors import NotFoundError
 from keel.model import Collection, FieldDef
 from keel.store import Workspace
 from keel.work import WORK_FIELDS
@@ -12,6 +13,11 @@ from keel.workflow import ANY, Move, Rule, State, Workflow
 
 def _verified_rule(require_verification: bool) -> tuple[Rule, ...]:
     return (Rule("require_verified"),) if require_verification else ()
+
+
+_DROP_RULES = (
+    Rule("require_field", "drop_reason", message="say why it is dropped (field drop_reason)"),
+)
 
 
 def _todo_workflow(definition_of_done: bool, require_verification: bool = False) -> Workflow:
@@ -30,12 +36,14 @@ def _todo_workflow(definition_of_done: bool, require_verification: bool = False)
     return Workflow(
         id="todo",
         title="Todo",
-        description="open, in progress, testing, done. Done items can be reopened.",
+        description="open, in progress, testing, done, or dropped (no longer wanted, with a reason). "
+        "Done and dropped items can be reopened.",
         states=(
             State("open", "Open", initial=True),
             State("in-progress", "In progress"),
             State("testing", "Testing"),
             State("done", "Done", final=True),
+            State("dropped", "Dropped", final=True),
         ),
         moves=(
             Move("open", "in-progress"),
@@ -43,6 +51,10 @@ def _todo_workflow(definition_of_done: bool, require_verification: bool = False)
             Move("testing", "done"),
             Move("testing", "in-progress"),
             Move("done", "open"),
+            Move("open", "dropped", _DROP_RULES),
+            Move("in-progress", "dropped", _DROP_RULES),
+            Move("testing", "dropped", _DROP_RULES),
+            Move("dropped", "open"),
         ),
     )
 
@@ -80,6 +92,34 @@ RELEASE_WORKFLOW = Workflow(
         Move(ANY, "planned"),
     ),
 )
+
+
+def ensure_dropped(workspace: Workspace) -> bool:
+    """Give a todo workflow made before `dropped` existed that final state, with the moves into it from the states it
+    has. Only adds: nothing is changed or removed. Returns whether it changed anything. `keel upgrade` calls it."""
+    try:
+        flow = workspace.get_workflow("todo")
+    except NotFoundError:
+        return False
+    if any(s.id == "dropped" for s in flow.states):
+        return False
+    have = {s.id for s in flow.states}
+    wanted = (
+        Move("open", "dropped", _DROP_RULES),
+        Move("in-progress", "dropped", _DROP_RULES),
+        Move("testing", "dropped", _DROP_RULES),
+        Move("dropped", "open"),
+    )
+    moves = tuple(m for m in wanted if {m.from_state} <= have | {"dropped"})
+    workspace.replace_workflow(
+        replace(
+            flow,
+            states=(*flow.states, State("dropped", "Dropped", final=True)),
+            moves=(*flow.moves, *moves),
+        )
+    )
+    workspace.add_missing_fields("todos", (FieldDef("drop_reason", "text", "Why it was dropped"),))
+    return True
 
 
 def install_tracker(
@@ -126,6 +166,7 @@ def _tracker_collections() -> tuple[Collection, ...]:
                 FieldDef("project", "text", "Project"),
                 FieldDef("sprint", "text", "Sprint"),
                 FieldDef("source", "text", "Source"),
+                FieldDef("drop_reason", "text", "Why it was dropped"),
                 *WORK_FIELDS,
             ),
         ),

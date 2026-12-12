@@ -109,6 +109,19 @@ def test_the_briefing_carries_one_cheap_line_until_setup_is_done(hub: Workspace)
     assert "Setup" in text and "need attention" in text
 
 
+def test_optional_chores_stay_out_of_the_briefing_once_the_essentials_are_done(
+    hub: Workspace,
+) -> None:
+    for what in ("all", "hooks", "mcp"):
+        assert main(["init-agent", "--write", what, "--workspace", str(hub.root)]) == 0
+    found = steps(hub)
+    assert (
+        found["modes"]["state"] != "done" or found["permissions"]["state"] != "done"
+    )  # chores remain
+    data = Toolbox(hub, client="hook").call("briefing", {"all_projects": True})
+    assert "setup" not in data  # ... but `keel setup` lists them; a coding session is not nagged
+
+
 def test_setup_command_shows_the_checklist_and_sets_the_mode(
     hub: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:

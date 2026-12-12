@@ -1,0 +1,29 @@
+{
+  "name": "use_tool",
+  "description": "Run any Keel tool that is not in your tool list, by name: use find_tool to learn its name and arguments, then call this with the name and its arguments. It checks them exactly as a direct call would, and refuses what is read-only or switched off.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "type": "string",
+        "pattern": "^[a-z_]+$",
+        "description": "The tool's name, as find_tool shows it."
+      },
+      "arguments": {
+        "type": "object",
+        "description": "The tool's own arguments, as find_tool shows them."
+      }
+    },
+    "required": [
+      "name"
+    ]
+  }
+}

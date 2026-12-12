@@ -39,7 +39,7 @@ def test_a_refused_move_says_what_is_allowed_as_data(ws: Workspace) -> None:
     box = Toolbox(ws, client="cli")
     error = refused(box, "move_item", {"collection": "todos", "id": "a", "to_state": "testing"})
     assert error.code == "move_not_allowed"
-    assert error.detail == {"from": "open", "to": "testing", "allowed": ["in-progress"]}
+    assert error.detail == {"from": "open", "to": "testing", "allowed": ["in-progress", "dropped"]}
     error = refused(box, "move_item", {"collection": "todos", "id": "a", "to_state": "nope"})
     assert error.code == "unknown_state" and "in-progress" in error.detail["valid"]
 

@@ -72,6 +72,13 @@
       "type": "boolean",
       "description": "With projects_root: every folder there that is not ignored counts as a project the moment it exists, with no registration. Default false: folders are suggested and a person chooses."
     },
+    "capture": {
+      "enum": [
+        "on",
+        "off"
+      ],
+      "description": "Whether Keel records work an agent finished but did not record (a todo moved to done and a changelog row, made from the changed files and the agent's own words when it stops). On by default; the KEEL_CAPTURE=off environment variable also turns it off."
+    },
     "agent_setup": {
       "enum": [
         "ask",

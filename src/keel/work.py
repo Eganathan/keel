@@ -8,6 +8,7 @@ behaviours in this module work only on collections that define the fields they u
 from __future__ import annotations
 
 import datetime
+import re
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
@@ -46,15 +47,22 @@ def ensure_work_fields(workspace: Workspace) -> dict[str, list[str]]:
     return added
 
 
-def require_fields(collection: Collection, *names: str) -> None:
-    """Raise unless `collection` defines every field named, saying how to get them."""
+def require_fields(workspace: Workspace, collection: Collection, *names: str) -> None:
+    """Make sure `collection` has every field named. A missing work field (notes, claim, branch, ...) is added to
+    the collection, since an optional text field changes nothing that exists; anything else cannot be invented, so
+    it is refused with the way to add it."""
     have = {f.name for f in collection.fields}
     missing = [n for n in names if n not in have]
-    if missing:
+    if not missing:
+        return
+    known = [f for f in WORK_FIELDS if f.name in missing]
+    unknown = [n for n in missing if n not in {f.name for f in known}]
+    if unknown:
         raise ConflictError(
-            f"collection {collection.id} has no {', '.join(missing)} field; add it, or run `keel upgrade` "
-            "to give the work collections the work fields"
+            f"collection {collection.id} has no {', '.join(unknown)} field: add it to "
+            f"collections/{collection.id}/collection.json in the workspace"
         )
+    workspace.add_missing_fields(collection.id, known)
 
 
 # -- claims ------------------------------------------------------------------------------------------------------
@@ -84,10 +92,20 @@ def live_claim(item: Item, now: datetime.datetime) -> tuple[str, datetime.dateti
     return live_holder(item.fields, now)
 
 
+_UNNAMED = re.compile(r"^(cli|hook|mcp(-\d+)?)$")
+
+
+def same_actor(holder: str, actor: str) -> bool:
+    """Whether `holder` and `actor` are one session. Sessions that named themselves (`KEEL_ACTOR`) are told apart by
+    name. One that did not reaches Keel as `mcp-<pid>` through the server and as `cli` through its shell, which are
+    the same agent, so two unnamed actors never block each other."""
+    return holder == actor or bool(_UNNAMED.match(holder) and _UNNAMED.match(actor))
+
+
 def claim_conflict(item: Item, actor: str, now: datetime.datetime) -> ConflictError | None:
     """An error to raise when someone other than `actor` holds a live claim on `item`; None when it is free."""
     held = live_claim(item, now)
-    if held is None or held[0] == actor:
+    if held is None or same_actor(held[0], actor):
         return None
     holder, until = held
     return ConflictError(

@@ -57,7 +57,7 @@ def start(
 ) -> tuple[Item, str]:
     """Claim the item, move it into work, record the branch. Returns the item and the branch suggested for it.
     Starting work that is already in progress just refreshes the claim, so resuming is safe."""
-    require_fields(collection, CLAIMED_BY, CLAIM_EXPIRES, "branch")
+    require_fields(workspace, collection, CLAIMED_BY, CLAIM_EXPIRES, "branch")
     flow = _flow(workspace, collection)
     item = workspace.get_item(collection.id, item_id)
     current = item.state or flow.initial.id
@@ -87,7 +87,7 @@ def add_note(
     text: str,
 ) -> Item:
     """Append `text` as a dated, signed line to the item's notes."""
-    require_fields(collection, NOTES)
+    require_fields(workspace, collection, NOTES)
     clean = " ".join(text.split())
     if not clean:
         raise ValidationError("a note needs some text")
@@ -156,7 +156,7 @@ def finish(
     note: str | None = None,
     changelog: bool = True,
 ) -> Item:
-    require_fields(collection, CLAIMED_BY, CLAIM_EXPIRES, NOTES)
+    require_fields(workspace, collection, CLAIMED_BY, CLAIM_EXPIRES, NOTES)
     flow = _flow(workspace, collection)
     item = workspace.get_item(collection.id, item_id)
     current = item.state or flow.initial.id

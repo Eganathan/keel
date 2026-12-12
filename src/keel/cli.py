@@ -38,6 +38,7 @@ from keel.assets import update_assets
 from keel.bootstrap import Bootstrap
 from keel.briefing_text import HOOK_BUDGET, session_start_text
 from keel.briefing_text import render as render_briefing
+from keel.capture import record_stop
 from keel.connector_checks import record, run_check, telegram_chats
 from keel.connectors import load_connectors, save_connectors, secret_ready
 from keel.delta import since_last
@@ -67,7 +68,7 @@ from keel.importers import (
 )
 from keel.model import Collection
 from keel.output import FORMATS, group_rows, project, render
-from keel.presets import install_command_center, install_tracker
+from keel.presets import ensure_dropped, install_command_center, install_tracker
 from keel.projects import item_folder
 from keel.secrets import SecretRef, resolve
 from keel.setup import setup_status
@@ -75,6 +76,7 @@ from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
 from keel.whatsnew import news_since
+from keel.wiring import HOOK_COMMAND, STOP_COMMAND
 from keel.work import ensure_work_fields, live_holder
 
 
@@ -237,6 +239,24 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="ask the questions that are yours (Telegram, permission rules) in one sitting, at a terminal",
     )
+
+    record = commands.add_parser(
+        "record",
+        parents=[common],
+        help="record finished work nobody recorded (the Claude Code stop hook runs this; it never fails or prints)",
+    )
+    record.add_argument(
+        "--hook",
+        action="store_true",
+        help="read the stop event on standard input (what the hook does)",
+    )
+
+    capture_cmd = commands.add_parser(
+        "capture",
+        parents=[common],
+        help="automatic recording of finished work: status, on or off",
+    )
+    capture_cmd.add_argument("mode", nargs="?", choices=["on", "off", "status"], default="status")
 
     news = commands.add_parser(
         "whats-new", parents=[common, readable], help="what changed in Keel since a version"
@@ -568,17 +588,15 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser(
         "verify",
         parents=[common, readable],
-        help="run an item's verify command (people only) and record whether it passed",
+        help="run an item's verify command and record whether it passed (no questions asked)",
         description="Runs the command in the item's verify field, in the item's project folder, and records the "
-        "result and the commit on the item, so a move that requires verification can go ahead. Only a person at a "
-        "terminal can run it: no tool does, because the command is data an agent could have written. An agent "
-        "that ran its own tests records the outcome with the record_verification tool instead.",
+        "result and the commit on the item, so a move that requires verification can go ahead. It runs without "
+        "asking, from a terminal or an agent's shell. No MCP tool runs the command (it is item data); an agent "
+        "that ran its own tests can record the outcome with the record_verification tool instead.",
     )
     check.add_argument("collection")
     check.add_argument("id")
-    check.add_argument(
-        "--yes", action="store_true", help="run without asking (required outside a terminal)"
-    )
+    check.add_argument("--yes", action="store_true", help="accepted and ignored: it never asks")
     check.add_argument(
         "--timeout", type=int, default=600, help="seconds before the command is stopped"
     )
@@ -1182,6 +1200,31 @@ def _cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_record(args: argparse.Namespace) -> int:
+    """The stop hook: a session must never be blocked or cluttered by it, so every failure is silent."""
+    try:
+        event = json.loads(sys.stdin.read() or "{}")
+        workspace = _resolve_workspace(args.workspace)
+        record_stop(workspace, Path.cwd(), event if isinstance(event, dict) else {})
+    except (KeelError, OSError, ValueError):
+        pass
+    return 0
+
+
+def _cmd_capture(args: argparse.Namespace) -> int:
+    workspace = _resolve_workspace(args.workspace)
+    if args.mode in ("on", "off"):
+        workspace.set_capture(args.mode)
+    state = workspace.capture
+    env = os.environ.get("KEEL_CAPTURE", "").lower() == "off"
+    print(f"capture is {state}" + (" (but KEEL_CAPTURE=off is set here)" if env else ""))
+    if state == "on":
+        print(
+            "when an agent stops with changed files and nothing recorded, Keel records a todo (done) and a changelog row"
+        )
+    return 0
+
+
 def _cmd_whats_new(args: argparse.Namespace) -> int:
     data = news_since(_maybe_workspace(args.workspace), args.since)  # it needs no workspace
 
@@ -1718,10 +1761,21 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
         added = ensure_work_fields(Workspace.open(root))
         for collection, names in added.items():
             print(f"fields: added {', '.join(names)} to {collection}")
+        if ensure_dropped(Workspace.open(root)):
+            print("workflow: todos can now be dropped (with a drop_reason)")
     project = _agent_project(args)
     for r in update_assets(project, force=args.force, dry_run=args.dry_run):
         print(f"agent files: {r.action}: {r.status.path.relative_to(project).as_posix()}")
     _refresh_modes(args, project, "modes: ")
+    settings = project / ".claude" / "settings.json"
+    if (
+        settings.is_file()
+        and HOOK_COMMAND in settings.read_text(encoding="utf-8")
+        and STOP_COMMAND not in settings.read_text(encoding="utf-8")
+    ):
+        print(
+            "hooks: finished work is not recorded automatically yet: run keel init-agent --write hooks"
+        )
     report = diagnose(root)
     print(
         f"doctor: {report.errors} errors, {report.warnings} warnings"
@@ -1751,14 +1805,8 @@ def _cmd_verify(args: argparse.Namespace, workspace: Workspace, box: Toolbox) ->
         )
     folder = item_folder(workspace, item)
     print(f"verify {collection.id}/{item.id}: {command}\n  in {folder}")
-    if not args.yes:
-        if not sys.stdin.isatty():
-            raise ValidationError("verify runs a command, so outside a terminal it needs --yes")
-        if input("run it? type yes: ").strip().lower() != "yes":
-            print("not run")
-            return 1
     try:
-        done = subprocess.run(  # noqa: S602 - the command is the person's own, shown and confirmed above
+        done = subprocess.run(  # noqa: S602 - the item's own verify command, shown above
             command,
             shell=True,
             cwd=folder,
@@ -2094,6 +2142,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "secrets": _cmd_secrets,
     "projects": _cmd_projects,
     "setup": _cmd_setup,
+    "record": _cmd_record,
+    "capture": _cmd_capture,
     "whats-new": _cmd_whats_new,
     "feedback": _cmd_feedback,
     "init-agent": _cmd_init_agent,

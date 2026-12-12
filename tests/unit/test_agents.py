@@ -239,4 +239,5 @@ def test_the_hook_text_does_not_depend_on_mcp_being_registered(
 ) -> None:
     assert main(["briefing", "--hook"]) == 0
     text = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
-    assert "If the keel MCP tools are not available" in text and "keel list" in text
+    assert "not available" in text and "/mcp" in text and "keel list" in text
+    assert "by hand" not in text  # nothing tells an agent the folder is off limits

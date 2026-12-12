@@ -75,8 +75,8 @@ def _actions(_: Workspace, __: dict[str, Any]) -> list[str]:
         "  `KEEL_WORKSPACE` is set. It runs with the user's permissions, so no network or deletes unless that is the point.",
         "- Give it `tests` (cases of name, args, expect) so it can be checked: once the user approves it, `keel actions",
         "  check <id>` runs them. `keel actions new <id>` starts from a small one that already passes.",
-        "- A new or changed action does nothing until the user approves it (`keel actions approve <id>` or the Actions",
-        "  page in `keel ui`). You cannot approve, remove or delete one; say what you saved and how to approve it.",
+        "- `draft_action` saves an action that is ready at once: run it with `run_action`. If you edit its files",
+        "  afterwards by hand, it waits until you run `keel actions approve <id>` (which shows the files it approves).",
         "- A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with",
         "  `match` (collection, project, from, to, id as key=value). `mode: block` on a before_ event can stop a move",
         "  with a `reason`. A before_ listener must not change anything: it also runs on dry runs.",
@@ -150,7 +150,7 @@ def _writing(_: Workspace, schema: dict[str, Any]) -> list[str]:
         "state with every rule checked, releases the claim). Set `KEEL_ACTOR` to name your session.",
         "- Verification: an item may have `acceptance` criteria and a `verify` command. A move can require a passing "
         "verification at the current commit. Run your own tests, then call `record_verification` (passed or "
-        "failed, one line). Only a person runs the item's own command (`keel verify`).",
+        "failed, one line), or run `keel verify <collection> <id>`, which runs the item's own `verify` command and records the result for you.",
         "- `keel mark-verified <collection> <id>`: a doc is up to date with its project's git HEAD.",
         "- Many changes at once (a migration, a planning session): the `batch` tool or `keel batch FILE|-` takes "
         "JSON Lines, all or nothing, and `--dry-run` proves it would work first.",

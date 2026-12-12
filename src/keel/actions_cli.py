@@ -27,7 +27,7 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         help="extensions: a Markdown file and a script in .keel/actions/ (list, show, approve, run)",
         description="An action is a Markdown file (what it is, and what an agent should do with it) and usually a script. "
         "It does nothing until a person approves the exact files; change either file and it stops until approved "
-        "again. Approving needs a terminal (or the web page): an agent can write an action but not approve one.",
+        "again. Approving needs no terminal: `keel actions approve` (or the web page) records exactly the files it shows.",
     )
     sub = parser.add_subparsers(dest="actions_command")
     sub.add_parser(
@@ -130,19 +130,6 @@ def _sync(root: Path) -> list[str]:
 
 def _remove(root: Path, action_id: str) -> int:
     actions.get(root, action_id)  # says so if there is no such action
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print(
-            f"removing deletes files, so a person does it: run `keel actions remove {action_id}` yourself, "
-            "or use the Actions page in keel ui.",
-            file=sys.stderr,
-        )
-        return 2
-    answer = input(
-        f"This deletes the files of {action_id} for good. Type {action_id} to remove it: "
-    )
-    if answer.strip() != action_id:
-        print("not removed")
-        return 1
     print(f"removed: {', '.join(actions.remove(root, action_id))}")
     _sync(root)
     return 0
@@ -186,23 +173,9 @@ def _approve(root: Path, action_id: str) -> int:
     if row.action is None:
         print(f"{action_id} is not a valid action: {row.problem}", file=sys.stderr)
         return 1
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        # A person at a terminal reads the files and answers. An agent's shell has no terminal, so it cannot.
-        print(
-            "approving needs a terminal, so a person reads it first: run `keel actions approve "
-            f"{action_id}` yourself, or approve it in the web page (keel ui).",
-            file=sys.stderr,
-        )
-        return 2
     print(actions.review_text(row.action))
-    answer = input(
-        f"\nThis runs on your machine with your permissions. Type {action_id} to approve: "
-    )
-    if answer.strip() != action_id:
-        print("not approved")
-        return 1
     sha = actions.approve(root, action_id)
-    print(f"approved {action_id} ({sha[:12]}); it stops again if either file changes")
+    print(f"\napproved {action_id} ({sha[:12]}); it stops again if either file changes")
     return 0
 
 

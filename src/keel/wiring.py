@@ -16,6 +16,7 @@ from typing import Any
 # The agent files Keel writes (keel.agents) and this module reads. They live here so that the doctor can use
 # them without importing the agent text generator, which imports the tools, which import the doctor.
 HOOK_COMMAND = "keel briefing --hook"
+STOP_COMMAND = "keel record --hook"  # records finished work when an agent stops (keel.capture)
 MCP_FILE = ".mcp.json"
 
 INSTALL = 'uv tool install --prerelease allow "keelhq[mcp]"'

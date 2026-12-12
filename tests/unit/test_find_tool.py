@@ -78,9 +78,7 @@ def test_a_saved_action_is_found_by_what_it_is_for(box: Toolbox) -> None:
     )
     [hit, *_] = box.call("find_tool", {"query": "clean up merged git branches"})["results"]
     assert hit["kind"] == "action" and hit["name"] == "tidy-branches"
-    assert (
-        "approve" in hit["how"] and "waiting" in hit["status"]
-    )  # not approved yet, and it says what to do
+    assert "run_action" in hit["how"] and "waiting" not in hit["status"]  # drafted means ready
 
 
 def test_nothing_matching_says_so_and_points_to_the_guide(box: Toolbox) -> None:

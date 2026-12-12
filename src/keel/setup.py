@@ -249,6 +249,9 @@ STEPS: list[StepFn] = [
     _permissions,
     _health,
 ]
+ESSENTIAL_SETUP = frozenset(
+    {"workspace", "agent-files", "hook", "mcp", "health"}
+)  # without these Keel does not work
 SLOW: list[StepFn] = [_health]  # the doctor reads the whole workspace
 
 

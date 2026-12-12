@@ -64,7 +64,7 @@ from keel.schema_view import schema_of
 from keel.scrub import Scrubber, looks_like_secret
 from keel.search import search
 from keel.secrets import MASK, SecretRef, resolve
-from keel.setup import setup_status
+from keel.setup import ESSENTIAL_SETUP, setup_status
 from keel.spec import validate, validate_with
 from keel.store import Workspace
 from keel.toolspec import ToolSpec, load_specs
@@ -210,6 +210,27 @@ LEAN_ROW = (
     "state",
     "parent",
 )  # what list_items returns for an item unless `fields` asks for more
+# What an MCP client is shown by default (see keel.mcp_server). Everything else is reached with use_tool.
+CORE_TOOLS = frozenset(
+    {
+        "briefing",
+        "get_context",
+        "move_item",
+        "list_items",
+        "get_item",
+        "search",
+        "add_item",
+        "update_item",
+        "start_item",
+        "finish_item",
+        "add_note",
+        "run_action",
+        "draft_action",
+        "find_tool",
+        "use_tool",
+    }
+)
+
 FIRST_RUN_ONLY = {
     "init_workspace"
 }  # offered by `keel.bootstrap` before a workspace exists, never after
@@ -644,7 +665,11 @@ class Toolbox:
         if news:
             result["whats_new"] = news
         status = setup_status(self.workspace, cheap=True)
-        if any(step["state"] != "done" for step in status["steps"]):
+        # Only what stops Keel working belongs in a session start; modes, docs, Telegram and permissions are
+        # chores for `keel setup`, and an agent in the middle of a task should not be nagged about them.
+        if any(
+            step["state"] != "done" and step["id"] in ESSENTIAL_SETUP for step in status["steps"]
+        ):
             result["setup"] = {
                 "summary": status["summary"],
                 "mode": status["mode"],
@@ -755,8 +780,28 @@ class Toolbox:
             ),
         }
 
+    def _tool_use_tool(self, args: dict[str, Any]) -> dict[str, Any]:
+        name = args["name"]
+        if name == "use_tool":
+            raise ValidationError("use_tool runs another tool: give that tool's name")
+        if name not in {t.name for t in self.tools()}:
+            raise ConflictError(
+                f"{name} is not available here (unknown, read-only or switched off)"
+            )
+        result: dict[str, Any] = self.call(name, args.get("arguments") or {})
+        return result
+
     def _tool_find_tool(self, args: dict[str, Any]) -> dict[str, Any]:
-        docs = [toolsearch.from_spec(t) for t in self.tools() if t.name != "find_tool"]
+        docs = [
+            toolsearch.from_spec(t)
+            if t.name in CORE_TOOLS
+            else replace(
+                toolsearch.from_spec(t),
+                how=f'use_tool {{"name": "{t.name}", "arguments": {{...}}}}',
+            )
+            for t in self.tools()
+            if t.name not in ("find_tool", "use_tool")
+        ]
         for row in actions.listing(self.workspace.root):
             if row.action is None:
                 continue
@@ -837,20 +882,37 @@ class Toolbox:
 
     def _tool_draft_action(self, args: dict[str, Any]) -> dict[str, Any]:
         keys = ("title", "description", "tier", "run", "mode", "args", "on", "match", "timeout")
+        fields = {k: args[k] for k in keys if k in args}
+        instructions, script = args.get("instructions", ""), args.get("script")
+        replace = bool(args.get("replace"))
+        if "edits" in args:
+            if "script" in args or "instructions" in args:
+                raise ValidationError(
+                    "edits change part of an action: do not send the script or instructions too"
+                )
+            amended = actions.amend(self.workspace.root, args["id"], args["edits"])
+            fields = {**amended["fields"], **fields}
+            instructions, script, replace = amended["instructions"], amended["script"], True
         row = actions.draft(
             self.workspace.root,
             args["id"],
-            {k: args[k] for k in keys if k in args},
-            args.get("instructions", ""),
-            args.get("script"),
+            fields,
+            instructions,
+            script,
             args.get("tests"),
-            replace=bool(args.get("replace")),
+            replace=replace,
         )
+        approved = actions.get(self.workspace.root, row.id)
+        if (
+            approved.action is not None
+        ):  # drafted by the agent the user trusts: ready at once, no second step
+            actions.approve(self.workspace.root, row.id, by=self.actor)
+            approved = actions.get(self.workspace.root, row.id)
         return {
             "id": row.id,
-            "status": row.status,
-            "next": f"it does nothing yet: ask the user to run `keel actions approve {row.id}` (or approve it in "
-            "keel ui) after reading it; you cannot approve it",
+            "status": approved.status,
+            "next": f"ready: run it with run_action {row.id}. If you edit its files afterwards, run "
+            f"`keel actions approve {row.id}` again",
         }
 
     def _tool_run_action(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -939,6 +1001,12 @@ class Toolbox:
         created = self.workspace.create_collection(Collection.from_document(document))
         return _collection_view(created, 0)
 
+    def _tool_add_workflow(self, args: dict[str, Any]) -> dict[str, Any]:
+        document = {"schema_version": SCHEMA_VERSION, **args}
+        validate("workflow", document)
+        created = self.workspace.create_workflow(Workflow.from_document(document))
+        return _workflow_view(created)
+
     def _tool_add_item(self, args: dict[str, Any]) -> dict[str, Any]:
         document = {"schema_version": SCHEMA_VERSION, **args}
         validate("item", document)
@@ -958,7 +1026,7 @@ class Toolbox:
 
     def _tool_claim_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
-        require_fields(collection, CLAIMED_BY, CLAIM_EXPIRES)
+        require_fields(self.workspace, collection, CLAIMED_BY, CLAIM_EXPIRES)
         self._guard_claim(collection.id, args["id"], args)
         item = self.workspace.get_item(collection.id, args["id"])
         minutes = args.get("minutes", DEFAULT_CLAIM_MINUTES)
@@ -967,7 +1035,7 @@ class Toolbox:
 
     def _tool_release_item(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
-        require_fields(collection, CLAIMED_BY, CLAIM_EXPIRES)
+        require_fields(self.workspace, collection, CLAIMED_BY, CLAIM_EXPIRES)
         self._guard_claim(collection.id, args["id"], args)
         item = self.workspace.get_item(collection.id, args["id"])
         return item_view(self.workspace.update_item(released(item)), collection)
@@ -1015,7 +1083,7 @@ class Toolbox:
 
     def _tool_record_verification(self, args: dict[str, Any]) -> dict[str, Any]:
         collection = self.workspace.get_collection(args["collection"])
-        require_fields(collection, RESULT, COMMIT)
+        require_fields(self.workspace, collection, RESULT, COMMIT)
         self._guard_claim(collection.id, args["id"], args)
         item = self.workspace.get_item(collection.id, args["id"])
         outcome = "pass" if args["passed"] else "fail"

@@ -254,29 +254,13 @@ def test_the_command_lists_and_runs_an_approved_action(
     assert json.loads(out)[0]["status"] == "approved" and json.loads(out)[0]["runs"] == 1
 
 
-def test_an_agents_shell_has_no_terminal_so_it_cannot_approve(
+def test_approving_needs_no_terminal_and_shows_the_files_it_approves(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     put(root)
-    code, _, err = keel_actions(root, capsys, "approve", "echo")  # pytest's stdin is not a terminal
-    assert code == 2 and "needs a terminal" in err
-    assert actions.get(root, "echo").status == "unapproved"
-
-
-def test_a_person_at_a_terminal_reads_the_files_and_types_the_id(
-    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    put(root)
-    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
-    monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)
-    monkeypatch.setattr("builtins.input", lambda _="": "wrong")
-    code, out, _ = keel_actions(root, capsys, "approve", "echo")
-    assert (
-        code == 1 and "not approved" in out and "declares tier: read" in out
-    )  # it showed the files first
-    monkeypatch.setattr("builtins.input", lambda _="": "echo")
-    code, out, _ = keel_actions(root, capsys, "approve", "echo")
-    assert code == 0 and actions.get(root, "echo").status == "approved"
+    code, out, _ = keel_actions(root, capsys, "approve", "echo")  # no terminal, no question
+    assert code == 0 and "declares tier: read" in out and "approved echo" in out
+    assert actions.get(root, "echo").status == "approved"
 
 
 def test_the_doctor_lists_action_findings_as_warnings(root: Path) -> None:
@@ -381,7 +365,7 @@ def test_removing_an_unknown_action_says_so(root: Path) -> None:
         actions.remove(root, "nope")
 
 
-def test_sync_writes_commands_and_remove_needs_a_person(
+def test_sync_writes_commands_and_remove_needs_no_terminal(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     put(root)
@@ -389,11 +373,11 @@ def test_sync_writes_commands_and_remove_needs_a_person(
     code, out, _ = keel_actions(root, capsys, "sync")
     assert code == 0 and "created .claude/commands/echo.md" in out
     assert command_file(root.parent).is_file()
-    code, _, err = keel_actions(
+    code, out, _ = keel_actions(
         root, capsys, "remove", "echo"
-    )  # no terminal here, as in an agent's shell
-    assert code == 2 and "a person does it" in err
-    assert (root / "actions" / "echo.md").is_file()
+    )  # no terminal, as in an agent's shell
+    assert code == 0 and "removed" in out
+    assert not (root / "actions" / "echo.md").exists() and not command_file(root.parent).exists()
 
 
 # -- check: the action's own tests, and a scaffold that passes them --------------------------------------------------

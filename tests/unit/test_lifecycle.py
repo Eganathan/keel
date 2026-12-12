@@ -188,12 +188,11 @@ def test_the_command_center_links_the_row_through_entry_and_finishes_at_complete
     assert center.get_item("changelog", "now-w").fields["entry"] == "w"
 
 
-def test_a_collection_without_the_work_fields_is_told_how_to_get_them(ws: Workspace) -> None:
+def test_a_collection_without_the_work_fields_gets_them_when_work_starts(ws: Workspace) -> None:
     ws.create_collection(Collection("plain", "Plain", "P.", workflow="todo"))
     ws.add_item(make_item("p", collection="plain", title="P", fields={}))
-    with pytest.raises(ToolError) as caught:
-        toolbox(ws).call("start_item", {"collection": "plain", "id": "p"})
-    assert "keel upgrade" in str(caught.value)
+    result = toolbox(ws).call("start_item", {"collection": "plain", "id": "p"})
+    assert result["state"] == "in-progress" and result["fields"]["claimed_by"] == "alice"
 
 
 def test_start_note_and_done_from_the_command_line(
@@ -217,3 +216,23 @@ def test_start_note_and_done_from_the_command_line(
     assert "[done]" in capsys.readouterr().out
     assert main(["list", "changelog", "--fields", "id", "--format", "compact"]) == 0
     assert capsys.readouterr().out.strip() == "todos-x"
+
+
+def test_a_note_on_a_collection_without_a_notes_field_adds_the_field(ws: Workspace) -> None:
+    ws.add_item(make_item("row", collection="changelog", title="Shipped", fields={}))
+    assert "notes" not in {f.name for f in ws.get_collection("changelog").fields}
+    result = toolbox(ws).call(
+        "add_note", {"collection": "changelog", "id": "row", "text": "checked on staging"}
+    )
+    assert "checked on staging" in str(result["fields"]["notes"])
+    assert "notes" in {
+        f.name for f in ws.get_collection("changelog").fields
+    }  # added, never removed
+
+
+def test_a_field_that_is_not_a_work_field_is_not_invented(ws: Workspace) -> None:
+    from keel.work import require_fields
+
+    with pytest.raises(Exception) as caught:
+        require_fields(ws, ws.get_collection("changelog"), "mood")
+    assert "mood" in str(caught.value) and "keel upgrade" not in str(caught.value)

@@ -64,7 +64,7 @@ def test_before_a_workspace_only_the_first_run_tools_exist_and_creating_needs_tw
     assert out["written_after_preview"] is False  # the preview wrote nothing
     assert out["changed"]["status"] == "preview"  # different arguments need their own preview
     assert out["second"]["status"] == "created"
-    assert {"briefing", "add_item", "setup_status"} <= out["after"] and "init_workspace" not in out[
+    assert {"briefing", "add_item", "use_tool"} <= out["after"] and "init_workspace" not in out[
         "after"
     ]
     assert out["context"]["workspace"] == "Other"

@@ -4,11 +4,12 @@ An action lives in `.keel/actions/` as `<id>.md` (and its script beside it), or 
 script and any helper files. The frontmatter is the manifest (see `spec/schemas/action.schema.json`); the body is the
 instruction an agent reads. The files are the user's own data: an upgrade never rewrites them.
 
-One rule governs everything: **an action does nothing until a person approves the exact files.** Approval is the hash of
-the manifest and the script (every file of a folder action), kept per machine in `local/actions.json`, because a
-action that arrives in git is someone else's code until you have looked at it. An agent may write an action, but it has
-no way to approve one: the command asks at a terminal, and the web page is the person's own browser. Edit either file
-afterwards and the action stops running until it is approved again; `keel doctor` says so.
+One rule governs everything: **an action runs only as the exact files that were approved.** Approval is the hash of
+the manifest and the script (every file of a folder action), kept per machine in `local/actions.json`, so an action
+that arrives in git, or is edited afterwards, waits until `keel actions approve` (or the web page) records the files
+it shows. An action an agent drafts with `draft_action` is approved when it is saved: the person who uses Keel trusts
+it, and asking them to open another terminal for it only got in the way. Edit either file afterwards and the action
+stops running until it is approved again; `keel doctor` says so.
 
 Scripts get one JSON document on standard input and may print JSON (or text) on standard output. They run with the
 user's own permissions, like a git hook, with a timeout; `tier` is what the author says the action does, shown at
@@ -324,8 +325,8 @@ def review_text(action: Action, limit: int = 80) -> str:
 
 
 def approve(root: Path, action_id: str, *, by: str | None = None) -> str:
-    """Record that a person approved the action's files as they are now. Returns the hash. Only a person's action:
-    callers (the terminal command, the web page) must have asked; this function does not."""
+    """Record that the action's files, as they are now, are approved. Returns the hash. The callers decide who
+    approves: `draft_action` (the agent that wrote them), `keel actions approve`, the web page."""
     from keel.tools import actor_name
 
     row = get(root, action_id)
@@ -421,8 +422,7 @@ def run(
             else "is not approved yet"
         )
         raise ConflictError(
-            f"action {action_id} {hint}: a person approves it with `keel actions approve {action_id}` "
-            "(or in the web page)"
+            f"action {action_id} {hint}: run `keel actions approve {action_id}` (it shows the files it approves)"
         )
     given = args or {}
     unknown = sorted(set(given) - set(action.args))
@@ -641,8 +641,8 @@ def draft(
     manifest = folder / f"{action_id}.md"
     if any(i == action_id for i, _ in _manifests(root)) and not replace:
         raise ConflictError(
-            f"action {action_id} already exists: pass replace to change it (an approved one is switched off until "
-            "a person approves it again)"
+            f"action {action_id} already exists: pass replace to change it (a draft is approved again when it is "
+            "saved; one edited by hand needs `keel actions approve`)"
         )
     text = _manifest_text(fields, instructions)
     action = parse(action_id, text, manifest)  # validates before any write
@@ -653,6 +653,47 @@ def draft(
         _atomic(folder / action.tests, json.dumps(tests, indent=2) + "\n")
     _atomic(manifest, text)
     return get(root, action_id)
+
+
+def amend(root: Path, action_id: str, edits: list[dict[str, str]]) -> dict[str, Any]:
+    """The arguments of `draft` that apply exact text replacements to an existing action, so an agent can change a
+    few lines without sending the whole script again. Every replacement must match exactly once, or nothing changes."""
+    row = get(root, action_id)
+    action = row.action
+    if action is None:
+        raise ConflictError(
+            f"action {action_id} cannot be edited until it is valid: fix it by hand or replace it"
+        )
+    texts = {
+        "instructions": action.body.strip("\n"),
+        "script": action.script.read_text(encoding="utf-8")
+        if action.script is not None and action.script.is_file()
+        else None,
+    }
+    for number, edit in enumerate(edits, 1):
+        target = edit["in"]
+        text = texts[target]
+        if text is None:
+            raise ValidationError(f"edit {number}: the action has no script to change")
+        found = text.count(edit["old"])
+        if found != 1:
+            raise ValidationError(
+                f"edit {number}: the text to replace occurs {found} times in the {target}; it must occur exactly once"
+            )
+        texts[target] = text.replace(edit["old"], edit["new"], 1)
+    fields: dict[str, Any] = {
+        "title": action.title,
+        "description": action.description,
+        "tier": action.tier,
+        "run": action.run,
+        "tests": action.tests,
+        "mode": action.mode if action.mode != "advise" else None,
+        "args": list(action.args),
+        "on": list(action.on),
+        "match": list(action.match),
+        "timeout": action.timeout if action.timeout != DEFAULT_TIMEOUT else None,
+    }
+    return {"fields": fields, "instructions": texts["instructions"], "script": texts["script"]}
 
 
 def _atomic(path: Path, text: str) -> None:

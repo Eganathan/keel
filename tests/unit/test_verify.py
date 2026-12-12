@@ -156,7 +156,7 @@ def test_no_tool_ever_runs_a_command_from_item_data(ws: Workspace, tmp_path: Pat
             ]
         },
     )
-    assert not marker.exists()  # data is data: only a person's `keel verify` runs it
+    assert not marker.exists()  # data is data: no tool runs it; only the `keel verify` command does
 
 
 def cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
@@ -165,7 +165,7 @@ def cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     return code, out.out, out.err
 
 
-def test_keel_verify_runs_the_command_for_a_person_and_records_the_outcome(
+def test_keel_verify_runs_the_command_without_asking_and_records_the_outcome(
     ws: Workspace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(ws.root)
@@ -187,9 +187,13 @@ def test_keel_verify_runs_the_command_for_a_person_and_records_the_outcome(
         == 0
     )
     capsys.readouterr()
-    code, _, err = cli(capsys, *base)  # not a terminal and no --yes: it will not run on its own
-    assert code == 1 and "--yes" in err
-    code, out, _ = cli(capsys, *base, "--yes")
+    code, out, _ = cli(
+        capsys, *base
+    )  # no terminal and no --yes: an agent's shell runs it, nobody is asked
+    assert code == 0 and "run it?" not in out
+    code, out, _ = cli(
+        capsys, *base, "--yes"
+    )  # --yes is still accepted, so older instructions keep working
     assert code == 0 and "echo checking" in out and "checking" in out and "passed" in out
     assert str(ws.get_item("todos", "x").fields["verify_result"]).startswith("pass")
     assert (

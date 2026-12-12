@@ -192,6 +192,17 @@ class Workspace:
         self.config = config
 
     @property
+    def capture(self) -> str:
+        """`on` (default): finished work an agent did not record is recorded for it when it stops; or `off`."""
+        return "off" if self.config.get("capture") == "off" else "on"
+
+    def set_capture(self, mode: str) -> None:
+        config = {**self.config, "capture": mode}
+        validate("config", config)
+        _write_json(self.root / self.CONFIG, config)
+        self.config = config
+
+    @property
     def agent_setup(self) -> str:
         """`ask` (default): an agent asks the person before a setup decision; `auto`: it decides and reports."""
         return "auto" if self.config.get("agent_setup") == "auto" else "ask"
@@ -372,6 +383,15 @@ class Workspace:
         if path.exists():
             raise ConflictError(f"workflow {workflow.id} already exists")
         _write_json(path, document)
+        return workflow
+
+    def replace_workflow(self, workflow: Workflow) -> Workflow:
+        """Write a changed version of a workflow that exists, checked like a new one."""
+        document = workflow.to_document()
+        validate("workflow", document)
+        workflow.check()
+        self.get_workflow(workflow.id)
+        _write_json(self._workflow_path(workflow.id), document)
         return workflow
 
     def get_workflow(self, workflow_id: str) -> Workflow:

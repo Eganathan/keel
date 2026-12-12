@@ -25,5 +25,6 @@
     "docs"
   ],
   "projects_auto": true,
+  "capture": "on",
   "agent_setup": "ask"
 }

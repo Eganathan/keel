@@ -6,6 +6,7 @@ All behaviour lives in `keel.tools`. Nothing here may print to stdout: stdout ca
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,14 +19,15 @@ from keel import __version__, actions, modes
 from keel.bootstrap import Bootstrap
 from keel.guide import agent_guide
 from keel.store import Workspace
-from keel.tools import Toolbox, ToolError
+from keel.tools import CORE_TOOLS, Toolbox, ToolError
+from keel.toolspec import ToolSpec
 
 INSTRUCTIONS = (
     "Keel is a project workspace: collections of items (todos, root-cause analyses, releases, links, "
     "accounts, docs and more), search, and workflows. Call get_context first to see what exists. "
     "Secret values are never returned: secret fields show as masked and are stored only as references. "
-    "Change an item's state only with move_item. Not sure which tool does something? Call find_tool with the task in "
-    "plain words."
+    "Change an item's state only with move_item. Only the everyday tools are listed. Not sure which tool does something, or a tool you need is not "
+    "listed? Call find_tool with the task in plain words, then run it with use_tool."
 )
 
 
@@ -38,6 +40,18 @@ class _Live:
         self.toolbox = toolbox
         self.bootstrap = bootstrap
         self.read_only = read_only
+
+
+def _listed(live: _Live) -> list[ToolSpec]:
+    """The tools a client is shown. Showing all of them costs every session thousands of tokens and makes an agent
+    guess between near-twins, so the client sees the core ones plus `use_tool`, which reaches any other by name
+    (`find_tool` says which). A read-only server, the first-run server and KEEL_TOOLS=all show everything."""
+    if live.toolbox is None:
+        return list(live.bootstrap.tools())  # type: ignore[union-attr]
+    everything = live.toolbox.tools()
+    if live.toolbox.read_only or os.environ.get("KEEL_TOOLS") == "all":
+        return [s for s in everything if s.name != "use_tool"]
+    return [s for s in everything if s.name in CORE_TOOLS]
 
 
 def build_server(
@@ -60,7 +74,7 @@ def build_server(
                         "inputSchema": dict(spec.input_schema),
                         "annotations": dict(spec.annotations),
                     }
-                    for spec in (live.toolbox.tools() if live.toolbox else live.bootstrap.tools())  # type: ignore[union-attr]
+                    for spec in _listed(live)
                 ]
             }
         )

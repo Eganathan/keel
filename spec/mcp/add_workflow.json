@@ -1,0 +1,162 @@
+{
+  "name": "add_workflow",
+  "description": "Create a workflow: the states a kind of item moves through (such as new, exploring, decided, dropped) and the moves allowed between them, optionally with rules. Then pass its id to add_collection. Nothing is written unless the whole workflow is valid.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The workflow's id: lowercase letters, digits and dashes."
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The workflow's name in plain words."
+      },
+      "description": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What items moving through it represent."
+      },
+      "states": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "title"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "initial": {
+              "type": "boolean",
+              "default": false
+            },
+            "final": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "description": "The states, in order. Mark exactly one initial and at least one final."
+      },
+      "moves": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string",
+              "pattern": "^(\\*|[a-z0-9][a-z0-9-]*)$",
+              "description": "A state id, or * for any state."
+            },
+            "to": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "description": "The item must have this field set (non-empty).",
+                    "type": "object",
+                    "required": [
+                      "type",
+                      "field"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "const": "require_field"
+                      },
+                      "field": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "description": "An item in another collection must point at this item: its field holds this item's id.",
+                    "type": "object",
+                    "required": [
+                      "type",
+                      "collection",
+                      "field"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "const": "require_related"
+                      },
+                      "collection": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      },
+                      "field": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "description": "The item must carry a passing verification recorded at the commit the code is at now (see record_verification and `keel verify`). With no git repository, a passing result is enough.",
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "const": "require_verified"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "description": "Allowed moves {from, to, rules}; from may be * for any state. Rules: require_field, require_related, require_verified."
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "description",
+      "states"
+    ]
+  }
+}

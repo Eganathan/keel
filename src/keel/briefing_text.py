@@ -268,12 +268,12 @@ def render(data: dict[str, Any], *, budget: int | None = None) -> list[str]:
 HOOK_BUDGET = 1200  # tokens (estimated) the session-start briefing may take; the hook's default
 
 HOOK_FOOTER = (
-    "This project keeps its work in Keel; do not edit .keel/ by hand. Use the keel MCP tools (briefing, search, "
-    "list_items, add_item, move_item, doctor) for todos, RCAs, releases and docs. If the keel MCP tools are not "
-    "available (Claude Code may still be waiting for the user to approve the server: tell them to run /mcp), use "
-    "the same through the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, "
-    "`keel add`, `keel move`, `keel doctor` (add --json to read the result in a script). "
-    "New here? `keel agent-guide` is a one-page guide."
+    "This project keeps its work in Keel (.keel/: plain JSON and Markdown you can read). Finished work is "
+    "recorded for you when you stop, so you need not remember; add_item, move_item and finish_item make it exact. "
+    "Write through the keel MCP tools (briefing, search, list_items, add_item, move_item, doctor) or, if they are "
+    "not available (Claude Code may still be waiting for the user to approve the server: tell them to run /mcp), "
+    "the CLI: `keel list <collection> --state S`, `keel show <collection> <id>`, `keel add`, `keel move`, "
+    "`keel doctor` (add --json for a script). New here? `keel agent-guide` is a one-page guide."
 )
 
 ONBOARDING_FOOTER = (

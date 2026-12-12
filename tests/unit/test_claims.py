@@ -145,16 +145,17 @@ def test_a_claim_is_visible_in_the_briefing(ws: Workspace, clock: Clock) -> None
     assert "claimed by" not in "\n".join(render(briefing(ws, None, now=clock.now)))
 
 
-def test_the_tools_are_writes_and_a_collection_without_claim_fields_says_so(
+def test_the_tools_are_writes_and_a_collection_without_claim_fields_gets_them(
     ws: Workspace, clock: Clock
 ) -> None:
     names = {t.name for t in Toolbox(ws, read_only=True).tools()}
     assert not {"claim_item", "release_item"} & names
     ws.create_collection(Collection("plain", "Plain", "No work fields."))
     ws.add_item(make_item("p", collection="plain", title="P", fields={}))
-    with pytest.raises(ToolError) as caught:
-        box(ws, "alice", clock).call("claim_item", {"collection": "plain", "id": "p"})
-    assert "claimed_by" in str(caught.value) and "keel upgrade" in str(caught.value)
+    claimed_item = box(ws, "alice", clock).call("claim_item", {"collection": "plain", "id": "p"})
+    assert (
+        claimed_item["fields"]["claimed_by"] == "alice"
+    )  # the optional fields were added, nothing refused
 
 
 def test_claim_and_release_from_the_command_line(
@@ -179,3 +180,29 @@ def test_claim_and_release_from_the_command_line(
     )  # --force alone is still "nothing to change"
     assert main(["release", "todos", "x", "--force"]) == 0
     assert main(["update", "todos", "x", "--title", "Y"]) == 0
+
+
+def test_an_agent_that_did_not_name_itself_is_not_blocked_by_its_own_claim_across_channels(
+    ws: Workspace, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One agent session reaches Keel through the MCP server (actor mcp-<pid>) and through the command line
+    (actor cli). Neither named itself, so they are the same unnamed agent, not two rivals."""
+    monkeypatch.delenv("KEEL_ACTOR", raising=False)
+    via_mcp = Toolbox(ws, client="mcp")
+    via_mcp.clock = clock
+    via_mcp.call("claim_item", {"collection": "todos", "id": "x"})
+    assert via_mcp.actor.startswith("mcp-")
+    via_cli = box(ws, "cli", clock)
+    result = edit(via_cli)  # the same session, a moment later, from its shell
+    assert result["title"] == "Changed"
+
+
+def test_named_sessions_still_protect_each_others_claims(
+    ws: Workspace, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KEEL_ACTOR", "alice")
+    box(ws, "mcp", clock).call("claim_item", {"collection": "todos", "id": "x"})
+    monkeypatch.setenv("KEEL_ACTOR", "bob")
+    with pytest.raises(ToolError) as caught:
+        edit(box(ws, "cli", clock))
+    assert "claimed by alice" in str(caught.value)

@@ -15,7 +15,7 @@ from typing import Any
 
 from keel.errors import ConflictError
 from keel.stamp import stamp
-from keel.wiring import HOOK_COMMAND, MCP_FILE
+from keel.wiring import HOOK_COMMAND, MCP_FILE, STOP_COMMAND
 
 BEGIN = "<!-- keel:begin -->"
 END = "<!-- keel:end -->"
@@ -152,8 +152,22 @@ def apply_block(existing: str, block: str) -> str:
     return existing[:start] + block.rstrip("\n") + existing[end + len(END) :]
 
 
+def _ensure_hook(hooks: dict[str, Any], event: str, command: str, extra: dict[str, Any]) -> None:
+    """Add a command hook for `event` once; a hook entry we do not understand raises ValueError."""
+    groups = hooks.setdefault(event, [])
+    if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
+        raise ValueError(f"settings.json has a {event} entry that is not a list of groups")
+    present = any(
+        isinstance(h, dict) and h.get("command") == command
+        for group in groups
+        for h in group.get("hooks", [])
+    )
+    if not present:
+        groups.append({"hooks": [{"type": "command", "command": command, **extra}]})
+
+
 def apply_session_hook(existing: str) -> str:
-    """The text of a Claude Code settings file with the Keel session-start hook added once.
+    """The text of a Claude Code settings file with the Keel session-start and stop hooks added once each.
 
     Everything else in the file is kept. Raises ValueError if the file is not a JSON object or its hooks are not
     shaped as Claude Code expects, so a file we do not understand is never overwritten.
@@ -169,27 +183,13 @@ def apply_session_hook(existing: str) -> str:
         raise ValueError(
             "settings.json has a hooks entry that is not an object; fix it by hand first"
         )
-    groups = hooks.setdefault("SessionStart", [])
-    if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
-        raise ValueError("settings.json has a SessionStart entry that is not a list of groups")
-    present = any(
-        isinstance(h, dict) and h.get("command") == HOOK_COMMAND
-        for group in groups
-        for h in group.get("hooks", [])
+    _ensure_hook(
+        hooks,
+        "SessionStart",
+        HOOK_COMMAND,
+        {"timeout": 15, "statusMessage": "Loading Keel briefing..."},
     )
-    if not present:
-        groups.append(
-            {
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": HOOK_COMMAND,
-                        "timeout": 15,
-                        "statusMessage": "Loading Keel briefing...",
-                    }
-                ]
-            }
-        )
+    _ensure_hook(hooks, "Stop", STOP_COMMAND, {"timeout": 30})
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 

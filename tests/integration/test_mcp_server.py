@@ -70,8 +70,7 @@ def test_in_process_round_trip(tmp_path: Path) -> None:
             }
 
     out = anyio.run(scenario)
-    assert out["names"] > READ_TOOLS
-    assert {"add_item", "update_item", "move_item", "add_collection"} <= out["names"]
+    assert {"add_item", "update_item", "move_item", "use_tool", "find_tool"} <= out["names"]
     assert out["added"]["state"] == "open"
     assert out["found"]["hits"][0]["id"] == "write-docs"
     assert out["refused"][0] is True
@@ -101,7 +100,7 @@ def test_stdio_subprocess(tmp_path: Path) -> None:
             return names, str((context.structured_content or {}).get("workspace"))
 
     names, workspace_name = anyio.run(scenario)
-    assert names > READ_TOOLS
+    assert {"get_context", "use_tool", "add_item"} <= names
     assert workspace_name == "MCP test"
 
 
@@ -146,7 +145,7 @@ def test_the_guide_is_a_resource_and_a_prompt_and_errors_carry_a_code(tmp_path: 
     error = out["error"]["error"]
     assert (
         error["code"] == "move_not_allowed"
-        and error["allowed"] == ["in-progress"]
+        and error["allowed"] == ["in-progress", "dropped"]
         and "does not allow" in error["message"]
     )
 
@@ -176,3 +175,49 @@ def test_an_approved_action_is_a_prompt_and_a_waiting_one_is_not(tmp_path: Path)
     assert "run-daily" in names and "run-waiting" not in names
     assert "run_action" in text and "daily" in text and "Show the result." in text
     assert "focus on docs" in text
+
+
+def test_the_server_lists_a_small_core_and_reaches_the_rest_through_use_tool(
+    tmp_path: Path,
+) -> None:
+    toolbox = Toolbox(make_workspace(tmp_path), client="mcp-test")
+
+    async def scenario() -> tuple[set[str], dict[str, Any], bool]:
+        async with Client(build_server(toolbox)) as client:
+            names = {tool.name for tool in (await client.list_tools()).tools}
+            made = await client.call_tool(
+                "use_tool",
+                {
+                    "name": "add_collection",
+                    "arguments": {"id": "ideas", "title": "Ideas", "description": "Ideas."},
+                },
+            )
+            again = await client.call_tool("use_tool", {"name": "use_tool", "arguments": {}})
+            return names, made.structured_content or {}, again.is_error
+
+    names, made, nested_refused = anyio.run(scenario)
+    assert len(names) <= 16 and {"use_tool", "find_tool", "briefing", "add_item"} <= names
+    assert "add_collection" not in names
+    assert made["id"] == "ideas"
+    assert nested_refused
+
+
+def test_an_unlisted_tool_that_is_not_offered_is_refused_through_use_tool(tmp_path: Path) -> None:
+    toolbox = Toolbox(make_workspace(tmp_path), client="mcp-test")  # no connector: sending is off
+    try:
+        toolbox.call("use_tool", {"name": "send_message", "arguments": {}})
+    except Exception as error:
+        assert "not available" in str(error) or "unknown" in str(error)
+    else:
+        raise AssertionError("send_message must not run through use_tool while sending is off")
+
+
+def test_keel_tools_all_lists_every_tool(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("KEEL_TOOLS", "all")
+    toolbox = Toolbox(make_workspace(tmp_path), client="mcp-test")
+
+    async def scenario() -> set[str]:
+        async with Client(build_server(toolbox)) as client:
+            return {tool.name for tool in (await client.list_tools()).tools}
+
+    assert "add_collection" in anyio.run(scenario)

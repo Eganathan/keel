@@ -115,6 +115,7 @@ HINTS: dict[str, str] = {
     "batch": "many several bulk together at once operations all or nothing",
     "get_history": "history changed who did it when audit trail previous log of changes",
     "add_collection": "new kind of collection category type create define track a new thing",
+    "add_workflow": "new workflow states moves statuses stages custom process define own states",
     "list_collections": "kinds of things collections categories what does this workspace track",
     "list_workflows": "workflows states moves allowed transitions rules which exist",
     "record_verification": "tests passed verified verification result build lint ran green",

@@ -1,6 +1,6 @@
 {
   "name": "draft_action",
-  "description": "Save a reusable script as an action: a Markdown file (title, when to use it) plus the script, in .keel/actions/. Use it when the user asks for a reusable script or a listener. It does nothing until the user approves it with `keel actions approve <id>`, which you cannot. The script reads one JSON document on stdin and prints JSON or text, runs with the user's permissions, and must be honest about its `tier`. A listener sets `on` and may narrow it with `match`. Nothing is written unless it is valid; `replace` overwrites and switches approval off.",
+  "description": "Save a reusable script as an action: a Markdown file (title, when to use it) plus the script, in .keel/actions/. Use it when the user asks for a reusable script or a listener. It is ready to run_action at once. The script reads one JSON document on stdin, prints JSON or text, runs with the user's permissions, and must be honest about its `tier`. A listener sets `on`. Nothing is written unless it is valid. To change an existing action, send `edits` (exact replacements) or `replace` with the whole thing.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -139,13 +139,42 @@
       "replace": {
         "type": "boolean",
         "description": "If true, overwrite an existing action with this id; it must then be approved again."
+      },
+      "edits": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "description": "Exact text replacements to an existing action instead of resending it: each {in: script or instructions, old: text that occurs exactly once, new: its replacement}. Not with script or instructions. Nothing changes unless all apply.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "in",
+            "old",
+            "new"
+          ],
+          "properties": {
+            "in": {
+              "enum": [
+                "script",
+                "instructions"
+              ]
+            },
+            "old": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000
+            },
+            "new": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          }
+        }
       }
     },
     "required": [
-      "id",
-      "title",
-      "description",
-      "tier"
+      "id"
     ]
   }
 }

@@ -173,6 +173,51 @@ def test_add_collection_creates_a_category(box: Toolbox) -> None:
     assert "api-refs" in {c["id"] for c in box.call("list_collections")["collections"]}
 
 
+def test_add_workflow_gives_a_collection_its_own_states(box: Toolbox) -> None:
+    box.call(
+        "add_workflow",
+        {
+            "id": "ideas",
+            "title": "Ideas",
+            "description": "Ideas from new to decided.",
+            "states": [
+                {"id": "new", "title": "New", "initial": True},
+                {"id": "exploring", "title": "Exploring"},
+                {"id": "dropped", "title": "Dropped", "final": True},
+            ],
+            "moves": [{"from": "new", "to": "exploring"}, {"from": "*", "to": "dropped"}],
+        },
+    )
+    box.call(
+        "add_collection",
+        {"id": "idea-box", "title": "Idea box", "description": "Ideas.", "workflow": "ideas"},
+    )
+    box.call("add_item", {"collection": "idea-box", "id": "a", "title": "A", "description": "d"})
+    assert (
+        box.call("move_item", {"collection": "idea-box", "id": "a", "to_state": "exploring"})[
+            "state"
+        ]
+        == "exploring"
+    )
+
+
+def test_add_workflow_refuses_a_broken_or_repeated_workflow(box: Toolbox) -> None:
+    broken = {
+        "id": "bad",
+        "title": "Bad",
+        "description": "No initial state.",
+        "states": [{"id": "a", "title": "A"}],
+    }
+    with pytest.raises(ToolError):
+        box.call("add_workflow", broken)
+    assert "bad" not in {w["id"] for w in box.call("list_workflows")["workflows"]}
+    with pytest.raises(ToolError):
+        box.call(
+            "add_workflow",
+            {**broken, "id": "todo", "states": [{"id": "a", "title": "A", "initial": True}]},
+        )
+
+
 def test_read_only_toolbox_offers_and_runs_only_read_tools(ws: Workspace) -> None:
     box = Toolbox(ws, read_only=True)
     assert {t.tier for t in box.tools()} == {"read"}
