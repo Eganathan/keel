@@ -129,7 +129,9 @@ HINTS: dict[str, str] = {
     "init_workspace": "create new workspace start keel here initialise first time",
     "apply_setup": "apply setup decision track projects ask auto",
     "list_connectors": "connectors telegram email cliq configured channels",
-    "run_action": "run execute saved script action now",
+    "run_action": "run execute saved script action now start server local preview",
+    "stop_action": "stop kill shut down local server preview background poller job running",
+    "set_switch": "switch turn off on disable enable an action skill listener trigger",
 }
 
 

@@ -119,38 +119,78 @@ def build(hub: Path) -> None:
     )
 
 
-def actions_page(page, base: str, hub: Path) -> None:  # type: ignore[no-untyped-def]
-    """The Actions page: an action an agent saved waits for approval; review it, approve it, switch it off, delete it."""
+def controls_page(page, base: str, hub: Path) -> None:  # type: ignore[no-untyped-def]
+    """The Controls page: approve an action a person added, run it with a picked argument, switch it off and on,
+    start and stop a server, switch a skill, delete."""
     folder = hub / ".keel" / "actions"
     folder.mkdir(exist_ok=True)
     (folder / "hello.md").write_text(
-        "---\ntitle: Hello\ndescription: Says hello.\ntier: read\nrun: hello.py\n---\nShow the greeting.\n",
+        "---\ntitle: Hello\ndescription: Says hello.\ntier: read\nrun: hello.py\nargs: who\n"
+        "arg.who: Whom to greet\nchoices.who: team, world\n---\nShow the greeting.\n",
         encoding="utf-8",
     )
-    (folder / "hello.py").write_text("print('hi from the browser check')\n", encoding="utf-8")
-    page.evaluate("h => (location.hash = h)", "#/actions")
-    page.wait_for_selector("h1:has-text('Actions')")
+    (folder / "hello.py").write_text(
+        "import os\nprint('hi ' + os.environ['KEEL_ARG_WHO'])\n", encoding="utf-8"
+    )
+    (folder / "serve.md").write_text(
+        "---\ntitle: Serve\ndescription: A pretend server.\ntier: read\nrun: serve.py\nbackground: true\n"
+        "---\nStop it when done.\n",
+        encoding="utf-8",
+    )
+    (folder / "serve.py").write_text(
+        "import time\nprint('http://localhost:4321/', flush=True)\nwhile True:\n    time.sleep(0.2)\n",
+        encoding="utf-8",
+    )
+    skill = hub / ".claude" / "skills" / "release"
+    skill.mkdir(parents=True, exist_ok=True)
+    (skill / "SKILL.md").write_text("---\ndescription: Releases.\n---\n", encoding="utf-8")
+    page.evaluate("h => (location.hash = h)", "#/controls")
+    page.wait_for_selector("h1:has-text('Controls')")
     page.wait_for_selector("[data-review='hello']")
     check("waiting for you" in page.inner_text("main"), "a new action waits for the person")
-    page.click("[data-review='hello']")
-    page.wait_for_selector("#review-hello pre")
-    check(
-        "hi from the browser check" in page.inner_text("#review-hello"), "review shows the script"
-    )
-    page.click("[data-approve='hello']")
-    page.wait_for_selector("text=Switch off")
+    for name in ("hello", "serve"):
+        page.click(f"[data-review='{name}']")
+        page.wait_for_selector(f"#review-{name} pre")
+        page.click(f"[data-approve='{name}']")
+        page.wait_for_selector(f"[data-run='{name}']")
     check(
         (hub / ".claude" / "commands" / "hello.md").is_file(), "approving writes its slash command"
     )
+    page.select_option("#arg-hello-who", "team")
+    page.click("[data-run='hello']")
+    page.wait_for_selector("#out-hello pre")
+    check("hi team" in page.inner_text("#out-hello"), "it runs with the argument picked")
+    page.click("[data-run='serve']")
+    page.wait_for_selector("#runs [data-stop]")
+    check(
+        page.get_attribute("#runs a.button", "href") == "http://localhost:4321/",
+        "a running server has an Open link",
+    )
+    page.click("#runs [data-log]")
+    page.wait_for_selector("#runs pre:has-text('localhost:4321')")
+    page.click("#runs [data-stop]")
+    page.wait_for_selector("#runs .pill:has-text('stopped')")
+    check(True, "the server stops from the page")
     page.click("[data-off='hello']")
-    page.wait_for_selector("[data-review='hello']:has-text('Review')")
+    page.wait_for_selector("[data-on='hello']")
+    check(page.query_selector("[data-run='hello']") is None, "an action that is off has no Run")
     check(
         not (hub / ".claude" / "commands" / "hello.md").exists(),
         "switching off removes the command",
     )
-    page.click("[data-remove='hello']")
-    page.wait_for_selector("dialog[open]")
-    page.click("dialog [data-yes]")
+    page.click("[data-on='hello']")
+    page.wait_for_selector("[data-run='hello']")
+    page.click("[data-skill='release']")
+    page.wait_for_selector("[data-skill='release'][data-to='1']")
+    check(
+        '"release": "off"' in (hub / ".claude" / "settings.local.json").read_text(),
+        "a skill is switched off in the local settings",
+    )
+    for name in ("hello", "serve"):
+        page.click(f"[data-remove='{name}']")
+        page.wait_for_selector("dialog[open]")
+        page.click("dialog [data-yes]")
+        page.wait_for_selector(f"[data-remove='{name}']", state="detached")
     page.wait_for_selector("text=No actions yet")
     check(not (folder / "hello.md").exists(), "deleting removes the files")
 
@@ -550,7 +590,7 @@ def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-u
         )
         connectors(page, base, fake, fake_base)
         modes_page(page, base)
-        actions_page(page, base, hub)
+        controls_page(page, base, hub)
         extensions_page(page)
         page.goto(base + "#/setup")
         page.wait_for_selector("#setup-mode")

@@ -1,0 +1,34 @@
+{
+  "name": "stop_action",
+  "description": "Stop an action that keeps running (a local server, a poller, a long job) that Keel started. Without args, every running copy of that action is stopped. list_actions shows what is running, its links and the end of its log.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,40}$",
+        "description": "The id of the running action."
+      },
+      "args": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "maxProperties": 10,
+        "description": "Stop only the copy started with these arguments."
+      }
+    }
+  }
+}

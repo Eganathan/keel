@@ -1,6 +1,6 @@
 {
   "name": "draft_action",
-  "description": "Save a reusable script as an action: a Markdown file (title, when to use it) plus the script, in .keel/actions/. Use it when the user asks for a reusable script or a listener. It is ready to run_action at once. The script reads one JSON document on stdin, prints JSON or text, runs with the user's permissions, and must be honest about its `tier`. A listener sets `on`. Nothing is written unless it is valid. To change an existing action, send `edits` (exact replacements) or `replace` with the whole thing.",
+  "description": "Save a reusable script as an action: a Markdown file (title, when to use it) plus the script, in .keel/actions/. Use it when the user asks for a reusable script or a listener. It is ready to run_action at once, and the user can run it without you, so put the steps in the script. The script gets JSON on stdin and KEEL_ARG_<NAME> variables. Set background for a server or long job, on for a listener. To change an existing action, send `edits` or `replace`.",
   "tier": "write",
   "annotations": {
     "readOnlyHint": false,
@@ -60,6 +60,33 @@
           "pattern": "^[a-z][a-z0-9_]{0,30}$"
         },
         "description": "Arguments passed to the script, as a list of strings."
+      },
+      "arg_help": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "maxProperties": 10,
+        "description": "A short hint per argument, shown to the person who runs it."
+      },
+      "choices": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "maxProperties": 10,
+        "description": "The only values an argument takes; the person picks from a list."
+      },
+      "background": {
+        "type": "boolean",
+        "description": "true for a local server, poller or long job: it keeps running until stopped. Print its local URL so the page can link it."
       },
       "timeout": {
         "type": "integer",

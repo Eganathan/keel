@@ -1,0 +1,39 @@
+{
+  "name": "set_switch",
+  "description": "Switch an action or a project skill off or on, when the user asks or it is in the way. An action that is off cannot run or listen, and its running copies are stopped. You cannot switch on what the user switched off: ask them to. list_actions shows actions and skills with their switches.",
+  "tier": "write",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "kind",
+      "name",
+      "on"
+    ],
+    "properties": {
+      "kind": {
+        "enum": [
+          "action",
+          "skill"
+        ],
+        "description": "What to switch: a Keel action, or a skill in .claude/skills."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "The action's id, or the skill's folder name."
+      },
+      "on": {
+        "type": "boolean",
+        "description": "true switches it on, false switches it off."
+      }
+    }
+  }
+}

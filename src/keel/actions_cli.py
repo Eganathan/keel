@@ -1,4 +1,5 @@
-"""The `keel actions` command: list, show, approve, revoke and run. Kept out of `cli.py`, which only registers it."""
+"""The `keel actions`, `keel run`, `keel stop` and `keel skills` commands: everything a person needs to use actions
+with no agent. Kept out of `cli.py`, which only registers them."""
 
 from __future__ import annotations
 
@@ -8,13 +9,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from keel import actions
+from keel import actions, runs, switches
 from keel.errors import ConflictError, ValidationError
+from keel.tools import Audit, actor_name
 
 STATUS_TEXT = {
     "approved": "approved",
     "unapproved": "waiting for approval",
     "changed": "CHANGED since approved (off)",
+    "off": "switched off",
     "invalid": "invalid",
     "no-script": "script missing",
 }
@@ -26,8 +29,8 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         parents=parents,
         help="extensions: a Markdown file and a script in .keel/actions/ (list, show, approve, run)",
         description="An action is a Markdown file (what it is, and what an agent should do with it) and usually a script. "
-        "It does nothing until a person approves the exact files; change either file and it stops until approved "
-        "again. Approving needs no terminal: `keel actions approve` (or the web page) records exactly the files it shows.",
+        "One an agent drafts is ready at once; one added by hand, or changed since, waits until you approve the exact "
+        "files (`keel actions approve`, or the Controls page). Running one needs no agent.",
     )
     sub = parser.add_subparsers(dest="actions_command")
     sub.add_parser(
@@ -35,11 +38,13 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     )
     for name, text in (
         ("show", "what an action is, and the files an approval would cover"),
-        ("approve", "read an action's files and approve them (a person's action, at a terminal)"),
-        ("revoke", "switch an approved action off (its slash command goes with it)"),
+        ("approve", "read an action's files and approve them"),
+        ("revoke", "withdraw an approval (`off` is the switch that stays)"),
+        ("on", "switch an action on"),
+        ("off", "switch an action off: it cannot run or listen until switched on"),
         (
             "remove",
-            "delete an action's files, approval and count (a person's action, at a terminal)",
+            "delete an action's files, approval and count",
         ),
     ):
         one = sub.add_parser(name, parents=parents, help=text)
@@ -62,21 +67,70 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         parents=parents,
         help="write a Claude Code slash command for each approved action, and remove the ones no longer approved",
     )
+    sub.add_parser("running", parents=parents, help="what is running now, and how runs ended")
     for holder in (sub, commands):  # `keel actions run X` and the shorter `keel run X`
-        run = holder.add_parser("run", parents=parents, help="run an approved action's script")
-        run.add_argument("id", help="the action id")
-        run.add_argument(
-            "--arg",
-            action="append",
-            default=[],
-            metavar="NAME=VALUE",
-            help="an argument the action declares",
-        )
+        for name, text in (
+            ("run", "run an approved action's script"),
+            ("stop", "stop an action that keeps running (every copy, unless --arg picks one)"),
+        ):
+            one = holder.add_parser(name, parents=parents, help=text)
+            one.add_argument("id", help="the action id")
+            _arg_option(one)
+    logged = sub.add_parser(
+        "log", parents=parents, help="the output of an action that keeps running"
+    )
+    logged.add_argument("id", help="the action id")
+    _arg_option(logged)
+    skills = commands.add_parser(
+        "skills",
+        parents=parents,
+        help="the project's Claude Code skills: list them, switch one off or on",
+    )
+    skill_commands = skills.add_subparsers(dest="skills_command")
+    skill_commands.add_parser("list", parents=parents, help="list the skills (the default)")
+    for name in ("on", "off"):
+        one = skill_commands.add_parser(name, parents=parents, help=f"switch a skill {name}")
+        one.add_argument("name", help="the skill's folder name in .claude/skills/")
+
+
+def _arg_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--arg",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="an argument the action declares",
+    )
+
+
+def _person() -> bool:
+    """Whether a person is typing: an agent's shell has no terminal. What a person switches off, only a person
+    switches back on."""
+    return sys.stdin.isatty()
 
 
 def run(args: argparse.Namespace, root: Path) -> int:
-    command = "run" if args.command == "run" else args.actions_command or "list"
+    if args.command == "skills":
+        return _skills(root, args)
+    top = args.command in ("run", "stop")
+    command = args.command if top else args.actions_command or "list"
     as_json = bool(getattr(args, "json", False))
+    if command in ("on", "off"):
+        actions.switch(root, args.id, command == "on", person=_person(), by=actor_name("cli"))
+        _audit(root, "switch_action", "actions", args.id)
+        _sync(root)
+        print(f"{args.id}: {STATUS_TEXT[actions.get(root, args.id).status]}")
+        return 0
+    if command == "stop":
+        stopped = runs.stop(root, args.id, _given(args) or None)
+        if stopped:
+            _audit(root, "stop_action", "actions", args.id)
+        print(f"stopped {stopped}" if stopped else f"{args.id} is not running")
+        return 0 if stopped else 1
+    if command == "running":
+        return _running(root, as_json)
+    if command == "log":
+        return _log(root, args)
     if command == "list":
         return _list(root, as_json)
     if command == "show":
@@ -119,6 +173,53 @@ def run(args: argparse.Namespace, root: Path) -> int:
     if command == "run":
         return _run(root, args, as_json)
     raise ValidationError(f"unknown actions command {command!r}")  # pragma: no cover
+
+
+def _audit(root: Path, tool: str, kind: str, name: str) -> None:
+    Audit(root / "local" / "audit.jsonl").record(tool, True, kind, name, actor_name("cli"))
+
+
+def _running(root: Path, as_json: bool) -> int:
+    found = runs.listing(root)
+    if as_json:
+        print(json.dumps([vars(r) for r in found], indent=2))
+        return 0
+    if not found:
+        print("nothing has been started")
+    for r in found:
+        given = " ".join(f"{k}={v}" for k, v in r.args.items())
+        print(f"{r.action:<20} {r.state:<9} {given:<24} {' '.join(r.urls)}".rstrip())
+    return 0
+
+
+def _log(root: Path, args: argparse.Namespace) -> int:
+    given = _given(args)
+    copies = [
+        r for r in runs.listing(root) if r.action == args.id and (not given or r.args == given)
+    ]
+    if not copies:
+        print(f"{args.id} has not been started", file=sys.stderr)
+        return 1
+    for r in copies:
+        if len(copies) > 1:
+            print(f"== {' '.join(f'{k}={v}' for k, v in r.args.items()) or r.action} ({r.state})")
+        print(runs.tail(root, r.key).rstrip("\n"))
+    return 0
+
+
+def _skills(root: Path, args: argparse.Namespace) -> int:
+    command = args.skills_command or "list"
+    if command == "list":
+        found = switches.skills(root)
+        if not found:
+            print("no skills in .claude/skills/")
+        for k in found:
+            print(f"{k.name:<24} {k.state:<20} {k.description[:70]}".rstrip())
+        return 0
+    switches.set_skill(root, args.name, command == "on", person=_person(), by=actor_name("cli"))
+    _audit(root, "switch_skill", "skills", args.name)
+    print(f"{args.name}: {command} (restart a Claude Code session that is already running)")
+    return 0
 
 
 def _sync(root: Path) -> list[str]:
@@ -179,13 +280,18 @@ def _approve(root: Path, action_id: str) -> int:
     return 0
 
 
-def _run(root: Path, args: argparse.Namespace, as_json: bool) -> int:
+def _given(args: argparse.Namespace) -> dict[str, str]:
     given: dict[str, str] = {}
     for pair in args.arg:
         name, sep, value = pair.partition("=")
         if not sep or not name:
             raise ValidationError(f"--arg must look like NAME=VALUE ({pair!r})")
         given[name] = value
+    return given
+
+
+def _run(root: Path, args: argparse.Namespace, as_json: bool) -> int:
+    given = _given(args)
     try:
         result = actions.run(root, args.id, given)
     except ConflictError as error:
@@ -203,6 +309,14 @@ def _run(root: Path, args: argparse.Namespace, as_json: bool) -> int:
                 indent=2,
             )
         )
+    elif result.ok and isinstance(result.output, dict) and "state" in result.output:
+        print(f"{args.id}: {result.output['state']}")
+        for url in result.output["urls"]:
+            print(url)
+        if result.output["state"] == "running":
+            print(f"output: keel actions log {args.id}; stop it: keel stop {args.id}")
+        else:
+            print(result.output["text"])
     elif result.ok:
         print(
             json.dumps(result.output, indent=2)
@@ -210,5 +324,7 @@ def _run(root: Path, args: argparse.Namespace, as_json: bool) -> int:
             else result.output["text"]
         )
     else:
+        if isinstance(result.output, dict) and result.output.get("text"):
+            print(result.output["text"], file=sys.stderr)
         print(f"{args.id} failed: {result.error}", file=sys.stderr)
     return 0 if result.ok else 1

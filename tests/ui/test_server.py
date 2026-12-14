@@ -6,6 +6,7 @@ import http.client
 import json
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -1028,7 +1029,7 @@ def test_bookmarks_are_previewed_then_imported_into_quick_links(
     assert live.post("/api/import", {**body, "path": "../outside.html"})[0] == 400
 
 
-# -- the Actions page: approve what you read, switch off, remove ----------------------------------------------
+# -- the Controls page: approve, run, start and stop, switch off, remove --------------------------------------
 
 
 def _write_action(project: Path) -> None:
@@ -1056,13 +1057,17 @@ def test_an_action_is_approved_only_with_the_hash_the_person_read(
     assert (project / ".claude" / "commands" / "hello.md").is_file()
 
 
-def test_revoking_and_removing_an_action_from_the_page(live: Client, project: Path) -> None:
+def test_switching_off_and_removing_an_action_from_the_page(live: Client, project: Path) -> None:
     _write_action(project)
     sha = live.get("/api/actions/one?id=hello")[1]["sha"]
     live.post("/api/actions/approve", {"id": "hello", "sha": sha})
-    status, result = live.post("/api/actions/revoke", {"id": "hello"})
+    status, result = live.post("/api/actions/switch", {"id": "hello", "on": False})
     assert status == 200 and result["commands"] == ["removed .claude/commands/hello.md"]
-    assert live.get("/api/actions")[1]["actions"][0]["status"] == "unapproved"
+    [row] = live.get("/api/actions")[1]["actions"]
+    assert row["status"] == "off" and row["off_by_person"] is True and row["runnable"] is False
+    assert live.post("/api/actions/run", {"id": "hello"})[0] == 409
+    assert live.post("/api/actions/switch", {"id": "hello", "on": "yes"})[0] == 400
+    assert live.post("/api/actions/switch", {"id": "hello", "on": True})[1]["status"] == "approved"
     status, result = live.post("/api/actions/remove", {"id": "hello"})
     assert status == 200 and "hello.py" in result["removed"]
     assert live.get("/api/actions")[1]["actions"] == []
@@ -1083,3 +1088,98 @@ def test_an_approved_action_without_arguments_has_a_run_button_that_runs_it(
     assert status == 200 and result["ok"] is True and "hi" in json.dumps(result["output"])
     row = live.get("/api/actions")[1]["actions"][0]
     assert row["runs"] == 1 and row["failures"] == 0
+
+
+def _add_action(project: Path, name: str, extra: str, script: str) -> None:
+    folder = project / ".keel" / "actions"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{name}.md").write_text(
+        f"---\ntitle: {name}\ndescription: For the page tests.\ntier: read\nrun: {name}.py\n{extra}---\n"
+        "Check the articles first.\n"
+    )
+    (folder / f"{name}.py").write_text(script)
+
+
+def _approve(live: Client, name: str) -> None:
+    sha = live.get(f"/api/actions/one?id={name}")[1]["sha"]
+    assert live.post("/api/actions/approve", {"id": name, "sha": sha})[0] == 200
+
+
+def test_the_page_runs_an_action_with_the_arguments_a_person_picks(
+    live: Client, project: Path
+) -> None:
+    _add_action(
+        project,
+        "publish",
+        "args: go\narg.go: yes to push\nchoices.go: yes\n",
+        "import os\nprint('go=' + os.environ['KEEL_ARG_GO'])\n",
+    )
+    _approve(live, "publish")
+    [row] = live.get("/api/actions")[1]["actions"]
+    assert row["runnable"] and row["arg_help"] == {"go": "yes to push"}
+    assert row["choices"] == {"go": ["yes"]} and "Check the articles" in row["instructions"]
+    status, result = live.post("/api/actions/run", {"id": "publish", "args": {"go": "yes"}})
+    assert status == 200 and result["output"] == {"text": "go=yes"}
+    assert live.post("/api/actions/run", {"id": "publish", "args": {"go": "no"}})[0] == 400
+    assert live.post("/api/actions/run", {"id": "publish", "args": {"go": 1}})[0] == 400
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="background actions need macOS or Linux")
+def test_the_page_starts_follows_and_stops_a_server(live: Client, project: Path) -> None:
+    _add_action(
+        project,
+        "serve",
+        "background: true\n",
+        "import time\nprint('http://localhost:4321/', flush=True)\nwhile True:\n    time.sleep(0.1)\n",
+    )
+    _approve(live, "serve")
+    try:
+        status, result = live.post("/api/actions/run", {"id": "serve"})
+        assert status == 200 and result["output"]["urls"] == ["http://localhost:4321/"]
+        [run] = live.get("/api/actions")[1]["runs"]
+        assert run["state"] == "running" and run["action"] == "serve"
+        assert "localhost:4321" in live.get(f"/api/actions/log?key={run['key']}")[1]["text"]
+        assert live.get("/api/actions/log?key=../../config")[0] == 404
+        assert live.post("/api/actions/stop", {"id": "serve"})[0] == 200
+        assert live.get("/api/actions")[1]["runs"][0]["state"] == "stopped"
+        assert live.post("/api/actions/stop", {"id": "serve"})[0] == 409
+    finally:
+        live.post("/api/actions/stop", {"id": "serve"})
+
+
+def test_a_long_run_does_not_hold_up_the_rest_of_the_page(live: Client, project: Path) -> None:
+    started, release = project / "started", project / "release"
+    _add_action(
+        project,
+        "slow",
+        "",
+        "import pathlib, time\n"
+        f"pathlib.Path({str(started)!r}).write_text('')\n"
+        "for _ in range(200):\n"
+        f"    if pathlib.Path({str(release)!r}).exists():\n        break\n"
+        "    time.sleep(0.05)\n",
+    )
+    _approve(live, "slow")
+    running = threading.Thread(target=lambda: live.post("/api/actions/run", {"id": "slow"}))
+    running.start()
+    try:
+        for _ in range(200):
+            if started.exists():
+                break
+            time.sleep(0.05)
+        status, _ = live.post("/api/actions/switch", {"id": "slow", "on": False})
+        assert status == 200 and running.is_alive()
+    finally:
+        release.write_text("")
+        running.join(timeout=15)
+
+
+def test_the_page_switches_a_skill(live: Client, project: Path) -> None:
+    folder = project / ".claude" / "skills" / "release"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\ndescription: Releases.\n---\n")
+    [skill] = live.get("/api/actions")[1]["skills"]
+    assert skill["name"] == "release" and skill["state"] == "on"
+    assert live.post("/api/skills/switch", {"name": "release", "on": False})[0] == 200
+    assert live.get("/api/actions")[1]["skills"][0]["off_by_person"] is True
+    assert live.post("/api/skills/switch", {"name": "nope", "on": False})[0] == 404

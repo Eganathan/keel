@@ -1016,7 +1016,8 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._text(400, "the body must be a JSON object")
             return
-        with _LOCK:
+        held = contextlib.nullcontext() if url.path in actions_api.UNLOCKED else _LOCK
+        with held:
             self._run(lambda: handler(self.state, {}, body))
 
     def _run(self, action: Any) -> None:

@@ -6,11 +6,11 @@ One standard place for what a project tracks (todos, root-cause analyses, releas
 
 Why bother: without it, an agent starts every session knowing nothing about your backlog, your release state or where your docs are. With it, the agent asks the workspace, and the rules you set (a todo cannot be tested until it has a changelog entry) apply to the agent as much as to you.
 
-**Status: alpha (0.1.0a7), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Also: actions (saved scripts and listeners you approve), `confirm` and hooks on Keel events. Telegram for Claude Code (notify and reply, set up once for every project) and a size-capped log (`keel log`). Not yet: other Claude Code hooks, inbound messages beyond Telegram, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
+**Status: alpha (0.1.0a7), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Also: actions (saved scripts, listeners and local servers you can run without an agent, and switch off), `confirm` and hooks on Keel events. Telegram for Claude Code (notify and reply, set up once for every project) and a size-capped log (`keel log`). Not yet: other Claude Code hooks, inbound messages beyond Telegram, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
 
 ## The web UI
 
-`keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Collections are fully editable in the page: add and edit items (secret fields take an `env:NAME` reference, never a value), move them along their workflow (a refused move shows the rule that blocked it), add sub-items, filter and search, view the lists as a table, cards, links or a tree, read and edit the Markdown docs that live in `.keel/docs`, and import a checklist or a folder of Markdown files (a preview first). Delete asks for confirmation, offers to take sub-items with it, and is audited; agents still cannot delete. The Connectors page adds or removes a connector, switches sending off, confirm or on, and sends a message (with a preview in confirm mode); the Reports page makes a PDF from Markdown, opens it and sends it. An RSS reader is not built.
+`keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Collections are fully editable in the page: add and edit items (secret fields take an `env:NAME` reference, never a value), move them along their workflow (a refused move shows the rule that blocked it), add sub-items, filter and search, view the lists as a table, cards, links or a tree, read and edit the Markdown docs that live in `.keel/docs`, and import a checklist or a folder of Markdown files (a preview first). Delete asks for confirmation, offers to take sub-items with it, and is audited; agents still cannot delete. The Controls page runs saved actions, starts and stops local servers, and switches actions and skills off and on (see [Actions](#actions-and-the-controls-page)). The Connectors page adds or removes a connector, switches sending off, confirm or on, and sends a message (with a preview in confirm mode); the Reports page makes a PDF from Markdown, opens it and sends it. An RSS reader is not built.
 
 ## Quick start (about ten minutes)
 
@@ -265,14 +265,46 @@ keel add test-accounts staging-admin --title "Staging admin" --description "Admi
 
 **Secrets are never stored.** A secret field holds only a reference (`env:STAGING_PW`); the value stays in your environment or `.env`. Agents see `••••`, and every tool result and error is scrubbed of any referenced value. `"sensitive": true` masks every field of the collection. Items can have sub-items (`--parent`), links (`--url`) and a file they describe (`--path`). To give a collection a lifecycle, add a workflow (see `.keel/workflows/` after `init --preset tracker` for examples, and [`spec/`](../spec/README.md) for the format).
 
+## Actions and the Controls page
+
+An **action** is a Markdown file and usually a script in `.keel/actions/`: a chore worth keeping. Ask your agent to save one, and from then on you can run it yourself, with no agent: on the **Controls** page of `keel ui`, or in a terminal with `keel run publish --arg go=yes`.
+
+```
+---
+title: Preview a site
+description: Run one site locally with drafts, until stopped.
+tier: read
+run: preview.sh
+args: site
+arg.site: Which site to run
+choices.site: blog, docs
+background: true
+---
+Stop it when you are done.
+```
+
+`arg.site` is the hint shown beside the field, `choices.site` is the list to pick from, and `background: true` keeps it running until you stop it.
+
+The script can read each argument as `KEEL_ARG_<NAME>`, so wrapping a script you already have is one line (`preview.sh`):
+
+```sh
+exec bash scripts/serve.sh "$KEEL_ARG_SITE"
+```
+
+- **Servers, pollers, long jobs.** With `background: true` there is no time limit. The Controls page shows each running copy with its state, its log, an **Open** button for a local address it printed, and **Stop**. It keeps running after you close the page or end the agent session. From a terminal: `keel run preview --arg site=blog`, `keel actions running`, `keel actions log preview`, `keel stop preview`. Needs macOS or Linux.
+- **Switching off.** `keel actions off <id>` (or the page) stops it from running or listening, and stops running copies. It stays off even if the action is saved again. What you switch off, your agent cannot switch back on.
+- **Skills.** The page and `keel skills off <name>` switch a skill in `.claude/skills` off, using Claude Code's `skillOverrides` setting; restart a session that is already running.
+- **Limits.** A script that asks questions at a prompt will not work: it gets no terminal. Nothing is restarted or started at boot; for a schedule, have `cron` call `keel run`.
+
 ## What an agent can and cannot do
 
 - It can read, search, add, update and move items, run the doctor, and send a message through a connector you set up, after a preview.
 - It cannot delete: there is no delete tool. It retires an item by moving it to a final state; `keel delete` is yours.
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
+- It can run, stop and switch actions and project skills, but it cannot switch back on what you switched off.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
-The thirty-six tools are defined in [`spec/mcp/`](../spec/mcp/): `briefing`, `discover`, `list_connectors`, `send_message`, `overflow_due`, `overflow`, `set_retention`, `render_report`, `get_context`, `list_collections`, `list_workflows`, `get_schema`, `list_items`, `get_item`, `get_history`, `setup_status`, `init_workspace`, `apply_setup`, `draft_feedback`, `search`, `doctor`, `add_collection`, `add_item`, `update_item`, `move_item`, `batch`, `claim_item`, `release_item`, `start_item`, `add_note`, `finish_item`, `record_verification`, `mark_verified`, `list_modes`, `get_mode`, `draft_mode`.
+The tools are defined in [`spec/mcp/`](../spec/mcp/), one file each, and listed on the specs page.
 
 ## Modes (ways of working)
 
@@ -282,10 +314,14 @@ A **mode** is a named way of working an agent follows: plan, design, dev, review
 ---
 title: Review
 description: Review a change for correctness, tests, security, readability and scope
-tier: read            # optional: the most an agent may do (read or write)
-tools: briefing, search   # optional: or name the Keel tools it may use
-context: docs         # optional: a collection, or collection/id, to load with the mode
-rules:                # optional
+# optional: the most an agent may do (read or write)
+tier: read
+# optional: or name the Keel tools it may use
+tools: briefing, search
+# optional: a collection, or collection/id, to load with the mode
+context: docs
+# optional
+rules:
   - Do not edit files; report findings with where and why.
 ---
 1. Correctness: ...
@@ -358,6 +394,8 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
 | `keel report [FILE \| --briefing]` | make a PDF report |
 | `keel init-agent [--write skill\|agents-md\|hooks\|mcp\|all]` | agent instructions |
+| `keel run <id> [--arg N=V]` / `keel stop <id>` / `keel actions [list\|running\|log ID\|on ID\|off ID]` | run saved actions, stop the ones that keep running, switch them off and on (see [Actions](#actions-and-the-controls-page)) |
+| `keel skills [list\|on NAME\|off NAME]` | the project's Claude Code skills and their switches |
 | `keel mcp [--read-only]` | the MCP server on stdio |
 | `keel ui [--port N] [--no-open]` | the web UI, opened in your browser |
 

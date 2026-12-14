@@ -146,6 +146,16 @@ Which modules are core and which optional; the plugin discovery and trust model;
 
 Not yet: `confirm` (changelog rows to live), daily focus with carry-over, generated slash commands and hooks, importers for an existing `now.md`.
 
+## Controls: running actions without an agent (as built)
+
+The need: a local server an agent started has to be visible and stoppable by a person, and a saved chore has to work when no model is at hand. There is one concept, the action; nothing here is a second registry.
+
+- **Run without an agent.** Every action with a script runs from the Controls page or `keel run`. `arg_help` and `choices` in the manifest become a labelled form; each argument also arrives as `KEEL_ARG_<NAME>`, so wrapping an existing script is one line. An action with no script is shown as "needs an agent".
+- **Keeps running** (`background: true`, `keel.runs`): for servers, pollers and long jobs. A small runner process (`keel.runner`) in its own session starts the script and records how it ended, so it outlives the page, the terminal and the agent session. It and its children hold a lock file; the lock, not a process number, says whether it is alive, so stopping never signals a process Keel did not start. One copy per set of arguments. Local addresses the script prints become Open links. Output is scrubbed of referenced secrets when shown; the log file itself holds what the script printed, in `local/`, replaced at each start. No restart, no start at boot, no scheduler (`cron` with `keel run` covers that). macOS and Linux.
+- **Switches** (`keel.switches`): off is separate from approval, so saving an action again never switches it back on, and what a person switched off only a person switches on. An agent is told apart as a tool call or a command with no terminal. This is a switch, not a sandbox: a program that edits files can edit the switch.
+- **Skills** are switched with Claude Code's own `skillOverrides` in the project's `.claude/settings.local.json`, keyed by folder name (checked against Claude Code 2.1: the `name` in the frontmatter does not count). Skill files are never changed. Plugin skills are not covered by that setting.
+- **Agent tools:** `list_actions` (now with what is running and the skills), `run_action`, `stop_action`, `set_switch`. They sit behind `use_tool`, apart from `run_action`.
+
 ## Doctor, first version (as built)
 
 `keel doctor` (and the read-only `doctor` MCP tool) reads every file of a workspace on its own and reports findings instead of stopping at the first bad file; it never writes. Each finding has a severity, a code, the file, and a value-free message.

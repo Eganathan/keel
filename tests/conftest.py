@@ -32,3 +32,11 @@ def own_keel_home(
     """No test reads or writes the real machine-wide Keel folder (Telegram config, registries, logs)."""
     if "KEEL_HOME" not in os.environ:
         monkeypatch.setenv("KEEL_HOME", str(tmp_path_factory.mktemp("keel-home")))
+
+
+@pytest.fixture(autouse=True)
+def own_claude_config(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No test reads the real user settings of Claude Code (skill switches are looked up there)."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config")))

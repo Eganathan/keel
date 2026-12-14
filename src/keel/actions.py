@@ -13,7 +13,10 @@ stops running until it is approved again; `keel doctor` says so.
 
 Scripts get one JSON document on standard input and may print JSON (or text) on standard output. They run with the
 user's own permissions, like a git hook, with a timeout; `tier` is what the author says the action does, shown at
-approval, not a sandbox.
+approval, not a sandbox. Each argument also arrives as `KEEL_ARG_<NAME>`, so wrapping an existing script is one line.
+
+A `background` action keeps running (a server, a poller, a long job): see `keel.runs`. Any action can be switched
+off, apart from its approval: see `keel.switches`.
 """
 
 from __future__ import annotations
@@ -22,18 +25,22 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import frontmatter, logbook
+from keel import frontmatter, logbook, runs, switches
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.spec import validate
 from keel.stamp import read_stamp, stamp
+from keel.switches import project_of as project_of
 
 ACTIONS = "actions"
 APPROVALS = "actions.json"  # in local/: per machine, never committed
@@ -51,6 +58,7 @@ LISTENER_TIMEOUT = (
 SESSION_TIMEOUT = 5  # nor a session start
 SESSION_LINES = 5  # lines one action may add to the briefing
 LINE_LIMIT = 200
+ARG_NAME = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 MESSAGE_LIMIT = 500
 INTERPRETERS = {
     ".py": [sys.executable],
@@ -77,6 +85,9 @@ class Action:
     match: tuple[str, ...] = ()
     mode: str = "advise"
     tests: str | None = None
+    background: bool = False
+    arg_help: Mapping[str, str] = field(default_factory=dict)
+    choices: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def script(self) -> Path | None:
@@ -108,12 +119,13 @@ class Listed:
     """An action as `keel actions` shows it: the action (or why it is not one) and where it stands."""
 
     id: str
-    status: str  # approved | unapproved | changed | invalid | no-script
+    status: str  # approved | unapproved | changed | off | invalid | no-script
     action: Action | None = None
     problem: str | None = None
     runs: int = 0
     last_run: str | None = None
     failures: int = 0
+    off_by_person: bool = False
 
 
 @dataclass
@@ -149,7 +161,7 @@ def _read(path: Path) -> dict[str, Any]:
 
 def _write(path: Path, document: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     temporary.replace(path)
 
@@ -170,21 +182,45 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
     if "timeout" in values:
         raw = frontmatter.as_text(values, "timeout")
         document["timeout"] = int(raw) if raw.isdigit() else raw
-    unknown = set(values) - {
-        "title",
-        "description",
-        "tier",
-        "run",
-        "tests",
-        "mode",
-        "args",
-        "on",
-        "match",
-        "timeout",
-    }
+    if "background" in values:
+        raw = frontmatter.as_text(values, "background")
+        document["background"] = {"true": True, "false": False}.get(raw.lower(), raw)
+    for key in values:
+        kind, dot, name = key.partition(".")
+        if dot and kind == "arg":
+            document.setdefault("arg_help", {})[name] = frontmatter.as_text(values, key)
+        elif dot and kind == "choices":
+            document.setdefault("choices", {})[name] = list(frontmatter.as_list(values[key]))
+    hinted = {f"arg.{n}" for n in document.get("arg_help", {})}
+    hinted |= {f"choices.{n}" for n in document.get("choices", {})}
+    unknown = (
+        set(values)
+        - hinted
+        - {
+            "background",
+            "title",
+            "description",
+            "tier",
+            "run",
+            "tests",
+            "mode",
+            "args",
+            "on",
+            "match",
+            "timeout",
+        }
+    )
     if unknown:
         document.update({k: values[k] for k in unknown})  # the schema names what it does not allow
+    if document.get("background") is True and ("on" in document or "tests" in document):
+        raise ValidationError("a background action keeps running: it cannot have `on` or `tests`")
     validate("action", document)
+    stray = sorted(
+        {*document.get("arg_help", {}), *document.get("choices", {})}
+        - set(document.get("args", ()))
+    )
+    if stray:
+        raise ValidationError(f"a hint or choices for {', '.join(stray)}, which is not in args")
     bad_key = next(
         (
             m.partition("=")[0]
@@ -216,6 +252,9 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
         match=tuple(document.get("match", ())),
         mode=document.get("mode", "advise"),
         tests=document.get("tests"),
+        background=document.get("background", False),
+        arg_help=document.get("arg_help", {}),
+        choices={k: tuple(v) for k, v in document.get("choices", {}).items()},
     )
 
 
@@ -269,6 +308,8 @@ def _status(root: Path, action: Action) -> str:
         current = content_hash(action)
     except (OSError, ValidationError):
         return "invalid"
+    if action.id in switches.action_switches(root):
+        return "off"
     known = approvals(root).get(action.id)
     if not isinstance(known, dict) or "sha" not in known:
         return "unapproved"
@@ -278,6 +319,7 @@ def _status(root: Path, action: Action) -> str:
 def listing(root: Path) -> list[Listed]:
     """Every action found, with where it stands. A broken file is listed with its problem, never raised."""
     counts = usage(root)
+    off = switches.action_switches(root)
     rows: list[Listed] = []
     for action_id, manifest in _manifests(root):
         seen = counts.get(action_id, {}) if isinstance(counts.get(action_id), dict) else {}
@@ -298,6 +340,7 @@ def listing(root: Path) -> list[Listed]:
                 int(seen.get("runs", 0)),
                 seen.get("last_run"),
                 int(seen.get("failures", 0)),
+                bool(off.get(action_id, {}).get("person")),
             )
         )
     return rows
@@ -315,6 +358,8 @@ def review_text(action: Action, limit: int = 80) -> str:
     lines = [f"{action.title} ({action.id}): {action.description}", f"declares tier: {action.tier}"]
     if action.on:
         lines.append(f"runs on: {', '.join(action.on)} ({action.mode})")
+    if action.background:
+        lines.append("keeps running until it ends or is stopped")
     for path in action.files():
         body = path.read_text(encoding="utf-8", errors="replace").splitlines()
         lines += ["", f"--- {path.relative_to(action.folder).as_posix()} ({len(body)} lines)"]
@@ -368,6 +413,14 @@ def _count(root: Path, action_id: str, ok: bool) -> None:
     _write(_local(root, USAGE), document)
 
 
+def switch(root: Path, action_id: str, on: bool, *, person: bool, by: str) -> None:
+    """Switch an action on or off. Off stops its running copies too."""
+    get(root, action_id)  # says so if there is no such action
+    switches.set_action(root, action_id, on, person=person, by=by)
+    if not on:
+        runs.stop(root, action_id)
+
+
 # -- running -------------------------------------------------------------------------------------------------------
 
 
@@ -406,15 +459,18 @@ def run(
 ) -> RunResult:
     """Run an approved action's script. Refuses anything not approved as it is now. Never raises for the script's own
     failure: that is a result with `ok` false, because an action must not be able to break the caller."""
-    from keel.tools import (  # imported here: the tools import the doctor, which lists actions
-        Audit,
+    from keel.tools import (
         actor_name,
-    )
+    )  # imported here: the tools import the doctor, which lists actions
 
     row = get(root, action_id)
     action = row.action
     if action is None:
         raise ValidationError(f"{action_id} is not a valid action: {row.problem}")
+    if row.status == "off":
+        raise ConflictError(
+            f"action {action_id} is switched off: switch it on on the Controls page, or `keel actions on {action_id}`"
+        )
     if row.status != "approved":
         hint = (
             "has changed since you approved it"
@@ -430,6 +486,10 @@ def run(
         raise ValidationError(
             f"{action_id} does not take: {', '.join(unknown)} (it takes: {', '.join(action.args) or 'nothing'})"
         )
+    for name, value in given.items():
+        allowed = action.choices.get(name)
+        if allowed and value and value not in allowed:
+            raise ValidationError(f"{name} must be one of: {', '.join(allowed)}")
     script = action.script
     if script is None:
         return RunResult(True, {"instructions": action.body}, action=action_id)
@@ -437,7 +497,8 @@ def run(
     seconds = action.timeout if cap is None else min(action.timeout, cap)
     document = {"action": action_id, "args": given, "event": event, "workspace": str(root)}
     environment = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if not k.startswith("KEEL_ARG_")},
+        **{f"KEEL_ARG_{name.upper()}": given.get(name, "") for name in action.args},
         "KEEL_WORKSPACE": str(root),
         "KEEL_PLUGIN": action_id,
         "KEEL_ACTOR": actor_name(client),
@@ -448,6 +509,9 @@ def run(
     started = time.perf_counter()
     result: RunResult
     try:
+        if action.background:
+            result = _start(root, action, given, command, environment, json.dumps(document), client)
+            return _finish(root, result, started, action_id, client, record)
         done = subprocess.run(  # noqa: S603 - the command is an approved action's own script
             command,
             input=json.dumps(document),
@@ -470,6 +534,50 @@ def run(
         result = RunResult(False, None, f"stopped after {seconds} seconds", None)
     except OSError as error:
         result = RunResult(False, None, f"could not start: {error.strerror or error}", None)
+    return _finish(root, result, started, action_id, client, record)
+
+
+def _start(
+    root: Path,
+    action: Action,
+    given: dict[str, str],
+    command: list[str],
+    environment: dict[str, str],
+    document: str,
+    client: str,
+) -> RunResult:
+    from keel.tools import actor_name
+
+    copy = runs.start(
+        root,
+        action.id,
+        given,
+        command,
+        env={**environment, "PYTHONUNBUFFERED": "1"},  # so the log fills as it goes
+        stdin_text=document,
+        cwd=root.parent,
+        by=actor_name(client),
+    )
+    ok = copy.state in ("running", "finished")
+    output = {
+        "state": copy.state,
+        "urls": copy.urls,
+        "log": f"local/runs/{copy.key}.log",
+        "text": runs.tail(root, copy.key, lines=20),
+    }
+    return RunResult(ok, output, None if ok else f"exited with {copy.exit_code}", copy.exit_code)
+
+
+def _finish(
+    root: Path,
+    result: RunResult,
+    started: float,
+    action_id: str,
+    client: str,
+    record: bool,
+) -> RunResult:
+    from keel.tools import Audit
+
     result.duration_ms = round((time.perf_counter() - started) * 1000)
     result.action = action_id
     if record and not result.ok:
@@ -609,6 +717,18 @@ def _manifest_text(fields: dict[str, Any], instructions: str) -> str:
     for key in ("args", "on", "match"):
         if fields.get(key):
             lines.append(f"{key}: {', '.join(fields[key])}")
+    if fields.get("background"):
+        lines.append("background: true")
+    for name, hint in (fields.get("arg_help") or {}).items():
+        if not ARG_NAME.match(name) or "\n" in hint:
+            raise ValidationError("arg_help: an argument name, and a hint of one line")
+        lines.append(f"arg.{name}: {hint}")
+    for name, values in (fields.get("choices") or {}).items():
+        if not ARG_NAME.match(name) or any(set(v) & set(",[]\n") for v in values):
+            raise ValidationError(
+                "choices: an argument name, and values without commas or brackets"
+            )
+        lines.append(f"choices.{name}: {', '.join(values)}")
     if fields.get("timeout"):
         lines.append(f"timeout: {fields['timeout']}")
     return "\n".join([*lines, "---", instructions.strip("\n"), ""])
@@ -692,6 +812,9 @@ def amend(root: Path, action_id: str, edits: list[dict[str, str]]) -> dict[str, 
         "on": list(action.on),
         "match": list(action.match),
         "timeout": action.timeout if action.timeout != DEFAULT_TIMEOUT else None,
+        "background": action.background,
+        "arg_help": dict(action.arg_help),
+        "choices": {k: list(v) for k, v in action.choices.items()},
     }
     return {"fields": fields, "instructions": texts["instructions"], "script": texts["script"]}
 
@@ -740,11 +863,6 @@ COMMANDS = Path(".claude") / "commands"
 _MARK = "<!-- keel action: "
 
 
-def project_of(root: Path) -> Path:
-    """The folder whose `.claude/commands` the commands go to: the one the workspace serves."""
-    return root.parent if root.name == ".keel" else root
-
-
 def command_text(action: Action) -> str:
     """A Claude Code project command (`.claude/commands/<id>.md`), stamped. It exists only while the action is
     approved, so the file is how Claude Code learns the action is there; without the MCP tools it runs it by CLI."""
@@ -755,6 +873,12 @@ def command_text(action: Action) -> str:
         if action.script is not None
         else "It is instructions only: follow them."
     )
+    if action.background:
+        how += (
+            " It keeps running: stop it with the `stop_action` tool or `keel stop "
+            + action.id
+            + "`."
+        )
     head = [
         f"description: {json.dumps(' '.join(action.description.split()), ensure_ascii=False)}",
         "argument-hint: [what for]",
@@ -810,6 +934,8 @@ def remove(root: Path, action_id: str) -> list[str]:
 
     row = get(root, action_id)
     manifest = next(m for i, m in _manifests(root) if i == action_id)
+    runs.stop(root, action_id)
+    runs.forget(root, action_id)
     removed: list[str] = []
     if manifest.name == "action.md":
         removed = [p.name for p in manifest.parent.rglob("*") if p.is_file()]
@@ -827,6 +953,7 @@ def remove(root: Path, action_id: str) -> list[str]:
             script.unlink()
             removed.append(script.name)
     revoke(root, action_id)
+    switches.forget_action(root, action_id)
     counts = usage(root)
     if counts.pop(action_id, None) is not None:
         _write(_local(root, USAGE), counts)

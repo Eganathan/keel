@@ -2,12 +2,12 @@
 
 Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0440/); `a` marks an alpha.
 
-## Unreleased
-
-(nothing yet)
-
 ## [0.1.0a7] - 2026-12-14
 
+- **Controls page** (was Actions): run saved actions without an agent, with a form for their arguments; see what is running; switch actions and project skills off and on.
+- **Actions that keep running** (`background: true`): local servers, pollers and long jobs, with no time limit, a log, an Open button for a local address, and Stop. They outlive the page and the agent session. `keel run`, `keel stop`, `keel actions running` and `keel actions log`; the new `stop_action` tool. macOS and Linux.
+- **Switches that stay**: `keel actions on|off`, `keel skills on|off` and the new `set_switch` tool. Saving an action again no longer switches it back on, and an agent cannot switch on what you switched off. Skills use Claude Code's `skillOverrides` setting.
+- Actions: `arg_help` and `choices` for arguments; each argument also reaches the script as `KEEL_ARG_<NAME>`. A run from the page no longer holds up the page's other changes.
 - **Finished work is recorded for the agent** (`keel record --hook`, `keel capture on|off`): when Claude Code stops with changed files and nothing recorded in Keel, a Stop hook records one todo (moved to done) and one changelog row, titled from the session's first prompt (or the agent's last sentence), with the changed files in the description. One session keeps one record, which follows the work if the session goes on; work the agent already recorded is left alone; a question that changes nothing records nothing. It never blocks or prints, can be turned off (`keel capture off`, or `KEEL_CAPTURE=off`), and is installed with the session hook by `keel init-agent --write hooks` (run it again in an existing project). In 12 test sessions an agent with only Keel's instructions recorded nothing; with the hook every session was recorded (docs/natural-use.md).
 - **No second terminal**: `keel verify` runs the item's `verify` command without asking, from a terminal or an agent's shell. `draft_action` approves what it saves, so a drafted action runs at once; `keel actions approve` and `remove` need no terminal (approve still shows the files, and an action edited by hand waits until approved again).
 - **A quieter session start**: the briefing mentions setup only when something Keel needs is missing (agent files, hook, MCP registration, health), not for optional chores (modes, docs, Telegram, permissions), which stay in `keel setup`. The session text no longer says not to touch `.keel/`.

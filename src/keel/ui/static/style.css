@@ -234,3 +234,12 @@ nav .ql-top { font-weight: 500; font-size: 14px; padding: 7px 10px; }
 ul.pin-order { list-style: none; margin: 0; padding: 0; }
 ul.pin-order li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 6px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: grab; }
 ul.pin-order .grip { color: var(--muted); letter-spacing: -2px; }
+
+/* Controls: an action's arguments sit beside its Run button */
+.run-form { align-items: flex-start; margin-top: 10px; }
+.run-form > div ~ button { margin-top: 22px; }
+.run-form > div { flex: 0 1 260px; }
+.run-form label { display: block; }
+.run-form input[type=text], .run-form select { width: 100%; min-width: 0; box-sizing: border-box; }
+.run-form .hint { display: block; }
+pre.run-log { max-height: 320px; overflow: auto; }

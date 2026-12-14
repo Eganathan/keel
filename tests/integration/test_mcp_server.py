@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import anyio
+import pytest
 from mcp import Client, StdioServerParameters
 
+from keel import actions, runs
 from keel.mcp_server import build_server
 from keel.presets import install_tracker
 from keel.store import Workspace
@@ -221,3 +224,45 @@ def test_keel_tools_all_lists_every_tool(tmp_path: Path, monkeypatch: Any) -> No
             return {tool.name for tool in (await client.list_tools()).tools}
 
     assert "add_collection" in anyio.run(scenario)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="background actions need macOS or Linux")
+def test_a_server_an_agent_starts_outlives_the_session_and_can_be_stopped(tmp_path: Path) -> None:
+    """The real server over stdio: the started script must not hold up the protocol, nor die with the session."""
+    workspace = make_workspace(tmp_path)
+    actions.draft(
+        workspace.root,
+        "serve",
+        {
+            "title": "Serve",
+            "description": "A pretend server.",
+            "tier": "read",
+            "background": True,
+            "run": "serve.py",
+        },
+        "Stop it when done.",
+        "import time\nprint('http://localhost:4321/', flush=True)\nwhile True:\n    time.sleep(0.1)\n",
+    )
+    actions.approve(workspace.root, "serve", by="test")
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "keel", "mcp", "--workspace", str(workspace.root)]
+    )
+
+    async def scenario() -> Any:
+        with anyio.fail_after(30):
+            async with Client(params) as client:
+                started = await client.call_tool("run_action", {"id": "serve"})
+                listed = await client.call_tool(
+                    "use_tool", {"name": "list_actions", "arguments": {}}
+                )
+                return started.structured_content, listed.structured_content
+
+    try:
+        started, listed = anyio.run(scenario)
+        assert started["ok"] and started["output"]["urls"] == ["http://localhost:4321/"]
+        assert listed["running"][0]["state"] == "running"
+        time.sleep(0.5)  # the session is over
+        assert [r.state for r in runs.listing(workspace.root)] == ["running"]
+        assert runs.stop(workspace.root, "serve") == 1
+    finally:
+        runs.stop(workspace.root, "serve", grace=1.0)

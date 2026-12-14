@@ -1,0 +1,9 @@
+{
+  "id": "watcher",
+  "title": "Watcher",
+  "description": "A listener cannot keep running: this is refused.",
+  "tier": "read",
+  "run": "watcher.py",
+  "on": ["after_move"],
+  "background": true
+}

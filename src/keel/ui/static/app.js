@@ -95,7 +95,7 @@ function renderNav(key) {
     link("#/import", "Import", "", key === "import") +
     link("#/connectors", "Connectors", "", key === "connectors") +
     link("#/secrets", "Secrets", "", key === "secrets") +
-    link("#/actions", "Actions", "", key === "actions") +
+    link("#/controls", "Controls", "", key === "controls") +
     link("#/extensions", "Extensions", "", key === "extensions") +
     link("#/modes", "Modes", "", key === "modes") +
     link("#/reports", "Reports", "", key === "reports") +
@@ -960,67 +960,186 @@ async function pageSecrets() {
   on(main, "[data-recheck]", () => pageSecrets());
 }
 
-// -- the Actions page: saved scripts an agent or a person added. Approve what you have read, switch off, delete.
+// -- the Controls page: what is running, the saved scripts, and the skills. Everything here works with no agent.
 
 const ACTION_STATUS = {
   approved: ["approved", "ok"], unapproved: ["waiting for you", "warn"], changed: ["changed: off", "warn"],
-  invalid: ["invalid", "bad"], "no-script": ["script missing", "bad"],
+  off: ["off", ""], invalid: ["invalid", "bad"], "no-script": ["script missing", "bad"],
 };
+const RUN_STATE = { running: "ok", finished: "", failed: "bad", stopped: "", ended: "warn" };
+const openLogs = new Set(); // the runs whose log is showing, kept across refreshes
+const logTexts = new Map(); // what each log last showed, so a redraw does not blink
+let runsShown = ""; // the runs as drawn: they are redrawn only when something about them changed
+let controlsTimer = null;
 
-async function pageActions() {
+const argText = (args) => Object.entries(args).map(([k, v]) => `${k}=${v}`).join(" ");
+
+function runCard(run) {
+  const links = run.state === "running" ? run.urls.map((u) => UI.button(run.urls.length > 1 ? `Open ${u.replace(/^https?:\/\//, "").replace(/\/$/, "")}` : "Open", { href: u, target: "_blank", rel: "noopener noreferrer" })).join("") : "";
+  const when = run.state === "running" ? `since ${run.started}` : `${run.ended ? `ended ${run.ended}` : `started ${run.started}`}${run.state === "failed" ? `, exit ${run.exit_code}` : ""}`;
+  return UI.card({ html: `<div class="row"><strong>${esc(run.action)}</strong>${argText(run.args) ? ` <code>${esc(argText(run.args))}</code>` : ""} ${UI.pill(run.state, RUN_STATE[run.state])}<span class="spacer"></span>${links}
+    ${UI.button(openLogs.has(run.key) ? "Hide log" : "Log", { "data-log": run.key })}${run.state === "running" ? UI.button("Stop", { kind: "danger-outline", "data-stop": run.key }) : ""}</div>
+    <p class="muted">${esc(when.replace(/T/g, " ").replace(/\+00:00/g, " UTC"))}</p>
+    ${openLogs.has(run.key) ? `<pre class="code run-log" data-log-text="${esc(run.key)}">${esc(logTexts.get(run.key) ?? "…")}</pre>` : ""}` });
+}
+
+// Only this part of the page is redrawn while something runs, so what is typed in a form stays.
+function drawRuns(runs) {
+  const box = document.getElementById("runs");
+  const signature = JSON.stringify([runs, [...openLogs]]);
+  if (box.innerHTML && signature === runsShown) { fillLogs(box); return; }
+  runsShown = signature;
+  box.innerHTML = runs.length ? UI.section("Running") + runs.map(runCard).join("") : "";
+  const count = document.querySelector("#controls-running .n");
+  if (count) count.textContent = runs.filter((r) => r.state === "running").length;
+  on(box, "[data-log]", (el) => {
+    openLogs.has(el.dataset.log) ? openLogs.delete(el.dataset.log) : openLogs.add(el.dataset.log);
+    drawRuns(runs);
+  });
+  on(box, "[data-stop]", guard(async (el) => {
+    const run = runs.find((r) => r.key === el.dataset.stop);
+    el.disabled = true;
+    await api("/api/actions/stop", { id: run.action, args: run.args });
+    toast(`Stopped ${run.action}`);
+    await refreshRuns();
+  }));
+  fillLogs(box);
+}
+
+// The newest lines stay in view, unless the reader has scrolled up to read something.
+function fillLogs(box) {
+  box.querySelectorAll("[data-log-text]").forEach(async (pre) => {
+    const data = await api(`/api/actions/log?key=${encodeURIComponent(pre.dataset.logText)}`).catch(() => null);
+    if (!data) return;
+    const first = pre.textContent === "…";
+    const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;
+    const text = data.text || "(nothing printed yet)";
+    logTexts.set(pre.dataset.logText, text);
+    if (pre.textContent !== text) pre.textContent = text;
+    if (first || atEnd) pre.scrollTop = pre.scrollHeight;
+  });
+}
+
+async function refreshRuns() {
+  clearTimeout(controlsTimer);
+  if (navKey !== "controls") return;
+  const data = await api("/api/actions");
+  if (navKey !== "controls" || !document.getElementById("runs")) return;
+  drawRuns(data.runs);
+  if (data.runs.some((r) => r.state === "running")) controlsTimer = setTimeout(guard(refreshRuns), 3000);
+}
+
+function argFields(r) {
+  return r.args.map((name) => {
+    const id = `arg-${r.id}-${name}`;
+    const choices = r.choices[name];
+    return `<div>${UI.field({ id, label: name, type: choices ? "select" : "text", hint: r.arg_help[name] || "", optionsHtml: choices ? UI.options([["", "(not given)"], ...choices]) : "", "data-arg": name })}</div>`;
+  }).join("");
+}
+
+function actionCard(r) {
+  const [label, kind] = ACTION_STATUS[r.status] || [r.status, ""];
+  const listens = r.listens.length ? ` · listens to ${r.listens.map(esc).join(", ")}${r.mode === "block" ? " (can block)" : ""}` : "";
+  const used = r.runs ? `ran ${r.runs}×${r.failures ? `, ${r.failures} failed` : ""}${r.last_run ? `, last ${esc(r.last_run.slice(0, 10))}` : ""}` : "never run";
+  const buttons = (r.status === "invalid" ? "" : UI.button(r.status === "approved" ? "View" : "Review", { "data-review": r.id }))
+    + (r.status === "invalid" || r.status === "no-script" ? "" : r.status === "off" ? UI.button("Switch on", { "data-on": r.id }) : UI.button("Switch off", { "data-off": r.id }))
+    + UI.button("Delete", { kind: "danger", "data-remove": r.id });
+  const run = r.runnable ? `<div class="row run-form" data-form="${esc(r.id)}">${argFields(r)}${UI.button(r.background ? "Start" : "Run", { kind: "primary", "data-run": r.id })}</div>` : "";
+  const pills = UI.pill(r.status === "off" && !r.off_by_person ? "off (by the agent)" : label, kind) + (r.tier ? UI.pill(r.tier) : "")
+    + (r.background ? UI.pill("keeps running") : "") + (r.tier && !r.script ? UI.pill("needs an agent", "warn") : "");
+  return UI.card({ html: `<div class="row"><strong>${esc(r.title)}</strong> <code>${esc(r.id)}</code> ${pills}<span class="spacer"></span>${buttons}</div>
+    <p class="muted">${esc(r.problem || r.description)}</p>
+    <p class="muted">${used}${listens}</p>
+    ${r.instructions ? UI.details("Instructions", `<pre class="code">${esc(r.instructions)}</pre>`) : ""}
+    ${run}<div id="out-${esc(r.id)}"></div><div id="review-${esc(r.id)}"></div>` });
+}
+
+function skillRow(k) {
+  const state = k.state === "off" ? (k.off_by_person ? "off" : "off (by the agent)") : k.state === "on" ? "on" : k.state;
+  return [`<strong>${esc(k.name)}</strong>`, `<span class="muted">${esc(k.description)}</span>`, UI.pill(state, k.state === "on" ? "ok" : ""),
+    UI.button(k.state === "off" ? "Switch on" : "Switch off", { "data-skill": k.name, "data-to": k.state === "off" ? "1" : "0", "aria-label": `Switch ${k.name} ${k.state === "off" ? "on" : "off"}` })];
+}
+
+async function pageControls() {
+  clearTimeout(controlsTimer);
   const data = await api("/api/actions");
   const rows = data.actions;
   const waiting = rows.filter((r) => r.status === "unapproved" || r.status === "changed").length;
-  const row = (r) => {
-    const [label, kind] = ACTION_STATUS[r.status] || [r.status, ""];
-    const listens = r.listens.length ? ` · listens to ${r.listens.map(esc).join(", ")}${r.mode === "block" ? " (can block)" : ""}` : "";
-    const used = r.runs ? `ran ${r.runs}×${r.failures ? `, ${r.failures} failed` : ""}${r.last_run ? `, last ${esc(r.last_run.slice(0, 10))}` : ""}` : "never run";
-    const buttons = (r.status === "invalid" ? "" : UI.button(r.status === "approved" ? "View" : "Review", { "data-review": r.id }))
-      + (r.runnable ? UI.button("Run", { kind: "primary", "data-run": r.id }) : "")
-      + (r.status === "approved" ? UI.button("Switch off", { "data-off": r.id }) : "")
-      + UI.button("Delete", { kind: "danger", "data-remove": r.id });
-    return UI.card({ html: `<div class="row"><strong>${esc(r.title)}</strong> <code>${esc(r.id)}</code> ${UI.pill(label, kind)}${r.tier ? UI.pill(r.tier) : ""}<span class="spacer"></span>${buttons}</div>
-      <p class="muted">${esc(r.problem || r.description)}</p>
-      <p class="muted">${used}${listens}${r.args.length ? ` · takes ${r.args.map(esc).join(", ")}` : ""}</p>
-      <div id="review-${esc(r.id)}"></div>` });
-  };
-  main.innerHTML = UI.header({ title: "Actions", lead: "Saved scripts that cut repeated work. An agent can write one for you, but it does nothing until you have read it and approved it here; change a file and it stops again. They run on your machine with your permissions." })
-    + UI.tiles([[rows.length, "Actions", "accent"], [rows.filter((r) => r.status === "approved").length, "Approved", "ok"], [waiting, "Waiting for you", waiting ? "warn" : "ok"]])
-    + (rows.length ? rows.map(row).join("") : UI.empty("No actions yet. Ask your agent to save a repeated task as an action, or add a Markdown file and its script to .keel/actions/."));
+  const running = data.runs.filter((r) => r.state === "running").length;
+  main.innerHTML = UI.header({ title: "Controls", lead: "Saved scripts and switches. You can run everything here without an agent. A script your agent saved is ready at once; one added by hand, or changed since, waits until you have read it. They run on your machine with your permissions." })
+    + `<div class="tiles"><div id="controls-running">${UI.tile(running, "Running", running ? "ok" : "accent")}</div>${UI.tile(rows.length, "Actions", "accent")}${UI.tile(waiting, "Waiting for you", waiting ? "warn" : "ok")}</div>`
+    + '<div id="runs"></div>'
+    + UI.section("Actions")
+    + (rows.length ? rows.map(actionCard).join("") : UI.empty("No actions yet. Ask your agent to save a repeated task as an action, or add a Markdown file and its script to .keel/actions/."))
+    + UI.section("Skills")
+    + (data.skills.length
+      ? UI.table(["Skill", "When it is used", "State", ""], data.skills.map(skillRow)) + '<p class="muted">Claude Code skills in .claude/skills. Switching one writes the skillOverrides setting in .claude/settings.local.json; restart a session that is already running.</p>'
+      : UI.empty("No skills in .claude/skills."));
   on(main, "[data-review]", guard(async (el) => {
     const id = el.dataset.review;
     const box = document.getElementById(`review-${id}`);
     if (box.innerHTML) { box.innerHTML = ""; return; }
     const one = await api(`/api/actions/one?id=${encodeURIComponent(id)}`);
-    box.innerHTML = `<pre class="code">${esc(one.review)}</pre>` + (one.status === "approved" ? "" : `<div class="row">${UI.button("I have read it: approve", { kind: "primary", "data-approve": id })}</div>`);
+    box.innerHTML = `<pre class="code">${esc(one.review)}</pre>` + (one.approved ? "" : `<div class="row">${UI.button("I have read it: approve", { kind: "primary", "data-approve": id })}</div>`);
     on(box, "[data-approve]", guard(async () => {
       await api("/api/actions/approve", { id, sha: one.sha });
       toast(`Approved ${id}`);
-      await pageActions();
+      await pageControls();
     }));
   }));
   on(main, "[data-run]", guard(async (el) => {
-    const id = el.dataset.run;
-    const box = document.getElementById(`review-${id}`);
+    const r = rows.find((row) => row.id === el.dataset.run);
+    const args = {};
+    el.closest("[data-form]").querySelectorAll("[data-arg]").forEach((input) => { if (input.value) args[input.dataset.arg] = input.value; });
+    if (r.tier === "outbound") {
+      const yes = await confirmDialog({ title: `Run ${r.id}?`, bodyHtml: `It sends something off this machine${argText(args) ? `, with <code>${esc(argText(args))}</code>` : ""}.`, confirm: r.background ? "Start" : "Run", kind: "primary" });
+      if (!yes) return;
+    }
+    const box = document.getElementById(`out-${r.id}`);
     el.disabled = true;
-    const result = await api("/api/actions/run", { id });
-    const shown = result.ok ? (result.output && result.output.text !== undefined ? result.output.text : JSON.stringify(result.output, null, 2)) : `Failed: ${result.error}`;
-    box.innerHTML = `<pre class="code">${esc(String(shown))}</pre><p class="muted">${result.ms} ms</p>`;
-    el.disabled = false;
+    box.innerHTML = `<p class="muted">${r.background ? "Starting" : "Running"}…</p>`;
+    try {
+      const result = await api("/api/actions/run", { id: r.id, args });
+      const output = result.output || {};
+      if (r.background && result.ok && output.state === "running") {
+        box.innerHTML = "";
+        toast(`Started ${r.id}`);
+      } else {
+        const shown = !result.ok ? `Failed: ${result.error}${output.text ? `\n\n${output.text}` : ""}` : output.text !== undefined ? output.text : JSON.stringify(output, null, 2);
+        box.innerHTML = `<pre class="code">${esc(String(shown))}</pre><p class="muted">${result.ms} ms</p>`;
+      }
+    } catch (error) {
+      box.innerHTML = "";
+      throw error;
+    } finally {
+      el.disabled = false;
+    }
+    await refreshRuns();
   }));
-  on(main, "[data-off]", guard(async (el) => {
-    await api("/api/actions/revoke", { id: el.dataset.off });
-    toast("Switched off");
-    await pageActions();
+  const switchAction = (to) => guard(async (el) => {
+    const id = el.dataset[to ? "on" : "off"];
+    await api("/api/actions/switch", { id, on: to });
+    toast(to ? "Switched on" : "Switched off");
+    await pageControls();
+  });
+  on(main, "[data-on]", switchAction(true));
+  on(main, "[data-off]", switchAction(false));
+  on(main, "[data-skill]", guard(async (el) => {
+    await api("/api/skills/switch", { name: el.dataset.skill, on: el.dataset.to === "1" });
+    toast(el.dataset.to === "1" ? "Switched on" : "Switched off");
+    await pageControls();
   }));
   on(main, "[data-remove]", guard(async (el) => {
     const id = el.dataset.remove;
-    const yes = await confirmDialog({ title: `Delete ${id}?`, bodyHtml: "Its Markdown file and script are deleted for good, along with its approval and its run count. Nothing else changes.", confirm: "Delete" });
+    const yes = await confirmDialog({ title: `Delete ${id}?`, bodyHtml: "Its Markdown file and script are deleted for good, along with its approval, its run count and its logs. A running copy is stopped. Nothing else changes.", confirm: "Delete" });
     if (!yes) return;
     await api("/api/actions/remove", { id });
     toast(`Deleted ${id}`);
-    await pageActions();
+    await pageControls();
   }));
+  runsShown = "";
+  drawRuns(data.runs);
+  if (running) controlsTimer = setTimeout(guard(refreshRuns), 3000);
 }
 
 // -- the Extensions page: Telegram's settings and the lists of tools find_tool can suggest -------------------------
@@ -1272,8 +1391,8 @@ async function route() {
     else if (info.workspace && (scope !== before || !info.counts)) await refreshScope();
     if (!info.workspace && parts[0] !== "help") { await pageSetup(); return; }
     const key = ["c", "new", "edit", "board"].includes(parts[0]) && parts[1] ? `c/${parts[1]}` : parts[0];
-    navKey = key;
-    renderNav(key);
+    navKey = key === "actions" ? "controls" : key;
+    renderNav(navKey);
     renderHealth();
     if (parts[0] === "home") await pageHome(scope);
     else if (parts[0] === "c" && parts[2]) await pageItem(parts[1], parts[2]);
@@ -1287,7 +1406,7 @@ async function route() {
     else if (parts[0] === "secrets") await pageSecrets();
     else if (parts[0] === "links") await pageQuickLinks();
     else if (parts[0] === "reports") await pageReports();
-    else if (parts[0] === "actions") await pageActions();
+    else if (parts[0] === "controls" || parts[0] === "actions") await pageControls();
     else if (parts[0] === "extensions") await pageExtensions();
     else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));

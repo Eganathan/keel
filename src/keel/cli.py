@@ -2161,6 +2161,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
         args, log_cli.workspace_or_none(lambda: _workspace_folder(args.workspace))
     ),
     "run": _cmd_actions,
+    "stop": _cmd_actions,
+    "skills": _cmd_actions,
     "batch": _cmd_batch,
 }
 

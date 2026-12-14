@@ -1,30 +1,47 @@
-"""The Actions page's API: thin handlers over `keel.actions`, registered by `server.py`. Approving, switching off and
-removing are a person's acts, made in their own browser; no tool an agent can call reaches them. Approving names the
-hash the person was shown, so what they read is what is approved. Each act is written to the audit log."""
+"""The Controls page's API: actions, what is running, and skills. Thin handlers over `keel.actions`, `keel.runs`
+and `keel.switches`, registered by `server.py`. These are a person's acts, made in their own browser: what is switched
+off here, only the person switches back on. Approving names the hash the person was shown, so what they read is what is
+approved. Each act is written to the audit log."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from keel import actions
+from keel import actions, runs, switches
 from keel.errors import ConflictError, ValidationError
 from keel.tools import Audit
 
 Query = dict[str, list[str]]
 
 
-def _audit(root: Path, tool: str, action_id: str, ok: bool = True) -> None:
-    Audit(root / "local" / "audit.jsonl").record(tool, ok, "actions", action_id, "ui")
+def _audit(root: Path, tool: str, name: str, kind: str = "actions") -> None:
+    Audit(root / "local" / "audit.jsonl").record(tool, True, kind, name, "ui")
 
 
-def _id(source: Any) -> str:
-    value = source.get("id") if isinstance(source, dict) else None
+def _id(source: Any, key: str = "id") -> str:
+    value = source.get(key) if isinstance(source, dict) else None
     if isinstance(value, list):
         value = value[0] if value else ""
     if not isinstance(value, str) or not value:
-        raise ValidationError("an action id is needed")
+        raise ValidationError(f"{key} is needed")
     return value
+
+
+def _args(body: dict[str, Any]) -> dict[str, str] | None:
+    given = body.get("args")
+    if given is None:
+        return None
+    if not isinstance(given, dict) or not all(isinstance(v, str) for v in given.values()):
+        raise ValidationError("args are text values")
+    return given
+
+
+def _on(body: dict[str, Any]) -> bool:
+    on = body.get("on")
+    if not isinstance(on, bool):
+        raise ValidationError("on is true or false")
+    return on
 
 
 def _row(row: actions.Listed) -> dict[str, Any]:
@@ -35,22 +52,32 @@ def _row(row: actions.Listed) -> dict[str, Any]:
         "problem": row.problem,
         "title": action.title if action else row.id,
         "description": action.description if action else "",
+        "instructions": action.body if action else "",
         "tier": action.tier if action else None,
         "args": list(action.args) if action else [],
+        "arg_help": dict(action.arg_help) if action else {},
+        "choices": {k: list(v) for k, v in action.choices.items()} if action else {},
+        "background": bool(action and action.background),
+        "script": bool(action and action.run),
         "listens": list(action.on) if action else [],
         "mode": action.mode if action else None,
         "runs": row.runs,
         "failures": row.failures,
         "last_run": row.last_run,
+        "off_by_person": row.off_by_person,
         "runnable": bool(
-            row.status == "approved" and action is not None and not action.on and not action.args
+            row.status == "approved" and action is not None and action.run and not action.on
         ),
     }
 
 
 def api_actions(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
     root = state.workspace().root
-    return {"actions": [_row(r) for r in actions.listing(root)]}
+    return {
+        "actions": [_row(r) for r in actions.listing(root)],
+        "runs": [vars(r) for r in runs.listing(root)],
+        "skills": [vars(k) for k in switches.skills(root)],
+    }
 
 
 def api_action(state: Any, query: Query, _b: Any) -> dict[str, Any]:
@@ -61,7 +88,13 @@ def api_action(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     if row.action is not None:
         document["review"] = actions.review_text(row.action, limit=400)
         document["sha"] = actions.content_hash(row.action)
+        approved = actions.approvals(root).get(row.id, {})
+        document["approved"] = approved.get("sha") == document["sha"]
     return document
+
+
+def api_log(state: Any, query: Query, _b: Any) -> dict[str, Any]:
+    return {"text": runs.tail(state.workspace().root, _id(query, "key"))}
 
 
 def _sync(root: Path) -> list[str]:
@@ -81,12 +114,12 @@ def api_action_approve(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True, "commands": _sync(root)}
 
 
-def api_action_revoke(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+def api_action_switch(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     root = state.workspace().root
     action_id = _id(body)
-    changed = actions.revoke(root, action_id)
-    _audit(root, "revoke_action", action_id)
-    return {"ok": True, "was_approved": changed, "commands": _sync(root)}
+    actions.switch(root, action_id, _on(body), person=True, by="ui")
+    _audit(root, "switch_action", action_id)
+    return {"ok": True, "status": actions.get(root, action_id).status, "commands": _sync(root)}
 
 
 def api_action_remove(state: Any, _q: Query, body: Any) -> dict[str, Any]:
@@ -97,10 +130,10 @@ def api_action_remove(state: Any, _q: Query, body: Any) -> dict[str, Any]:
 
 
 def api_action_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
-    """A button: run an approved action that takes no arguments. It is the person's own click, so it is not
-    subject to the agent's outbound switch, but only an approved action runs."""
+    """The Run (or Start) button. It is the person's own click, so it is not subject to the agent's outbound switch,
+    but only an approved action that is on runs."""
     root = state.workspace().root
-    result = actions.run(root, _id(body), client="ui")
+    result = actions.run(root, _id(body), _args(body), client="ui")
     return {
         "ok": result.ok,
         "output": result.output,
@@ -109,10 +142,32 @@ def api_action_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     }
 
 
-GET = {"/api/actions": api_actions, "/api/actions/one": api_action}
+def api_action_stop(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    root = state.workspace().root
+    action_id = _id(body)
+    stopped = runs.stop(root, action_id, _args(body))
+    if not stopped:
+        raise ConflictError(f"{action_id} is not running")
+    _audit(root, "stop_action", action_id)
+    return {"ok": True, "stopped": stopped}
+
+
+def api_skill_switch(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    root = state.workspace().root
+    name = _id(body, "name")
+    switches.set_skill(root, name, _on(body), person=True, by="ui")
+    _audit(root, "switch_skill", name, "skills")
+    return {"ok": True}
+
+
+GET = {"/api/actions": api_actions, "/api/actions/one": api_action, "/api/actions/log": api_log}
 POST = {
     "/api/actions/approve": api_action_approve,
-    "/api/actions/revoke": api_action_revoke,
+    "/api/actions/switch": api_action_switch,
     "/api/actions/remove": api_action_remove,
     "/api/actions/run": api_action_run,
+    "/api/actions/stop": api_action_stop,
+    "/api/skills/switch": api_skill_switch,
 }
+# A run can take two minutes: these do not hold up the page's other writes (above all, Stop).
+UNLOCKED = frozenset({"/api/actions/run", "/api/actions/stop"})

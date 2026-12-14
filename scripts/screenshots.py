@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from keel import quicklinks  # noqa: E402
+from keel import actions, permissions, quicklinks, runs, setup_guided  # noqa: E402
 from keel.agents import plan_agent_files, write_plans  # noqa: E402
 from keel.cli import main as keel  # noqa: E402
 from keel.connector_checks import record  # noqa: E402
@@ -175,6 +175,37 @@ LINKS = [  # id, title, description, url, parent
 ]
 
 
+ACTIONS = [  # id, what the manifest says, the instructions, the script
+    (
+        "preview",
+        {
+            "title": "Preview the website",
+            "description": "Runs the website on this machine with drafts, until it is stopped.",
+            "tier": "read",
+            "args": ["drafts"],
+            "arg_help": {"drafts": "Leave empty to include them"},
+            "choices": {"drafts": ["no"]},
+            "background": True,
+        },
+        "Stop it when you are done.",
+        "import time\nprint('Web server is available at http://localhost:1313/', flush=True)\n"
+        "while True:\n    time.sleep(1)\n",
+    ),
+    (
+        "release-notes",
+        {
+            "title": "Draft the release notes",
+            "description": "Lists what shipped since a version, ready to paste.",
+            "tier": "read",
+            "args": ["since"],
+            "arg_help": {"since": "A version, for example 2.4"},
+        },
+        "Read them before sending.",
+        "print('notes')\n",
+    ),
+]
+
+
 def build(hub: Path) -> Workspace:
     for name in PROJECTS:
         (hub / "projects" / name).mkdir(parents=True)
@@ -281,6 +312,18 @@ def build(hub: Path) -> Workspace:
     for what in ("all", "hooks", "mcp"):
         write_plans(plan_agent_files(hub, what))
     keel(["modes", "none", "--workspace", str(ws.root)])
+    # what a person would have done once in Claude Code: allow Keel's rules and approve its MCP server
+    permissions.add(ws, [s.id for s in permissions.suggestions(ws)])
+    setup_guided.decline_telegram()
+    local = hub / ".claude" / "settings.local.json"
+    settings = json.loads(local.read_text(encoding="utf-8"))
+    settings["enabledMcpjsonServers"] = ["keel"]
+    local.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    for action_id, fields, instructions, script in ACTIONS:
+        actions.draft(
+            ws.root, action_id, {**fields, "run": f"{action_id}.py"}, instructions, script
+        )
+        actions.approve(ws.root, action_id, by="demo")
     return ws
 
 
@@ -295,6 +338,7 @@ def shoot(url: str) -> None:
         ("quick-links", "#/links", "dark", None),
         ("connectors", "#/connectors", "dark", None),
         ("modes", "#/modes", "dark", None),
+        ("controls", "#/controls", "dark", None),
     ]
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -321,6 +365,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         hub = Path(folder) / "acme"
         hub.mkdir()
+        # never the real machine's settings: they would show in the pictures
+        os.environ["KEEL_HOME"] = str(Path(folder) / "keel-home")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(Path(folder) / "claude-config")
         ws = build(hub)
         os.environ["ACME_BOT_TOKEN"] = ":".join(
             ["1", "x" * 30]
@@ -330,8 +377,10 @@ def main() -> int:
         server, token = build_server(hub / ".keel", hub, port=0)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
+            actions.run(ws.root, "preview")  # so the Controls page shows something running
             shoot(f"http://127.0.0.1:{server.server_address[1]}/?t={token}")
         finally:
+            runs.stop(ws.root, "preview")
             server.shutdown()
             server.server_close()
     return 0

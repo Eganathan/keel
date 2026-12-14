@@ -1,0 +1,11 @@
+{
+  "id": "preview",
+  "title": "Preview a site",
+  "description": "Runs one of the sites locally with drafts, until it is stopped.",
+  "tier": "read",
+  "run": "preview.sh",
+  "args": ["site"],
+  "arg_help": { "site": "Which site to run" },
+  "choices": { "site": ["blog", "docs"] },
+  "background": true
+}

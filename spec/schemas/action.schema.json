@@ -2,10 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:keel:spec:action:v1",
   "title": "Action manifest",
-  "description": "The frontmatter of an action's Markdown file (.keel/actions/<id>.md, or <id>/action.md), as a document. An action is that file plus an optional script in any language next to it; the body of the file is the instruction an agent reads. An action runs only as the exact files that were approved (the hash of the manifest and the script): an agent's draft_action approves what it saves, `keel actions approve` or the web page approves any other, and it stops again if either file changes. Action files are the user's own data: an upgrade never rewrites them, and new optional keys may be added without a format change.",
+  "description": "The frontmatter of an action's Markdown file (.keel/actions/<id>.md, or <id>/action.md), as a document. An action is that file plus an optional script in any language next to it; the body of the file is the instruction an agent reads. An action runs only as the exact files that were approved (the hash of the manifest and the script): an agent's draft_action approves what it saves, `keel actions approve` or the web page approves any other, and it stops again if either file changes. It can also be switched off (kept per machine, separately from approval). Action files are the user's own data: an upgrade never rewrites them, and new optional keys may be added without a format change.",
   "type": "object",
   "required": ["id", "title", "description", "tier"],
   "additionalProperties": false,
+  "if": { "properties": { "background": { "const": true } }, "required": ["background"] },
+  "then": { "not": { "anyOf": [{ "required": ["on"] }, { "required": ["tests"] }] } },
   "properties": {
     "id": {
       "type": "string",
@@ -38,13 +40,33 @@
       "maxItems": 10,
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,30}$" },
-      "description": "Names of the text arguments the action accepts."
+      "description": "Names of the text arguments the action accepts. A script also gets each one as the environment variable KEEL_ARG_<NAME> (empty when not given)."
+    },
+    "arg_help": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "description": "A short hint per argument, shown to a person who runs the action. In the file: `arg.<name>: hint`."
+    },
+    "choices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 30,
+        "uniqueItems": true,
+        "items": { "type": "string", "pattern": "^[^,\\[\\]\\n]{1,80}$" }
+      },
+      "description": "The only values an argument takes, shown as a list to pick from. In the file: `choices.<name>: a, b`."
+    },
+    "background": {
+      "type": "boolean",
+      "description": "The script keeps running after it is started (a local server, a poller, a long job): no time limit, its output goes to a log, and it runs until it ends or is stopped. It cannot be a listener or declare tests."
     },
     "timeout": {
       "type": "integer",
       "minimum": 1,
       "maximum": 120,
-      "description": "Seconds before the script is stopped. Default 30."
+      "description": "Seconds before the script is stopped. Default 30. Not used by a background action."
     },
     "on": {
       "type": "array",

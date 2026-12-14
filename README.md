@@ -12,9 +12,9 @@ The web page (`keel ui`) runs on your machine and shows the same data your agent
 
 ![The Keel home page: pinned quick links, projects and collections in the sidebar, and what is in flight across four projects](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/home.png)
 
-| Board | Connectors | Modes |
-|---|---|---|
-| ![A board of the backlog: open, in progress, testing and done](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/board.png) | ![A verified Telegram bot and a guided setup for each kind of connector](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/connectors.png) | ![Built-in ways of working for your agents: plan, review, audit and more](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/modes.png) |
+| Board | Connectors | Modes | Controls |
+|---|---|---|---|
+| ![A board of the backlog: open, in progress, testing and done](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/board.png) | ![A verified Telegram bot and a guided setup for each kind of connector](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/connectors.png) | ![Built-in ways of working for your agents: plan, review, audit and more](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/modes.png) | ![Saved actions with a local server running, its Open and Stop buttons, and the switches](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/controls.png) |
 
 ## Why
 
@@ -66,10 +66,11 @@ Keel is for a person who works on several projects with an AI agent and is tired
 - **Setup an agent can drive.** One checklist (`keel setup`, the `setup_status` tool) feeds the agent, the terminal and the web page. In `ask` mode the agent puts each decision to you; in `auto` mode you said "just do it", so it applies the defaults and reports. Even from an empty folder the agent can preview and create the workspace.
 - **A web page** (`keel ui`): a projects sidebar that filters everything, lists you can search, sort and bulk-move, a board with drag and drop, notes, Markdown docs, import, reports, connectors and the setup checklist. It runs on your own machine only.
 - **Work you can hand over.** `start`, `note` and `done` leave notes the next session resumes from; claims keep two agents off the same item; verification records what passed at which commit. Only a person ever runs an item's own command.
-- **Safety built in.** Agents cannot delete, never see secrets (fields hold references such as `env:NAME`), send messages only after you see a preview, and write only inside `.keel/`. Every write is logged with who did it.
-- **Friendly to harnesses.** 43 MCP tools in three tiers (read, write, outbound), `dry_run` on writes, error codes with the fix as data, the guide as an MCP resource, and a `keel-start` prompt.
+- **Safety built in.** Agents cannot delete, never see secrets (fields hold references such as `env:NAME`), send messages only after you see a preview, and write item data only inside `.keel/`. Every write is logged with who did it.
+- **Friendly to harnesses.** 45 MCP tools in three tiers (read, write, outbound), `dry_run` on writes, error codes with the fix as data, the guide as an MCP resource, and a `keel-start` prompt.
 - **Reports and messages.** PDF reports from Markdown and messages to Telegram, Cliq or email, with nothing for you to script.
 - **Quick links.** Pin the places your work lives (stores, internal docs, tools) in the sidebar, one click away; the agent's briefing names them so it knows where things are.
+- **Actions you can run without an agent.** Save a chore or a local server once; run it, watch it and stop it from the web page or with `keel run` and `keel stop`. Switch actions and skills off, and your agent cannot switch them back on.
 - **A doctor** (`keel doctor`) that checks every file and warns about stale docs, untracked projects, merged-but-open branches and out-of-date agent files.
 
 ## Requirements
@@ -167,6 +168,7 @@ work/                  <- run your agent here
 | `keel doctor [--deep] [--fix] [--undo]` | check every file; `--deep` also runs probes; `--fix` makes the safe repairs, `--undo` reverses them |
 | `keel init-agent --write all\|hooks\|mcp` | teach an agent how to use Keel |
 | `keel upgrade` / `update-agent` / `whats-new` | upgrade smoothly, refresh agent files, see what changed |
+| `keel run` / `stop` / `actions` / `skills` | run saved actions and local servers; switch actions and skills off and on |
 | `keel connect telegram\|cliq\|email`, `keel connectors check`, `keel send`, `keel report` | messages and PDF reports; check that a connector works |
 | `keel secrets` | every secret the workspace refers to, and whether it is set (never the value) |
 | `keel feedback search\|add` | report a problem or an idea (shows a dry run first) |
@@ -197,7 +199,7 @@ Everything, with options and examples, is in the [full guide](https://github.com
 ## Learn more
 
 - [**The guide**](https://github.com/Eganathan/keel/blob/main/docs/guide.md): setup in ten minutes, many projects from one place, onboarding, messages and reports, importing, your own categories, what an agent can and cannot do, every command.
-- [**The specification**](https://github.com/Eganathan/keel/blob/main/spec/README.md): Keel is written spec first. The JSON Schemas in [`spec/schemas/`](https://github.com/Eganathan/keel/tree/main/spec/schemas) define every document in a workspace, and the 43 tool definitions in [`spec/mcp/`](https://github.com/Eganathan/keel/tree/main/spec/mcp) are the files the MCP server registers its tools from. Contract tests check that code, examples and specs agree.
+- [**The specification**](https://github.com/Eganathan/keel/blob/main/spec/README.md): Keel is written spec first. The JSON Schemas in [`spec/schemas/`](https://github.com/Eganathan/keel/tree/main/spec/schemas) define every document in a workspace, and the 45 tool definitions in [`spec/mcp/`](https://github.com/Eganathan/keel/tree/main/spec/mcp) are the files the MCP server registers its tools from. Contract tests check that code, examples and specs agree.
 - [Design, including parts not built yet](https://github.com/Eganathan/keel/blob/main/docs/design.md)
 - The [`site/`](https://github.com/Eganathan/keel/tree/main/site) folder builds the project's landing page, with the guide and a searchable tool catalogue.
 - [Contributing](https://github.com/Eganathan/keel/blob/main/CONTRIBUTING.md) and [security](https://github.com/Eganathan/keel/blob/main/SECURITY.md)

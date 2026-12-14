@@ -72,7 +72,12 @@ def _actions(_: Workspace, __: dict[str, Any]) -> list[str]:
         "  workspace; outbound: sends something off the machine; be honest, the user sees it), `instructions` (what to do",
         "  with the result), `script` (small, readable, any of .py, .sh, .js) and `args` (text names it takes).",
         "- The script gets one JSON document on stdin (`action`, `args`, `event`, `workspace`) and prints JSON or text;",
-        "  `KEEL_WORKSPACE` is set. It runs with the user's permissions, so no network or deletes unless that is the point.",
+        "  each argument is also `KEEL_ARG_<NAME>`, and `KEEL_WORKSPACE` is set. It runs with the user's permissions, so",
+        "  no network or deletes unless that is the point.",
+        "- The user runs actions without you, so put the steps in the script. `arg_help` (a hint per argument) and",
+        "  `choices` (the values to pick from) make its form clear.",
+        "- A local server, a poller or a long job: set `background: true`. It runs until stopped (`stop_action`), with no",
+        "  time limit; print its local address so the page can link it. Never start such a thing loose from a shell.",
         "- Give it `tests` (cases of name, args, expect) so it can be checked: once the user approves it, `keel actions",
         "  check <id>` runs them. `keel actions new <id>` starts from a small one that already passes.",
         "- `draft_action` saves an action that is ready at once: run it with `run_action`. If you edit its files",
@@ -80,7 +85,8 @@ def _actions(_: Workspace, __: dict[str, Any]) -> list[str]:
         "- A listener sets `on` (before_move, after_move, after_add, after_update, session_start) and may narrow it with",
         "  `match` (collection, project, from, to, id as key=value). `mode: block` on a before_ event can stop a move",
         "  with a `reason`. A before_ listener must not change anything: it also runs on dry runs.",
-        "- The user can switch any action off or delete it in the UI, so keep each one small and single-purpose.",
+        "- `set_switch` turns an action or a project skill off or on; what the user switched off, only they switch on.",
+        "  Keep each action small and single-purpose.",
     ]
 
 

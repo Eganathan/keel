@@ -110,6 +110,7 @@ table.compare td:first-child { color: var(--ek-muted); }
 .shot figcaption { margin: 8px 2px 0; font-size: 13px; color: var(--ek-muted); line-height: 1.5; }
 .shot figcaption strong { color: var(--ek-text); }
 .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 18px; margin-top: 22px; }
+.shots + .shot.wide { margin-top: 24px; }
 @media (max-width: 760px) { .shots { grid-template-columns: 1fr; } }
 
 /* timeline */

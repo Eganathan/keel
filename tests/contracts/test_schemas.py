@@ -66,6 +66,13 @@ def test_a_connector_secret_must_be_an_environment_reference() -> None:
     assert list(validator("connectors").iter_errors(valid))
 
 
-@pytest.mark.parametrize("name", ["action.bad-script.invalid.json", "action.no-tier.invalid.json"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "action.bad-script.invalid.json",
+        "action.no-tier.invalid.json",
+        "action.background-listener.invalid.json",
+    ],
+)
 def test_an_invalid_action_manifest_is_rejected(name: str) -> None:
     assert list(validator("action").iter_errors(load(SPEC / "examples" / name)))

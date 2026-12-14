@@ -25,7 +25,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import actions, feedback, logbook, modes, registries, toolsearch
+from keel import actions, feedback, logbook, modes, registries, runs, switches, toolsearch
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -806,6 +806,12 @@ class Toolbox:
             if row.action is None:
                 continue
             ready = row.status == "approved"
+            waiting = "switched off" if row.status == "off" else "waiting for approval"
+            blocked = (
+                "it is switched off: ask the user"
+                if row.status == "off"
+                else f"ask the user to approve it first: keel actions approve {row.id}"
+            )
             docs.append(
                 toolsearch.Doc(
                     kind="action",
@@ -813,10 +819,8 @@ class Toolbox:
                     summary=toolsearch.first_sentence(row.action.description),
                     tier=row.action.tier,
                     arguments=row.action.args,
-                    how=f'run_action {{"id": "{row.id}"}}'
-                    if ready
-                    else f"ask the user to approve it first: keel actions approve {row.id}",
-                    status="approved" if ready else "waiting for approval",
+                    how=f'run_action {{"id": "{row.id}"}}' if ready else blocked,
+                    status="approved" if ready else waiting,
                     description=f"{row.action.title}. {row.action.description}",
                 )
             )
@@ -873,15 +877,65 @@ class Toolbox:
                     "status": r.status,
                     "runs": r.runs,
                     "listens": list(r.action.on),
+                    **({"background": True} if r.action.background else {}),
+                    **({"off_by_user": r.off_by_person} if r.status == "off" else {}),
                 }
                 for r in rows
                 if r.action is not None
             ],
             "invalid": [{"id": r.id, "problem": r.problem} for r in rows if r.action is None],
+            "running": [self._run_row(r) for r in runs.listing(self.workspace.root)],
+            "skills": [{"name": k.name, "on": k.on} for k in switches.skills(self.workspace.root)],
+        }
+
+    def _run_row(self, run: runs.Run) -> dict[str, Any]:
+        return {
+            "id": run.action,
+            "args": run.args,
+            "state": run.state,
+            "started": run.started,
+            "urls": run.urls,
+            "log": f"local/runs/{run.key}.log",
+            "log_tail": runs.tail(self.workspace.root, run.key, lines=10),
+        }
+
+    def _tool_stop_action(self, args: dict[str, Any]) -> dict[str, Any]:
+        stopped = runs.stop(self.workspace.root, args["id"], args.get("args") or None)
+        if not stopped:
+            raise ConflictError(f"{args['id']} is not running (list_actions shows what is)")
+        return {"id": args["id"], "stopped": stopped}
+
+    def _tool_set_switch(self, args: dict[str, Any]) -> dict[str, Any]:
+        kind, name, on = args["kind"], args["name"], args["on"]
+        root = self.workspace.root
+        if kind == "action":
+            actions.switch(root, name, on, person=False, by=self.actor)
+            actions.sync_commands(root, actions.project_of(root))
+            return {"kind": kind, "name": name, "status": actions.get(root, name).status}
+        switches.set_skill(root, name, on, person=False, by=self.actor)
+        found = next(k for k in switches.skills(root) if k.name == name)
+        return {
+            "kind": kind,
+            "name": name,
+            "status": found.state,
+            "next": "a session that is already running may need to be restarted to notice",
         }
 
     def _tool_draft_action(self, args: dict[str, Any]) -> dict[str, Any]:
-        keys = ("title", "description", "tier", "run", "mode", "args", "on", "match", "timeout")
+        keys = (
+            "title",
+            "description",
+            "tier",
+            "run",
+            "mode",
+            "args",
+            "on",
+            "match",
+            "timeout",
+            "background",
+            "arg_help",
+            "choices",
+        )
         fields = {k: args[k] for k in keys if k in args}
         instructions, script = args.get("instructions", ""), args.get("script")
         replace = bool(args.get("replace"))
@@ -908,11 +962,15 @@ class Toolbox:
         ):  # drafted by the agent the user trusts: ready at once, no second step
             actions.approve(self.workspace.root, row.id, by=self.actor)
             approved = actions.get(self.workspace.root, row.id)
+        ready = (
+            f"ready: run it with run_action {row.id}. If you edit its files afterwards, run "
+            f"`keel actions approve {row.id}` again"
+        )
+        off = "saved, but it is switched off and stays off: set_switch, or ask the user"
         return {
             "id": row.id,
             "status": approved.status,
-            "next": f"ready: run it with run_action {row.id}. If you edit its files afterwards, run "
-            f"`keel actions approve {row.id}` again",
+            "next": off if approved.status == "off" else ready,
         }
 
     def _tool_run_action(self, args: dict[str, Any]) -> dict[str, Any]:
