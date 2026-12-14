@@ -4,6 +4,10 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+(nothing yet)
+
+## [0.1.0a7] - 2026-12-14
+
 - **Finished work is recorded for the agent** (`keel record --hook`, `keel capture on|off`): when Claude Code stops with changed files and nothing recorded in Keel, a Stop hook records one todo (moved to done) and one changelog row, titled from the session's first prompt (or the agent's last sentence), with the changed files in the description. One session keeps one record, which follows the work if the session goes on; work the agent already recorded is left alone; a question that changes nothing records nothing. It never blocks or prints, can be turned off (`keel capture off`, or `KEEL_CAPTURE=off`), and is installed with the session hook by `keel init-agent --write hooks` (run it again in an existing project). In 12 test sessions an agent with only Keel's instructions recorded nothing; with the hook every session was recorded (docs/natural-use.md).
 - **No second terminal**: `keel verify` runs the item's `verify` command without asking, from a terminal or an agent's shell. `draft_action` approves what it saves, so a drafted action runs at once; `keel actions approve` and `remove` need no terminal (approve still shows the files, and an action edited by hand waits until approved again).
 - **A quieter session start**: the briefing mentions setup only when something Keel needs is missing (agent files, hook, MCP registration, health), not for optional chores (modes, docs, Telegram, permissions), which stay in `keel setup`. The session text no longer says not to touch `.keel/`.

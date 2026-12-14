@@ -89,3 +89,6 @@ Track B is judged on that test, not on size alone.
 ## Related issues
 
 #32, #33 (cost), #53 (enforcing hooks, to be reshaped as nudges), #62 and #64 (action and workflow authoring, affected by removing approval), #63 (claims across MCP and CLI).
+
+## Short tool list, checked with real agents (2026-12-14)
+Task: "set up an idea box: a collection called ideas with the states new, exploring, decided and dropped, then add one idea." Both fresh sessions (8 turns, about $0.11 each) found the hidden tools the intended way: `find_tool`, then `use_tool` for `add_workflow` and `add_collection`, then `add_item`. The workflow, the collection and the item were created correctly each time. One task, two runs: it shows the path works, not what it saves.

@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "keel briefing --hook",
+            "timeout": 15,
+            "statusMessage": "Loading Keel briefing..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "keel record --hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
