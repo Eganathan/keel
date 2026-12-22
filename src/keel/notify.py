@@ -1372,6 +1372,8 @@ def handle(
     permission_wait: float | None = None,
 ) -> dict[str, Any] | None:
     """Run one Claude Code hook event. Returns what to print for Claude Code (or None), and never raises."""
+    if os.environ.get("KEEL_ACTOR") == "crew":
+        return None  # a headless crew agent: the crew asks its own questions, and a wait here would eat its turn
     home = home or user_dir()
     event = str(payload.get("hook_event_name"))
     started = time.time()

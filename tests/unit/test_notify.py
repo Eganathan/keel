@@ -74,6 +74,14 @@ def test_no_config_means_the_hook_does_nothing(tmp_path: Path) -> None:
     assert notify.handle(stop(project(tmp_path, "hub")), tmp_path / "empty") is None
 
 
+def test_a_crew_agents_own_session_neither_pings_nor_waits(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KEEL_ACTOR", "crew")
+    assert quick(home, stop(project(tmp_path, "hub")), minutes=1) is None
+    assert not fake[0].calls
+
+
 # -- the ping ------------------------------------------------------------------------------------------------------
 
 
