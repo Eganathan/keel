@@ -27,7 +27,9 @@ HOOKS_PATH = Finding(DENY, "G5", "changing where git looks for hooks is not allo
 NO_VERIFY = Finding(DENY, "G5", "skipping git's hooks is not allowed.")
 UNINSTALL = Finding(DENY, "G5", "removing the guard is the owner's call; they run it themselves.")
 GUARD_FILES = Finding(DENY, "G5", "the guard's files are not for editing from here.")
-SETTINGS = Finding(ASK, "G5", "this changes the guard's own settings, which are the owner's.")
+SETTINGS = Finding(
+    ASK, "G5", "this changes the guard's or the crew's settings, which are the owner's."
+)
 UNHOOK = Finding(ASK, "G5", "this takes the guard's hook out of Claude Code's settings.")
 RENAME = Finding(DENY, "G2", "renaming or copying a branch makes a new one.")
 WORKTREE = Finding(DENY, "G2", "a new worktree branch is a new branch.")
@@ -201,7 +203,7 @@ def parse(text: str) -> tuple[list[Command], list[str]]:
 # -- protected files -------------------------------------------------------------------------------------------------
 
 _HOOK_FILES = re.compile(r"(^|/)\.git(/[^/]+)*/(hooks|keel-guard)(/|$)|(^|/)\.git/config$")
-_OWNER_FILES = re.compile(r"(^|/)\.keel/guard(/|$)")
+_OWNER_FILES = re.compile(r"(^|/)\.keel/(guard|crew)(/|$)")
 
 
 def protected(path: str, folder: str = "") -> Finding | None:
