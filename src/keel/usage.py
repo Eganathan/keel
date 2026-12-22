@@ -257,7 +257,7 @@ def findings(t: dict[str, Any]) -> list[str]:
     if t["prompts"] and (t["interrupts"] + t["midturn_messages"]) / t["prompts"] > 0.2:
         out.append(
             f"You stepped in {t['interrupts'] + t['midturn_messages']} times over {t['prompts']} messages: "
-            "work is drifting from what you meant."
+            "either new ideas arriving or work drifting from what you meant."
         )
     if t["questions"] > t["sessions"]:
         out.append(f"{t['questions']} questions asked in {t['sessions']} sessions: aim for fewer.")
