@@ -31,6 +31,7 @@ from keel import (
     quicklinks,
     registry_cli,
     secret_status,
+    usage,
 )
 from keel import modes as modes_mod
 from keel.agents import (
@@ -791,6 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
     private_cli.register(commands, [common])
     guard_cli.register(commands, [common])
     crew_cli.register(commands, [common])
+    usage.register(commands, [common])
     registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
 
@@ -2176,6 +2178,9 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "permissions": lambda args: permissions_cli.run(args, _resolve_workspace(args.workspace)),
     "private": lambda args: private_cli.run_private(
         args, lambda: _resolve_workspace(args.workspace)
+    ),
+    "usage": lambda args: usage.run(
+        args, lambda: _resolve_workspace(args.workspace), datetime.date.today().isoformat()
     ),
     "crew": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
     "guard": lambda args: guard_cli.run(args, lambda: _workspace_folder(args.workspace)),
