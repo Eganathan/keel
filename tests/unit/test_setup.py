@@ -34,6 +34,7 @@ def test_a_fresh_hub_lists_what_is_left(hub: Workspace) -> None:
     assert [s["id"] for s in status["steps"]] == [
         "workspace",
         "projects",
+        "home",
         "agent-files",
         "hook",
         "mcp",
@@ -44,6 +45,7 @@ def test_a_fresh_hub_lists_what_is_left(hub: Workspace) -> None:
         "health",
     ]  # fmt: skip
     assert found["workspace"]["state"] == "done"
+    assert found["home"]["state"] == "done"  # not inside a git repository: nothing to decide
     assert found["projects"]["state"] == "decide" and found["projects"]["default"] == "all"
     assert "android" in str(found["projects"]["question"]) and "docs" not in str(
         found["projects"]["question"]
@@ -134,7 +136,7 @@ def test_setup_command_shows_the_checklist_and_sets_the_mode(
 
 
 def test_every_step_is_data_a_new_feature_adds_one_function() -> None:
-    assert len(STEPS) == 10 and all(callable(s) for s in STEPS)
+    assert len(STEPS) == 11 and all(callable(s) for s in STEPS)
 
 
 def test_setup_and_the_mcp_registration_work_before_a_workspace_exists(

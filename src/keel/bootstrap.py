@@ -18,6 +18,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from keel import private
 from keel.discover import project_folders
 from keel.errors import ConflictError, NotFoundError, ValidationError
 from keel.presets import install_command_center, install_tracker
@@ -147,9 +148,18 @@ class Bootstrap:
         if root:
             workspace.set_projects(root.strip("/"))
         self.created = workspace
-        return {
+        created: dict[str, Any] = {
             "status": "created",
             "workspace": name,
             "next": "the full set of Keel tools is available now: call setup_status for what is left "
             "(tracking projects, agent files, the session hook)",
         }
+        here = private.layout(workspace)
+        if here.applies and not here.settled:
+            created["where_it_lives"] = (
+                "This folder is a git repository. Ask the user where .keel/ should live: in this repository "
+                "(fine if it is private) or out of it, in a repository of its own (right if it is public). "
+                "Either is fine; they decide, with `keel private` or the Setup page. Do not commit .keel/ "
+                "before they have."
+            )
+        return created

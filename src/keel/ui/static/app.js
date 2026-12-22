@@ -1292,6 +1292,7 @@ async function pageSetup() {
   const s = await api("/api/setup/status");
   const checklist = await api("/api/setup/checklist");
   const found = (await api("/api/setup/discover")).candidates;
+  const home = await api("/api/setup/home");
   const projectsRows = found
     .map((c) => `<label><input type="checkbox" data-path="${esc(c.path)}" ${c.registered ? "checked disabled" : "checked"}> <code>${esc(c.path)}</code> ${c.stack ? `<span class="muted">${esc(c.stack)}</span>` : ""} ${c.registered ? UI.pill("registered", "ok") : ""}</label>`)
     .join("");
@@ -1310,11 +1311,12 @@ async function pageSetup() {
     UI.step(1, "Workspace", `<p>“${esc(info.workspace.name)}” lives in <code>${esc(info.workspace.root)}</code>, which is git-friendly and hidden from your project's own folders.</p>`, true),
     UI.step(2, "Projects", `<p>Folders that look like projects (a git repository or a build file). Registering them lets the briefing show each one.</p>
       ${found.length ? projectsRows + (found.some((c) => !c.registered) ? `<p>${UI.button("Register selected", { kind: "primary", id: "register" })}</p>` : "") : '<p class="muted">No project folders found under this folder.</p>'}`, allRegistered),
-    UI.step(3, "Teach your agent", `<p>Generated from the tool list, so it always matches.</p>${agentCards}`, agentDone),
-    UI.step(4, "Connect your agent", `<p>Run this once in a terminal so Claude Code can use Keel's tools. Other agents: register the generic command as an MCP server in their settings.</p>
+    ...(home.applies ? [UI.step(3, "Where the workspace lives", homeHtml(home), home.settled)] : []),
+    UI.step(4, "Teach your agent", `<p>Generated from the tool list, so it always matches.</p>${agentCards}`, agentDone),
+    UI.step(5, "Connect your agent", `<p>Run this once in a terminal so Claude Code can use Keel's tools. Other agents: register the generic command as an MCP server in their settings.</p>
       <p><strong>Claude Code</strong></p>${UI.code("cmd-claude", s.mcp.claude)}<p><strong>Any MCP client</strong></p>${UI.code("cmd-generic", s.mcp.generic)}`),
-    UI.step(5, "Connectors", '<p>Telegram, Cliq and email are set up on the <a href="#/connectors">Connectors</a> page (or with <code>keel connect</code>).</p>'),
-    UI.step(6, "Health check", `<p>${s.doctor.errors ? `${s.doctor.errors} error(s)` : "No errors"}, ${s.doctor.warnings} warning(s). ${UI.button("Run the doctor", { id: "run-doctor" })}</p><div id="doctor-out"></div>`, !s.doctor.errors),
+    UI.step(6, "Connectors", '<p>Telegram, Cliq and email are set up on the <a href="#/connectors">Connectors</a> page (or with <code>keel connect</code>).</p>'),
+    UI.step(7, "Health check", `<p>${s.doctor.errors ? `${s.doctor.errors} error(s)` : "No errors"}, ${s.doctor.warnings} warning(s). ${UI.button("Run the doctor", { id: "run-doctor" })}</p><div id="doctor-out"></div>`, !s.doctor.errors),
   ]);
   document.getElementById("setup-mode").onchange = guard(async (event) => {
     await api("/api/setup/mode", { mode: event.target.value });
@@ -1342,12 +1344,96 @@ async function pageSetup() {
     await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);
     toast("Copied");
   }));
+  wireHome();
   document.getElementById("run-doctor").onclick = guard(async () => {
     const report = await call("doctor");
     document.getElementById("doctor-out").innerHTML = report.findings.length
       ? UI.table([], report.findings.map((f) => [UI.pill(f.severity, f.severity === "error" ? "bad" : "warn"), `<code>${esc(f.where || "workspace")}</code>`, esc(f.message)]))
       : `<p>${UI.pill("all clear", "ok")}</p>`;
     renderHealth(true);
+  });
+}
+
+// -- where the workspace lives, and saving it between machines -------------------------------------------------
+
+const HOME_CHOICES = [["", "Choose…"], ["project", "In this project's repository (fine for a private one)"], ["separate", "Out of it, in a repository of its own (right for a public one)"]];
+
+function homeHtml(home) {
+  if (home.own_repo && home.hidden) return syncHtml(home);
+  if (home.choice === "project" && !home.own_repo) return `<p>${UI.pill("kept in this repository", "ok")} You chose that on this machine. The todos, notes and docs are reviewed and merged with the code, so keep them there only if the repository is private.</p>`;
+  const untrack = home.plan && home.plan.untrack ? `<label><input type="checkbox" id="home-untrack"> Stop tracking the ${esc(home.plan.untrack)} <code>.keel/</code> file(s) this project already commits <span class="muted">(they stay in its history; you commit the removal)</span></label>` : "";
+  return `<p><code>.keel/</code> holds your todos, notes and docs. A private repository can keep it; a public one would publish it. Either is fine: it is your choice, and nothing changes until you press Apply.</p>
+    ${home.own_repo ? `<p>${UI.pill("not hidden yet", "warn")} <code>.keel/</code> is a repository of its own, but this project's repository does not ignore it yet.</p>` : ""}
+    ${UI.field({ id: "home-choice", label: "Where should it live?", type: "select", optionsHtml: UI.options(HOME_CHOICES, home.own_repo ? "separate" : "") })}
+    <div id="home-out" ${home.own_repo ? "" : "hidden"}>
+      ${UI.field({ id: "home-remote", label: "Address of its own repository", hint: "Optional, and nothing is sent. Use a private one if you want a backup, for example https://example.com/me/notes.git." })}
+      <label><input type="checkbox" id="home-agent" checked> Also hide the agent files Keel generated (<code>.mcp.json</code>, skills, commands) <span class="muted">(they are rebuilt with <code>keel init-agent</code>)</span></label>
+      ${untrack}
+      <p class="muted">This is what Apply will do:</p><pre id="home-plan">${esc((home.plan ? home.plan.lines : []).join("\n"))}</pre>
+    </div>
+    <p>${UI.button("Apply", { kind: "primary", id: "home-apply" })}</p>`;
+}
+
+function syncHtml(home) {
+  const s = home.sync || {};
+  const where = home.remote ? `, remote <code>${esc(home.remote)}</code>` : ", no remote yet";
+  const head = `<p>${UI.pill("in its own repository", "ok")} The project's repository ignores <code>.keel/</code>${where}.</p>`;
+  if (!home.remote) {
+    return head + `<p class="muted">It has no remote yet, so it is kept on this machine only. Give it the address of a repository (a private one, if you like) to back it up and share it between machines.</p>${UI.field({ id: "home-remote", label: "Address of the remote", hint: "Nothing is sent until you press Sync now." })}<p>${UI.button("Set the remote", { id: "home-setremote" })}</p>`;
+  }
+  if (s.problem) return head + `<p class="muted">${esc(s.problem)}</p>`;
+  const counts = s.behind == null
+    ? `${s.changed} unsaved file(s) · nothing sent to the remote yet`
+    : `${s.changed} unsaved file(s) · ${s.ahead} to send · ${s.behind} to bring in <span class="muted">(as of the last check)</span>`;
+  return head + `<p>Branch <code>${esc(s.branch)}</code>: ${counts}</p>
+    <p>${UI.button("Save", { id: "sync-save" })} ${UI.button("Check for changes", { id: "sync-check" })}</p>
+    <div id="sync-out"></div>`;
+}
+
+function wireHome() {
+  const choice = document.getElementById("home-choice");
+  if (choice) {
+    const out = document.getElementById("home-out");
+    const agent = document.getElementById("home-agent");
+    choice.onchange = () => { out.hidden = choice.value !== "separate"; };
+    if (agent) agent.onchange = guard(async () => {
+      const fresh = await api(`/api/setup/home?agent_files=${agent.checked ? 1 : 0}`);
+      if (fresh.plan) document.getElementById("home-plan").textContent = fresh.plan.lines.join("\n");
+    });
+    document.getElementById("home-apply").onclick = guard(async () => {
+      if (!choice.value) { toast("Choose where it should live first", true); return; }
+      if (choice.value === "project") {
+        await api("/api/setup/home", { choice: "project" });
+        toast("Kept in this repository"); pageSetup(); return;
+      }
+      const untrack = document.getElementById("home-untrack");
+      const body = { choice: "separate", remote: document.getElementById("home-remote").value, agent_files: agent.checked, untrack: Boolean(untrack && untrack.checked) };
+      const yes = await confirmDialog({ title: "Keep the workspace out of this repository?", bodyHtml: `<pre>${esc(document.getElementById("home-plan").textContent)}</pre>`, confirm: "Do it", kind: "primary" });
+      if (!yes) return;
+      const result = await api("/api/setup/home", body);
+      toast(result.notes.join(". ")); await refreshState(); pageSetup();
+    });
+  }
+  const setRemote = document.getElementById("home-setremote");
+  if (setRemote) setRemote.onclick = guard(async () => {
+    await api("/api/setup/home", { choice: "separate", remote: document.getElementById("home-remote").value });
+    toast("Remote set; nothing was sent"); pageSetup();
+  });
+  const save = document.getElementById("sync-save");
+  if (save) save.onclick = guard(async () => {
+    const r = await api("/api/sync/save", {});
+    toast(r.committed ? `Saved ${r.files} file(s)` : "Nothing to save"); pageSetup();
+  });
+  const check = document.getElementById("sync-check");
+  if (check) check.onclick = guard(async () => {
+    const seen = await api("/api/sync/preview");
+    const box = document.getElementById("sync-out");
+    box.innerHTML = `<pre>${esc(seen.lines.join("\n"))}</pre>` + (seen.refused.length ? "" : `<p>${UI.button("Sync now", { kind: "primary", id: "sync-run" })} <span class="muted">Saves, brings in what is new, checks it, then sends yours.</span></p>`);
+    const run = document.getElementById("sync-run");
+    if (run) run.onclick = guard(async () => {
+      const done = await api("/api/sync/run", {});
+      toast(done.notes.join(". ")); await refreshState(); pageSetup();
+    });
   });
 }
 
@@ -1358,9 +1444,22 @@ function setupFirstRun() {
       + UI.field({ id: "ws-name", label: "Name", value: info.folder.split(/[\\/]/).pop() })
       + UI.field({ id: "ws-preset", label: "Start with todos, RCAs, releases, a changelog, projects and docs", type: "checkbox", value: true })
       + UI.field({ id: "ws-dod", label: "Require a changelog entry before a todo can move to Testing", type: "checkbox" })
-      + `<p>${UI.button("Create workspace", { kind: "primary", id: "ws-create" })}</p>`, class: "form" });
+      + (info.in_git ? `<p class="muted">This folder is a git repository. <code>.keel/</code> holds your todos, notes and docs: a private repository can keep it, a public one would publish it. Either is fine; it is your choice.</p>`
+        + UI.field({ id: "ws-home", label: "Where should the workspace live?", type: "select", optionsHtml: UI.options(HOME_CHOICES, "") })
+        + `<div id="ws-out" hidden>${UI.field({ id: "ws-remote", label: "Address of its own repository", hint: "Optional, and nothing is sent." })}</div>` : "")
+      + `<p>${UI.button("Create workspace", { kind: "primary", id: "ws-create" })}</p>`, class: "form" })
+    + (info.in_git ? UI.card({ html: UI.details("I already have my workspace in a repository (a new machine)", `<p>Clone it into <code>.keel</code> here. The project's repository will ignore it.</p>${UI.field({ id: "ws-clone-url", label: "Address of the workspace's repository" })}<p>${UI.button("Clone it", { id: "ws-clone" })}</p>`) }) : "");
+  const home = document.getElementById("ws-home");
+  if (home) home.onchange = () => { document.getElementById("ws-out").hidden = home.value !== "separate"; };
+  const clone = document.getElementById("ws-clone");
+  if (clone) clone.onclick = guard(async () => {
+    const result = await api("/api/setup/home/clone", { url: document.getElementById("ws-clone-url").value });
+    toast(result.notes.join(". ")); await refreshState(); location.hash = "#/setup"; route();
+  });
   document.getElementById("ws-create").onclick = guard(async () => {
-    await api("/api/setup/init", { name: document.getElementById("ws-name").value, preset: document.getElementById("ws-preset").checked, dod: document.getElementById("ws-dod").checked });
+    if (home && !home.value) { toast("Choose where the workspace should live first", true); return; }
+    const made = await api("/api/setup/init", { name: document.getElementById("ws-name").value, preset: document.getElementById("ws-preset").checked, dod: document.getElementById("ws-dod").checked, ...(home ? { home: home.value, remote: document.getElementById("ws-remote").value } : {}) });
+    if (made.home_error) toast(`Created, but: ${made.home_error}`, true);
     await refreshState();
     location.hash = "#/setup";
     route();

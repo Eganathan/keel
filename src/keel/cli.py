@@ -24,6 +24,8 @@ from keel import (
     log_cli,
     modes_cli,
     permissions_cli,
+    private,
+    private_cli,
     quicklinks,
     registry_cli,
     secret_status,
@@ -784,6 +786,7 @@ def build_parser() -> argparse.ArgumentParser:
     extensions_cli.register(commands, [common, readable])
     docs_cli.register(commands, [common, readable])
     permissions_cli.register(commands, [common, readable])
+    private_cli.register(commands, [common])
     registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
 
@@ -1000,6 +1003,16 @@ def _cmd_init(args: argparse.Namespace) -> int:
         )
     suffix = f" with the {args.preset} preset" if args.preset else ""
     print(f"created workspace {name!r} in {path}{suffix}")
+    here = private.layout(workspace)
+    if here.applies and not here.settled:
+        print()
+        if sys.stdin.isatty():
+            private.ask_home(workspace)
+        else:
+            print(
+                "note: this folder is a git repository. If it is public, keep .keel/ out of it before you commit "
+                "(keel private); a private one can keep it. Either is fine: you decide."
+            )
     return 0
 
 
@@ -2157,6 +2170,11 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "registry": lambda args: registry_cli.run(args),
     "docs": lambda args: docs_cli.run(args, _resolve_workspace(args.workspace)),
     "permissions": lambda args: permissions_cli.run(args, _resolve_workspace(args.workspace)),
+    "private": lambda args: private_cli.run_private(
+        args, lambda: _resolve_workspace(args.workspace)
+    ),
+    "save": lambda args: private_cli.run_save(args, lambda: _resolve_workspace(args.workspace)),
+    "sync": lambda args: private_cli.run_sync(args, lambda: _resolve_workspace(args.workspace)),
     "log": lambda args: log_cli.run(
         args, log_cli.workspace_or_none(lambda: _workspace_folder(args.workspace))
     ),

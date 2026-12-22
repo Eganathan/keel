@@ -150,7 +150,7 @@ work/                  <- run your agent here
 - **Run the doctor** (`keel doctor`) after bulk edits or imports.
 - **Use `--read-only`** when you register the MCP server for an agent that should only look.
 - **Bring in what you have:** `keel import checklist backlog.md --collection todos` turns a checklist into todos (a dry run until you add `--apply`).
-- **Commit `.keel/`.** It is meant to be reviewed like code, in your repository or in a private repository of its own (see [where `.keel` lives](https://github.com/Eganathan/keel/blob/main/docs/guide.md#where-keel-lives-and-keeping-it-private)). Its `local/` folder (audit log, your personal connector settings, PDFs) is git-ignored. Git is also your undo: `git diff .keel` shows what changed.
+- **Commit `.keel/` if the repository is private.** It is meant to be reviewed like code. For a public project, `keel private` keeps it out of that repository and in one of its own (private, if you like), and `keel sync` keeps it in step between machines; the choice is yours, and Keel asks (see [where `.keel` lives](https://github.com/Eganathan/keel/blob/main/docs/guide.md#where-keel-lives-and-keeping-it-private)). Its `local/` folder (audit log, your personal connector settings, PDFs) is git-ignored. Git is also your undo: `git diff .keel` shows what changed.
 
 ## Commands at a glance
 
@@ -169,6 +169,7 @@ work/                  <- run your agent here
 | `keel init-agent --write all\|hooks\|mcp` | teach an agent how to use Keel |
 | `keel upgrade` / `update-agent` / `whats-new` | upgrade smoothly, refresh agent files, see what changed |
 | `keel run` / `stop` / `actions` / `skills` | run saved actions and local servers; switch actions and skills off and on |
+| `keel private` / `save` / `sync` | keep `.keel/` out of a public repository, in one of its own, and in step between machines (you decide; Keel asks) |
 | `keel connect telegram\|cliq\|email`, `keel connectors check`, `keel send`, `keel report` | messages and PDF reports; check that a connector works |
 | `keel secrets` | every secret the workspace refers to, and whether it is set (never the value) |
 | `keel feedback search\|add` | report a problem or an idea (shows a dry run first) |

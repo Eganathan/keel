@@ -15,6 +15,7 @@ Keel is built so that giving an agent access to your project does not mean trust
 - **Switch back on what you switched off** on the Controls page or in your terminal.
 - **Skip a rule.** A workflow move that breaks a rule is refused, with the reason.
 - **Send anywhere you did not list**, or attach any file but a Keel PDF.
+- **Choose where the workspace lives, or push it.** Keeping `.keel/` out of a public repository, and syncing it to a remote, are yours: a typed yes at a terminal, or a click on the Setup page. There is no tool for either.
 
 ## Every change is recorded
 

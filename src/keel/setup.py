@@ -16,13 +16,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from keel import modes, permissions, setup_guided
+from keel import modes, permissions, private, setup_guided
 from keel.agents import plan_agent_files
 from keel.assets import asset_statuses
 from keel.briefing import onboarding
 from keel.discover import discover
 from keel.doctor import diagnose
-from keel.errors import ConflictError
+from keel.errors import ConflictError, KeelError
 from keel.projects import folder_projects, project_dir, project_paths
 from keel.store import Workspace
 
@@ -86,6 +86,48 @@ def _projects(ws: Workspace) -> Step:
             "tool": "apply_setup",
             "arguments": {"step": "projects", "ids": [c.id for c in untracked]},
         },
+    )
+
+
+def _home(ws: Workspace) -> Step:
+    title = "Where the workspace lives"
+    try:
+        here = private.layout(ws)
+    except KeelError:
+        return Step("home", title, "done", "Nothing to decide here.")
+    if not here.applies:
+        return Step(
+            "home",
+            title,
+            "done",
+            "Not a .keel folder inside a git repository, so there is nothing to decide.",
+        )
+    if here.own_repo and here.hidden:
+        remote = f" (remote: {here.remote})" if here.remote else " (no remote yet)"
+        return Step(
+            "home", title, "done", f"In a repository of its own, which the project ignores{remote}."
+        )
+    if here.choice == private.PROJECT and not here.own_repo:
+        return Step("home", title, "done", "Kept in the project's repository, as you chose.")
+    if here.own_repo or here.choice == private.SEPARATE:
+        return Step(
+            "home",
+            title,
+            "pending",
+            "You chose to keep .keel/ out of the project's repository, but the project does not ignore it yet.",
+            action={"command": "keel private"},
+        )
+    return Step(
+        "home",
+        title,
+        "decide",
+        ".keel/ holds your todos, notes and docs and is part of this project's git repository. A private repository "
+        "can keep it; a public one would publish it.",
+        question="Keep .keel/ in this project's repository (fine for a private one), or out of it, in a repository of "
+        "its own that the project ignores (right for a public one)? Either is fine; it is your choice.",
+        options=["keep it in this repository", "keep it out (its own repository)"],
+        default=None,
+        action={"command": "keel private"},
     )
 
 
@@ -230,6 +272,7 @@ def _telegram(ws: Workspace) -> Step:
 STEPS: list[StepFn] = [
     _workspace,
     _projects,
+    _home,
     _agent_files,
     _wiring(
         "hook",

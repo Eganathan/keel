@@ -5,10 +5,11 @@ Keel keeps what a project tracks (todos, root-cause analyses, releases, docs, li
 ## The first ten minutes
 
 1. **Setup.** Open the Setup page and go through the steps in order. Every step is safe to repeat, and nothing is written until you press its button.
-2. **Register your projects.** Keel finds folders that look like projects (a git repository or a build file) and lists them. Tick the ones you want.
-3. **Teach your agent.** Install the skills, the AGENTS.md block and the session-start hook. The hook makes every Claude Code session begin with what is in flight.
-4. **Connect your agent.** Copy the one command shown and run it in a terminal.
-5. **Ask it something.** Start your agent in this folder and say "what is open in this project?".
+2. **Choose where the workspace lives** (only when the folder is a git repository). A private repository can keep `.keel/` in place; a public one would publish your todos, notes and docs, so keep it out, in a repository of its own. Either is fine: it is your choice, and Keel does not guess.
+3. **Register your projects.** Keel finds folders that look like projects (a git repository or a build file) and lists them. Tick the ones you want.
+4. **Teach your agent.** Install the skills, the AGENTS.md block and the session-start hook. The hook makes every Claude Code session begin with what is in flight.
+5. **Connect your agent.** Copy the one command shown and run it in a terminal.
+6. **Ask it something.** Start your agent in this folder and say "what is open in this project?".
 
 ## Where things are
 

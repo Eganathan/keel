@@ -615,6 +615,111 @@ def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-u
         browser.close()
 
 
+def git(folder: Path, *args: str) -> str:
+    import subprocess
+
+    done = subprocess.run(
+        ["git", "-C", str(folder), *args], check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+def home_flow(root: Path) -> None:
+    """Where the workspace lives: the first-run question for a git project (both answers), the Setup step, and
+    save and sync by click, against a bare folder standing in for a remote."""
+    for name, value in (
+        ("GIT_AUTHOR_NAME", "Check"),
+        ("GIT_COMMITTER_NAME", "Check"),
+        ("GIT_AUTHOR_EMAIL", "check@example.com"),
+        ("GIT_COMMITTER_EMAIL", "check@example.com"),
+        ("GIT_CONFIG_GLOBAL", str(root / "gitconfig")),
+    ):
+        os.environ[name] = value
+    out, kept, bare = root / "public-app", root / "private-app", root / "remote.git"
+    for folder in (out, kept):
+        folder.mkdir()
+        git(folder, "init", "-q", "-b", "main")
+        (folder / "main.go").write_text("package main\n")
+        git(folder, "add", ".")
+        git(folder, "commit", "-q", "-m", "first")
+    git(root, "init", "-q", "--bare", "-b", "main", str(bare))
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for folder, answer in ((out, "separate"), (kept, "project")):
+            server, token = build_server(folder / ".keel", folder, port=0)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}/"
+            page = browser.new_context(viewport={"width": 1100, "height": 900}).new_page()
+            page.on("pageerror", lambda e: failures.append(f"page error: {e}"))
+            page.on(
+                "console", lambda m: m.type == "error" and failures.append(f"console: {m.text}")
+            )
+            page.goto(f"{base}?t={token}")
+            page.wait_for_selector("h1:has-text('Welcome')")
+            check(
+                "git repository" in page.inner_text("main")
+                and "Either is fine" in page.inner_text("main"),
+                f"{answer}: the first-run page asks where the workspace should live",
+            )
+            page.click("#ws-create")
+            page.wait_for_selector("#toast:not([hidden])")
+            check(
+                not (folder / ".keel").exists(),
+                f"{answer}: nothing is created until a choice is made",
+            )
+            page.select_option("#ws-home", answer)
+            if answer == "separate":
+                page.fill("#ws-remote", str(bare))
+            page.click("#ws-create")
+            page.wait_for_selector("h1:has-text('Setup')")
+            page.wait_for_selector("text=Where the workspace lives >> nth=-1")
+            text = page.inner_text("main")
+            if answer == "project":
+                check(
+                    "kept in this repository" in text, "keeping it in the repository is remembered"
+                )
+                check(
+                    not (folder / ".keel" / ".git").exists(),
+                    "keeping it makes no repository of its own",
+                )
+            else:
+                check(
+                    "in its own repository" in text,
+                    "the Setup step shows it is in its own repository",
+                )
+                check(
+                    git(folder, "status", "--porcelain") == "",
+                    "the project's repository sees nothing of Keel",
+                )
+                page.click("#sync-check")
+                page.wait_for_selector("#sync-out pre")
+                check(
+                    "no such branch yet" in page.inner_text("#sync-out"),
+                    "checking shows what would happen",
+                )
+                check(git(bare, "branch", "--list") == "", "checking sent nothing")
+                page.click("#sync-run")
+                page.wait_for_selector("#toast:has-text('sent to')", timeout=10000)
+                check(
+                    "main" in git(bare, "branch", "--list"),
+                    "Sync now sends the workspace to the remote",
+                )
+                (folder / ".keel" / "docs").mkdir(exist_ok=True)
+                (folder / ".keel" / "docs" / "n.md").write_text("hello\n")
+                page.reload()
+                page.wait_for_selector("#sync-save")
+                page.click("#sync-save")
+                page.wait_for_selector("#toast:has-text('Saved 1')")
+                check(
+                    git(folder / ".keel", "log", "-1", "--format=%s").startswith("Keel: "),
+                    "Save commits what changed",
+                )
+            page.context.close()
+            server.shutdown()
+            server.server_close()
+        browser.close()
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         hub = Path(folder) / "hub"
@@ -638,6 +743,7 @@ def main() -> int:
             server.shutdown()
             server.server_close()
             stop_fake()
+        home_flow(Path(folder))
     print("FAILED: " + "; ".join(failures) if failures else "all checks passed")
     return 1 if failures else 0
 

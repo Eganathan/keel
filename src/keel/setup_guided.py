@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from keel import notify, permissions
+from keel import notify, permissions, private
 from keel.projectkey import user_dir
 from keel.store import Workspace
 
@@ -58,6 +58,10 @@ def run(
             return main(["extensions", "add", "telegram"])
 
     out("Keel setup, one sitting. Nothing is changed without a yes.\n")
+
+    if not private.layout(workspace).settled:
+        private.ask_home(workspace, ask=ask, out=out)
+        out("")
 
     if telegram_on():
         out(

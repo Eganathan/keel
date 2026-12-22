@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__, logbook, quicklinks, secret_status
+from keel import __version__, logbook, private, quicklinks, secret_status
 from keel.agents import plan_agent_files, write_plans
 from keel.briefing import project_counts
 from keel.connector_checks import (
@@ -63,7 +63,7 @@ from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
-from keel.ui import actions_api, extensions_api, modes_api
+from keel.ui import actions_api, extensions_api, home_api, modes_api
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
@@ -125,6 +125,7 @@ def api_state(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]
         "version": __version__,
         "folder": str(state.create_in),
         "workspace": None,
+        "in_git": private.toplevel(state.create_in) is not None,
         "collections": [],
         "workflows": [],
     }
@@ -148,7 +149,19 @@ def api_init(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any
     workspace = Workspace.init(state.folder, name)
     if body.get("preset", True):
         install_tracker(workspace, definition_of_done=bool(body.get("dod")))
-    return {"ok": True, "name": name}
+    result: dict[str, Any] = {"ok": True, "name": name}
+    home = body.get("home")
+    if home in (private.PROJECT, private.SEPARATE) and private.layout(workspace).applies:
+        # The workspace is made either way; a problem with where it lives is reported, never fatal.
+        try:
+            if home == private.PROJECT:
+                result["home"] = [private.keep_in_project(workspace)]
+            else:
+                remote = str(body.get("remote") or "").strip() or None
+                result["home"] = private.apply(workspace, private.plan(workspace), remote=remote)
+        except KeelError as error:
+            result["home_error"] = str(error)
+    return result
 
 
 def api_call(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
@@ -849,6 +862,8 @@ GET_ROUTES.update(actions_api.GET)
 POST_ROUTES.update(actions_api.POST)
 GET_ROUTES.update(extensions_api.GET)
 POST_ROUTES.update(extensions_api.POST)
+GET_ROUTES.update(home_api.GET)
+POST_ROUTES.update(home_api.POST)
 
 
 NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>

@@ -10,7 +10,7 @@ Why bother: without it, an agent starts every session knowing nothing about your
 
 ## The web UI
 
-`keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Collections are fully editable in the page: add and edit items (secret fields take an `env:NAME` reference, never a value), move them along their workflow (a refused move shows the rule that blocked it), add sub-items, filter and search, view the lists as a table, cards, links or a tree, read and edit the Markdown docs that live in `.keel/docs`, and import a checklist or a folder of Markdown files (a preview first). Delete asks for confirmation, offers to take sub-items with it, and is audited; agents still cannot delete. The Controls page runs saved actions, starts and stops local servers, and switches actions and skills off and on (see [Actions](#actions-and-the-controls-page)). The Connectors page adds or removes a connector, switches sending off, confirm or on, and sends a message (with a preview in confirm mode); the Reports page makes a PDF from Markdown, opens it and sends it. An RSS reader is not built.
+`keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (choose where the workspace lives and save and sync it, register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Collections are fully editable in the page: add and edit items (secret fields take an `env:NAME` reference, never a value), move them along their workflow (a refused move shows the rule that blocked it), add sub-items, filter and search, view the lists as a table, cards, links or a tree, read and edit the Markdown docs that live in `.keel/docs`, and import a checklist or a folder of Markdown files (a preview first). Delete asks for confirmation, offers to take sub-items with it, and is audited; agents still cannot delete. The Controls page runs saved actions, starts and stops local servers, and switches actions and skills off and on (see [Actions](#actions-and-the-controls-page)). The Connectors page adds or removes a connector, switches sending off, confirm or on, and sends a message (with a preview in confirm mode); the Reports page makes a PDF from Markdown, opens it and sends it. An RSS reader is not built.
 
 ## Quick start (about ten minutes)
 
@@ -32,7 +32,7 @@ cd your-project
 keel init --preset tracker
 ```
 
-This makes a hidden `.keel/` folder (so your project's own folders stay what people see) with todos, RCAs, releases, a changelog, projects and docs, and the workflows that go with them. Commit `.keel/` to git; its `local/` folder (the audit log) is git-ignored already.
+This makes a hidden `.keel/` folder (so your project's own folders stay what people see) with todos, RCAs, releases, a changelog, projects and docs, and the workflows that go with them. If the folder is a git repository, Keel asks where `.keel/` should live: in that repository, or out of it (see [where `.keel` lives](#where-keel-lives-and-keeping-it-private)); either is fine, and the question has no default. Its `local/` folder (the audit log) is git-ignored already.
 
 **3. Try it by hand**
 
@@ -302,6 +302,7 @@ exec bash scripts/serve.sh "$KEEL_ARG_SITE"
 - It cannot delete: there is no delete tool. It retires an item by moving it to a final state; `keel delete` is yours.
 - It cannot see a secret value, and cannot change state without passing the workflow's rules.
 - It can run, stop and switch actions and project skills, but it cannot switch back on what you switched off.
+- It cannot choose where `.keel/` lives or push the workspace's repository: `keel private` and `keel sync` need your typed yes at a terminal (or a click on the Setup page), and no tool does either.
 - Every write is audited (tool, target, outcome, never a value). `--read-only` removes the write tools entirely.
 
 The tools are defined in [`spec/mcp/`](../spec/mcp/), one file each, and listed on the specs page.
@@ -394,6 +395,8 @@ keel doctor --undo     # put back what the last --fix changed
 | `keel connect telegram\|cliq\|email` / `connectors` / `send <connector>` | set up where messages may go, list them, send now |
 | `keel report [FILE \| --briefing]` | make a PDF report |
 | `keel init-agent [--write skill\|agents-md\|hooks\|mcp\|all]` | agent instructions |
+| `keel private [--keep \| --remote ADDRESS \| --clone ADDRESS] [--only-keel]` | where `.keel/` lives: in the project's repository, or in one of its own that the project ignores; at a terminal, after a typed yes (see [where `.keel` lives](#where-keel-lives-and-keeping-it-private)) |
+| `keel save [-m MESSAGE]` / `keel sync [--dry-run] [--no-push]` | commit the workspace's own repository (local); bring in what a remote has, check it and send yours, after you read it and type yes |
 | `keel run <id> [--arg N=V]` / `keel stop <id>` / `keel actions [list\|running\|log ID\|on ID\|off ID]` | run saved actions, stop the ones that keep running, switch them off and on (see [Actions](#actions-and-the-controls-page)) |
 | `keel skills [list\|on NAME\|off NAME]` | the project's Claude Code skills and their switches |
 | `keel mcp [--read-only]` | the MCP server on stdio |
@@ -457,13 +460,56 @@ The same entries help your agent: the briefing names the pinned ones (titles and
 
 ## Where `.keel` lives (and keeping it private)
 
-`.keel/` is plain files, so git can hold it in three ways. Pick by who should see your todos, notes and claims:
+`.keel/` is plain files, so git can hold it. It holds your todos, notes, docs and claims, so who can read the repository matters. **Both ways below are fine, and the choice is yours**: a private project repository can keep `.keel/` right next to the code, and a public one would publish it. Keel never decides from the address of a remote and never goes online to find out; it asks.
 
 - **In the project's own repository** (the default). It is reviewed and merged with your code, and it is as public as that repository. `git diff .keel` shows what changed and `git checkout -- .keel/<path>` restores it.
-- **In a repository of its own, ignored by the project** (the usual choice when the notes should stay private, for example for an open-source project). Create the private repository, clone it at `.keel`, and add `.keel/` to the project's `.gitignore`. Keel finds the workspace from the folder you work in, so nothing else changes. Inside `.keel`, `git -C .keel log -p` and `git -C .keel checkout -- <path>` do what the lines above do, and `keel history` prints those. A fresh clone of the project has no workspace until you clone the private one into `.keel`, so say so in the project's `AGENTS.md`; otherwise an agent will offer to create a new, empty one.
-- **As a submodule** at `.keel`, like a project folder. The parent then records a pinned commit of the workspace, and shows it as modified every time the workspace changes, so you must commit inside `.keel` and then update the pointer. Choose this only if you want a parent commit to capture the exact state of the workspace.
+- **In a repository of its own, which the project ignores** (right for a public project, or when the notes should stay yours). Keel sets this up for you, below.
+- **As a submodule** at `.keel`, like a project folder. The parent then records a pinned commit of the workspace, and shows it as modified every time the workspace changes, so you must commit inside `.keel` and then update the pointer. For a public project it also puts the private repository's address in the public `.gitmodules`, and everyone who clones the project gets a submodule they cannot fetch. Choose this only if you want a parent commit to capture the exact state of the workspace.
 
-Whichever you choose, `local/` (audit log, connector settings, reports) stays out of git, and `keel upgrade`, the doctor and the hook behave the same.
+### Choosing, and doing it
+
+You are asked once, wherever you start: `keel init` in a git project (at a terminal), `keel setup --guided`, the first-run page and the Setup page of `keel ui`, and `keel setup` lists it as a decision. An agent that creates the workspace is told to ask you; it cannot decide for you. The answer is kept on this machine (in `local/`). Setup stops asking when you answer, and `keel doctor` warns only if you chose to keep `.keel/` out and it is not carried out.
+
+```sh
+keel private                  # the question, then what it would do, then a typed yes
+keel private --keep           # keep it in the project's repository, and stop asking
+keel private --remote ADDRESS # keep it out, with a remote for its own repository (nothing is sent)
+keel private --only-keel      # hide only .keel/, not the agent files Keel generated
+```
+
+Keeping it out does these, and shows them first:
+
+1. Adds `.keel/` (and the agent files Keel generated: `.mcp.json`, the skills, the mode and action commands, the session hook's settings) to the project's `.git/info/exclude`. That file belongs to your clone, so the project's `.gitignore` is not touched and nothing shows up in a pull request. A file the project already tracks (an `AGENTS.md` you commit, say) is left where it is, and Keel says so.
+2. Makes `.keel/` a git repository with one first commit. `local/` is never in it.
+3. Sets the remote if you gave one. Nothing is sent.
+
+If the project's repository **already commits** files under `.keel/`, Keel offers to stop tracking them (`git rm --cached`, staged for you to commit). They stay in the repository's history: Keel never rewrites history, so if that history is already public, treat what is in it as public. Keel never commits to the project, never deletes a file, and runs git with hooks off.
+
+The agent files are generated, so they are not versioned. On a new machine, clone the workspace and rebuild them:
+
+```sh
+cd your-project
+keel private --clone ADDRESS   # clones into .keel and hides it
+keel init-agent --write all    # and --write hooks, --write mcp if you use them
+```
+
+### Saving and syncing between machines
+
+Plain `git` does the work, so Keel never handles a token and a private remote just works. Each item is one file, so changes to different items on two machines merge without a word.
+
+```sh
+keel save [-m MESSAGE]         # commit what changed (local; sends nothing)
+keel sync --dry-run            # fetch and show what would come in and go out
+keel sync                      # save, bring in, check, send: after you read it and type yes
+```
+
+The Setup page has the same: **Save**, **Check for changes** and **Sync now**. `keel sync` fetches, shows what is coming in (`todos: 2 changed, 1 added`), and after your yes merges it, runs the doctor on the result and **goes back to where it was if the result is worse**, then pushes. It stops, changing nothing, when the same item changed on both machines (it names the item and the git command to resolve it), when the remote holds a symbolic link or a `local/` folder, or when the remote branch is not a Keel workspace. An action or mode that arrives is not approved here: approval is kept per machine, so it waits for you.
+
+Saving is local, so an agent's shell can run `keel save`. Choosing where the workspace lives and sending it anywhere are yours: they need a terminal and a typed yes, or a click on the page. There is no tool for them, so an agent cannot push your workspace's repository.
+
+To move a workspace back into the project's repository, copy it out, remove `.keel/.git` and the Keel block from `.git/info/exclude` yourself; Keel does not do that for you.
+
+Whichever you choose, `local/` (audit log, connector settings, reports) stays out of git, and `keel upgrade`, the doctor and the hook behave the same. Inside a workspace of its own, `git -C .keel log -p` and `git -C .keel checkout -- <path>` do what the lines above do, and `keel history` prints those.
 
 ## Work and git
 

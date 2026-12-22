@@ -2,6 +2,11 @@
 
 Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0440/); `a` marks an alpha.
 
+## Unreleased
+
+- **Where the workspace lives, and your choice** (#59): a private project repository can keep `.keel/` next to the code; a public one would publish your todos, notes and docs. `keel private` keeps it out: it adds `.keel/` and the agent files Keel generated to the project's `.git/info/exclude` (local to the clone; `.gitignore` is never touched), makes `.keel/` a repository of its own, and sets a remote if you give one. Keel asks, with no default and no guessing from a remote's address: in `keel init` (in a git project, at a terminal), `keel setup --guided`, the first-run page and the Setup page, and `keel setup` lists it. An agent that creates the workspace is told to ask you. Files the project already commits under `.keel/` can be untracked (staged for you to commit; history is never rewritten). `keel private --clone ADDRESS` brings the workspace to a new machine. `keel doctor` warns when you chose to keep it out and it is not done. Needs a terminal and a typed yes, or a click on the page; there is no tool for it.
+- **`keel save` and `keel sync`**: plain git, so no token is handled. Save commits locally with a short summary. Sync fetches, shows what comes in, and after your yes merges it, runs the doctor on the result (going back if it is worse) and pushes. It refuses a remote that holds symbolic links, a `local/` folder or something that is not a Keel workspace, stops without changing anything when the same item changed on two machines, and leaves actions that arrive waiting for approval on this machine. The Setup page has Save, Check for changes and Sync now.
+
 ## [0.1.0a7] - 2026-12-14
 
 - **Controls page** (was Actions): run saved actions without an agent, with a form for their arguments; see what is running; switch actions and project skills off and on.

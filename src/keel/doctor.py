@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import actions, logbook
+from keel import actions, logbook, private
 from keel.assets import asset_problems
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
@@ -387,6 +387,8 @@ def diagnose(
         for problem in leak_problems(opened):
             run.warn("secret", None, problem)
         for problem in link_problems(opened, datetime.datetime.now(datetime.UTC)):
+            run.warn("git", None, problem)
+        for problem in private.problems(opened):
             run.warn("git", None, problem)
     except KeelError:
         pass
