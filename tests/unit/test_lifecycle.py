@@ -80,6 +80,15 @@ def test_a_note_is_dated_signed_appended_and_never_blocked_by_a_claim(ws: Worksp
         toolbox(ws).call("add_note", args(text="   "))
 
 
+def test_a_long_note_is_kept_whole_and_a_longer_one_is_refused(ws: Workspace) -> None:
+    box = toolbox(ws)
+    box.call("add_note", args(text="hand-off: " + "x" * 1500 + " end."))
+    item = ws.get_item("todos", str(args()["id"]))
+    assert str(item.fields["notes"]).endswith(" end.")
+    with pytest.raises(Exception, match="maxLength|shorten"):
+        box.call("add_note", args(text="y" * 2001))
+
+
 def test_old_notes_fall_off_so_the_field_stays_small(ws: Workspace) -> None:
     box = toolbox(ws)
     for n in range(60):

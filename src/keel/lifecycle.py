@@ -24,7 +24,7 @@ from keel.workflow import Workflow
 
 NOTES = "notes"
 NOTES_CAP = 4000  # characters kept; the oldest lines fall off first
-NOTE_CAP = 500
+NOTE_CAP = 2000  # one note; the add_note tool promises this much
 CHANGELOG = "changelog"
 
 
@@ -91,7 +91,12 @@ def add_note(
     clean = " ".join(text.split())
     if not clean:
         raise ValidationError("a note needs some text")
-    line = f"{now:%Y-%m-%d} {actor}: {clean[:NOTE_CAP]}"
+    # refuse rather than cut: a hand-off that ends mid-sentence is worse than none
+    if len(clean) > NOTE_CAP:
+        raise ValidationError(
+            f"a note holds {NOTE_CAP} characters and this has {len(clean)}; shorten it or add two notes"
+        )
+    line = f"{now:%Y-%m-%d} {actor}: {clean}"
     item = workspace.get_item(collection.id, item_id)
     lines = [*str(item.fields.get(NOTES) or "").splitlines(), line]
     while len("\n".join(lines)) > NOTES_CAP and len(lines) > 1:

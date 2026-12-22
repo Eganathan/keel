@@ -21,6 +21,7 @@ from keel import (
     docs_cli,
     extensions_cli,
     feedback,
+    guard_cli,
     log_cli,
     modes_cli,
     permissions_cli,
@@ -787,6 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
     docs_cli.register(commands, [common, readable])
     permissions_cli.register(commands, [common, readable])
     private_cli.register(commands, [common])
+    guard_cli.register(commands, [common])
     registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
 
@@ -2173,6 +2175,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "private": lambda args: private_cli.run_private(
         args, lambda: _resolve_workspace(args.workspace)
     ),
+    "guard": lambda args: guard_cli.run(args, lambda: _workspace_folder(args.workspace)),
     "save": lambda args: private_cli.run_save(args, lambda: _resolve_workspace(args.workspace)),
     "sync": lambda args: private_cli.run_sync(args, lambda: _resolve_workspace(args.workspace)),
     "log": lambda args: log_cli.run(
