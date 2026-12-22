@@ -1,5 +1,5 @@
 """`keel crew`: queue work, run it, see where it stands, answer what it asks. Telegram is the one already linked for
-this machine (`keel telegram`); without it, questions wait in `keel crew status`."""
+this machine (`keel extensions add telegram`); without it, questions wait in `keel crew status`."""
 
 from __future__ import annotations
 
