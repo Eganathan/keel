@@ -15,7 +15,7 @@ from keel.doctor import diagnose
 from keel.errors import NotFoundError
 from keel.flow import overflow
 from keel.freshness import DOCS, stale_docs
-from keel.gitinfo import git_state
+from keel.gitinfo import git_state, parallel
 from keel.gitlinks import activity, describe
 from keel.lifecycle import last_note
 from keel.model import Collection, Item
@@ -242,12 +242,15 @@ def briefing(
     if summary:
         base = project_dir(workspace)
         rows: list[dict[str, Any]] = []
+        known = [pid for pid in summary if pid in paths]
+        states = dict(
+            zip(known, parallel(lambda pid: git_state(base / paths[pid]), known), strict=True)
+        )
         for pid, counts in summary.items():
             row: dict[str, Any] = {"project": pid, **counts}
-            if pid in paths:
-                state = git_state(base / paths[pid])
-                if state is not None:
-                    row["git"] = state
+            state = states.get(pid)
+            if state is not None:
+                row["git"] = state
             rows.append(row)
         result["projects"] = rows
     return result

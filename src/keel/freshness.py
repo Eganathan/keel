@@ -8,9 +8,10 @@ Docs with no `watches` are never reported.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from keel.errors import NotFoundError
-from keel.gitinfo import is_repository, run_git
+from keel.gitinfo import is_repository, run_git, warm
 from keel.model import Item
 from keel.projects import belongs_to, project_dir, project_paths
 from keel.store import Workspace
@@ -48,6 +49,11 @@ def watches_of(item: Item) -> list[str]:
     return [w for w in value if isinstance(w, str) and w.strip()] if isinstance(value, list) else []
 
 
+def _since(commit: str, watches: list[str]) -> tuple[str, ...]:
+    """The git question: how many commits after `commit` touched a watched path."""
+    return ("rev-list", "--count", f"{commit}..HEAD", "--", *watches)
+
+
 def stale_docs(workspace: Workspace, project: str | None = None) -> list[StaleDoc]:
     try:
         docs = workspace.list_items(DOCS, skip_invalid=True)
@@ -55,20 +61,27 @@ def stale_docs(workspace: Workspace, project: str | None = None) -> list[StaleDo
         return []
     paths = project_paths(workspace)
     base = project_dir(workspace)
-    stale: list[StaleDoc] = []
+    watched: list[tuple[Item, str, Path, list[str]]] = []
     for item in docs:
         watches = watches_of(item)
         pid = project_of_item(item, paths) if watches else None
         if not watches or pid is None or (project is not None and pid != project):
             continue
         folder = base / paths[pid]
-        if not is_repository(folder):
-            continue
+        if is_repository(folder):
+            watched.append((item, pid, folder, watches))
+    warm(
+        (folder, _since(str(item.fields["verified_commit"]), watches))
+        for item, _, folder, watches in watched
+        if isinstance(item.fields.get("verified_commit"), str) and item.fields["verified_commit"]
+    )
+    stale: list[StaleDoc] = []
+    for item, pid, folder, watches in watched:
         commit = item.fields.get("verified_commit")
         if not isinstance(commit, str) or not commit:
             stale.append(StaleDoc(item.id, item.title, pid, 0, "never verified"))
             continue
-        count = run_git(folder, "rev-list", "--count", f"{commit}..HEAD", "--", *watches)
+        count = run_git(folder, *_since(commit, watches))
         if count is None:
             stale.append(StaleDoc(item.id, item.title, pid, 0, "verified commit not found"))
         elif int(count) > 0:

@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from keel.errors import NotFoundError, ValidationError
-from keel.gitinfo import is_repository, run_git
+from keel.gitinfo import is_repository, run_git, warm
 from keel.ids import slug
 from keel.importers import DESCRIPTION_CAP, describe_markdown
 from keel.model import FieldValue, Item
@@ -174,6 +174,12 @@ def discover(workspace: Workspace) -> list[Candidate]:
         {i.id for i in workspace.list_items(PROJECTS, skip_invalid=True)}
         if _has_projects(workspace)
         else set()
+    )
+    warm(
+        (folder, question)
+        for folder in folders
+        if is_repository(folder)
+        for question in (("config", "--get", "remote.origin.url"), ("branch", "--show-current"))
     )
     return [_candidate(base, folder, registered, taken) for folder in folders]
 
