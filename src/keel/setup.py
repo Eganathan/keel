@@ -25,6 +25,7 @@ from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError
 from keel.projects import folder_projects, project_dir, project_paths
 from keel.store import Workspace
+from keel.wiring import server_approval
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,38 @@ def _wiring(step_id: str, title: str, what: str, why: str) -> StepFn:
     return step
 
 
+_register_mcp = _wiring(
+    "mcp",
+    "MCP server registration",
+    "mcp",
+    "The agent cannot call Keel's tools until the server is registered in .mcp.json.",
+)
+
+
+def _mcp(ws: Workspace) -> Step:
+    """Registered is not enough: Claude Code uses a project's server only once a person has approved it. There is
+    no action, since no command can approve it."""
+    step = _register_mcp(ws)
+    if step.state != "done":
+        return step
+    approval = server_approval(project_dir(ws))
+    if approval is None:
+        return step
+    if approval == "approved":
+        return Step(step.id, step.title, "done", "In place, and approved in Claude Code.")
+    if approval == "rejected":
+        detail = (
+            "In .mcp.json, but Claude Code was told not to use it, so the agent has no Keel tools. Run: claude mcp "
+            "reset-project-choices, then start `claude` in this folder and approve 'keel'."
+        )
+    else:
+        detail = (
+            "In .mcp.json, but not approved in Claude Code as far as Keel can see, so the agent may have no Keel "
+            "tools. Start `claude` in this folder and approve 'keel' when asked, or run /mcp."
+        )
+    return Step(step.id, step.title, "pending", detail)
+
+
 def _modes(ws: Workspace) -> Step:
     title = "Your modes"
     if (modes.modes_dir(ws.root) / modes.NONE_MARKER).is_file():
@@ -280,12 +313,7 @@ STEPS: list[StepFn] = [
         "hooks",
         "Without it an agent must remember to look; with it every session begins with the briefing.",
     ),
-    _wiring(
-        "mcp",
-        "MCP server registration",
-        "mcp",
-        "The agent cannot call Keel's tools until the server is registered in .mcp.json.",
-    ),
+    _mcp,
     _modes,
     _docs,
     _telegram,

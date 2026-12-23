@@ -4,6 +4,8 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **Setup shows whether the MCP server is approved**: the MCP step of `keel setup`, `setup_status` and the Setup page is no longer done just because `.mcp.json` is written. It stays pending until Claude Code has approved the server, and says when it was rejected. Until then the session-start briefing has its setup line.
+- **Fix:** with `CLAUDE_CONFIG_DIR` set, the approval and `claude mcp add` checks now read Claude Code's files from that folder.
 - **pai variables**: an `env:NAME` secret, and the Smriti settings, that are not in the environment are now read from [pai](https://github.com/Eganathan/pai)'s file (`~/.config/pai/env`, or `PAI_FILE`). Keel only looks values up; the processes it starts do not inherit them.
 - **Fix:** the Smriti brief could not be read over https when Python had no certificates of its own; it now uses the machine's trust store, like the rest of Keel. The `/mcp` address is accepted too.
 

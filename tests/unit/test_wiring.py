@@ -158,6 +158,20 @@ def test_no_approval_warning_when_the_server_is_registered_for_the_user_or_keel_
     )  # the PATH problem is the one to fix first
 
 
+def test_claude_config_dir_is_where_the_users_claude_files_are_read(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_in_project(project)
+    config = project / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    settings(config / "settings.json", {"enabledMcpjsonServers": ["keel"]})
+    assert pending(wiring_problems(project, which=found)) == []
+    (config / "settings.json").unlink()
+    entry: dict[str, object] = {"projects": {str(project): {"enabledMcpjsonServers": ["keel"]}}}
+    settings(config / ".claude.json", entry)
+    assert pending(wiring_problems(project, which=found)) == []
+
+
 def test_a_file_that_is_not_claudes_shape_is_ignored(project: Path) -> None:
     register_in_project(project)
     local = project / ".claude" / "settings.local.json"

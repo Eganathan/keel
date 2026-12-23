@@ -8,6 +8,7 @@ Keel's. Messages name files and commands, never machine paths or values.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -48,9 +49,19 @@ def _registers_keel(config: Any) -> bool:
     return isinstance(servers, dict) and "keel" in servers
 
 
-def _registered_for_user(project: Path, home: Path) -> bool:
+def _user_files(home: Path | None) -> tuple[Path, Path]:
+    """The user's `settings.json` and `.claude.json`. CLAUDE_CONFIG_DIR moves both into that folder; a `home` that
+    is passed in (tests) is used as it is."""
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    if home is None and configured:
+        return Path(configured) / "settings.json", Path(configured) / ".claude.json"
+    home = Path.home() if home is None else home
+    return home / ".claude" / "settings.json", home / ".claude.json"
+
+
+def _registered_for_user(project: Path, home: Path | None) -> bool:
     """Whether Claude Code's own config registers Keel for this project (`claude mcp add`), or for the user."""
-    config = _json(home / ".claude.json")
+    config = _json(_user_files(home)[1])
     if not isinstance(config, dict):
         return False
     scoped = config.get("projects")
@@ -63,18 +74,19 @@ def _names(document: Any, key: str) -> list[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
-def mcp_approval(project: Path, home: Path) -> str:
+def mcp_approval(project: Path, home: Path | None = None) -> str:
     """Whether Claude Code has approved the project's `.mcp.json` server for Keel: `approved`, `rejected` or
     `pending`. A project server is not usable until it is approved once in an interactive session; the choice is
     kept in the project's `.claude/settings.local.json` (or the user's settings, or, in older versions, the user's
     `.claude.json`). A rejection anywhere wins. It is a best-effort read of files that are Claude Code's, so
     `pending` means "not confirmed approved", never a certainty."""
-    claude_json = _json(home / ".claude.json")
+    user_settings, user_config = _user_files(home)
+    claude_json = _json(user_config)
     scoped = claude_json.get("projects") if isinstance(claude_json, dict) else None
     sources = [
         _json(project / ".claude" / "settings.local.json"),
         _json(project / ".claude" / "settings.json"),
-        _json(home / ".claude" / "settings.json"),
+        _json(user_settings),
         scoped.get(str(project)) if isinstance(scoped, dict) else None,
     ]
     if any("keel" in _names(source, "disabledMcpjsonServers") for source in sources):
@@ -87,6 +99,12 @@ def mcp_approval(project: Path, home: Path) -> str:
     return "pending"
 
 
+def server_approval(project: Path, home: Path | None = None) -> str | None:
+    """The approval state of the `.mcp.json` server, or None when none is needed: the server is also registered
+    with `claude mcp add`."""
+    return None if _registered_for_user(project, home) else mcp_approval(project, home)
+
+
 def wiring_problems(
     project: Path,
     *,
@@ -94,7 +112,6 @@ def wiring_problems(
     home: Path | None = None,
 ) -> list[str]:
     """What is inconsistent in the agent setup of `project`, as short sentences that end with the fix."""
-    home = Path.home() if home is None else home
     hook = _has_hook(_json(project / ".claude" / "settings.json"))
     project_mcp = _registers_keel(_json(project / MCP_FILE))
     problems: list[str] = []
@@ -114,8 +131,8 @@ def wiring_problems(
             "server is not registered (.mcp.json or `claude mcp add`); register it with: "
             "keel init-agent --write mcp"
         )
-    if project_mcp and which("keel") is not None and not _registered_for_user(project, home):
-        approval = mcp_approval(project, home)
+    if project_mcp and which("keel") is not None:
+        approval = server_approval(project, home)
         if approval == "rejected":
             problems.append(
                 "agent setup: Claude Code was told not to use Keel's MCP server in this project, so the agent has "

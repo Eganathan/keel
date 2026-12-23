@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -103,6 +104,35 @@ def test_agent_files_step_follows_the_files(hub: Workspace) -> None:
     assert steps(hub)["agent-files"]["state"] == "done"  # an edit is a choice, not a fault
 
 
+def approve(project: Path, key: str = "enabledMcpjsonServers") -> None:
+    path = project / ".claude" / "settings.local.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({key: ["keel"]}), encoding="utf-8")
+
+
+def test_the_mcp_step_shows_whether_claude_code_has_approved_the_server(hub: Workspace) -> None:
+    assert main(["init-agent", "--write", "mcp", "--workspace", str(hub.root)]) == 0
+    step = steps(hub)["mcp"]
+    assert step["state"] == "pending" and "not approved" in str(step["detail"])
+    assert "/mcp" in str(step["detail"]) and "action" not in step  # only a person can approve
+    approve(hub.root.parent)
+    step = steps(hub)["mcp"]
+    assert step["state"] == "done" and "approved" in str(step["detail"])
+    approve(hub.root.parent, "disabledMcpjsonServers")
+    step = steps(hub)["mcp"]
+    assert step["state"] == "pending" and "reset-project-choices" in str(step["detail"])
+
+
+def test_a_server_added_with_claude_mcp_add_needs_no_approval(
+    hub: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert main(["init-agent", "--write", "mcp", "--workspace", str(hub.root)]) == 0
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"keel": {}}}))
+    step = steps(hub)["mcp"]
+    assert step["state"] == "done" and step["detail"] == "In place."
+
+
 def test_the_briefing_carries_one_cheap_line_until_setup_is_done(hub: Workspace) -> None:
     box = Toolbox(hub, client="cli")
     data = box.call("briefing", {"all_projects": True})
@@ -116,6 +146,7 @@ def test_optional_chores_stay_out_of_the_briefing_once_the_essentials_are_done(
 ) -> None:
     for what in ("all", "hooks", "mcp"):
         assert main(["init-agent", "--write", what, "--workspace", str(hub.root)]) == 0
+    approve(hub.root.parent)
     found = steps(hub)
     assert (
         found["modes"]["state"] != "done" or found["permissions"]["state"] != "done"
