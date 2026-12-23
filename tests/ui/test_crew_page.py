@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -140,3 +141,55 @@ def test_finished_jobs_stay_readable(live: Client, root: Path) -> None:
     row = live.get("/api/crew")[1]["tasks"][0]
     assert (row["id"], row["status"]) == (task, "closed")
     assert live.get(f"/api/crew/task?id={task}")[1]["log"][0]["text"] == "add a clock"
+
+
+def test_a_job_can_be_discarded_and_stays_readable(live: Client, root: Path) -> None:
+    task = new(live)[1]["id"]
+    assert live.post("/api/crew/discard", {"id": task})[0] == 200
+    ws = ws_of(root)
+    item = ws.get_item(crew.TODOS, task)
+    assert item.state == "dropped" and item.fields["drop_reason"]
+    assert live.get("/api/crew")[1]["tasks"][0]["status"] == "closed"
+    assert live.get(f"/api/crew/task?id={task}")[1]["log"][0]["text"] == "add a clock"
+    assert live.post("/api/crew/discard", {"id": task})[0] == 409
+
+
+def test_a_job_can_be_deleted_with_all_it_wrote(live: Client, root: Path) -> None:
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    crew.documents_path(ws.root, task).mkdir(parents=True)
+    (crew.documents_path(ws.root, task) / "design.md").write_text("x\n")
+    crew.remember(ws.root, task, status="approval")
+    assert live.post("/api/crew/delete", {"id": task})[0] == 200
+    assert not ws.list_items(crew.TODOS) and task not in crew.load_state(ws.root)
+    assert not crew_log.path(ws.root, task).exists()
+    assert not crew.documents_path(ws.root, task).exists()
+    assert live.post("/api/crew/delete", {"id": task})[0] == 404
+
+
+@pytest.mark.parametrize("act", ["discard", "delete"])
+def test_a_working_agent_is_stopped_first(live: Client, root: Path, act: str) -> None:
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    agent = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    try:
+        with crew.project_lock(ws.root, "app") as held:
+            assert held
+            crew.remember(ws.root, task, status="running", pid=agent.pid, detached=False)
+            assert live.post(f"/api/crew/{act}", {"id": task})[0] == 409
+            assert agent.poll() is None and ws.get_item(crew.TODOS, task).state == "open"
+            crew.remember(ws.root, task, detached=True)
+            assert live.post(f"/api/crew/{act}", {"id": task})[0] == 200
+        assert agent.wait(timeout=10) != 0
+    finally:
+        agent.kill()
+
+
+def test_a_finished_job_can_be_discarded(live: Client, root: Path) -> None:
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    ws.move_through(crew.TODOS, task, "testing")  # as the crew leaves finished work
+    crew.remember(ws.root, task, status="done")
+    status, result = live.post("/api/crew/discard", {"id": task})
+    assert status == 200, result
+    assert ws_of(root).get_item(crew.TODOS, task).state == "dropped"

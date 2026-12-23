@@ -108,16 +108,33 @@ function drawTaskState(t, refresh) {
   document.getElementById("task-head").innerHTML = UI.header({
     title: t.title,
     badgeHtml: crewPill(t.status),
-    actionsHtml: (t.status === "running" ? UI.button("Stop", { kind: "danger-outline", id: "task-stop" }) : "")
-      + (t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""),
     leadHtml: `<p class="lead">${esc(t.project)} · $${t.cost.toFixed(2)} so far · <a href="#/c/todos/${encodeURIComponent(t.id)}">open the item</a> ${stepChips(t)}${t.why ? `<br><span class="bad-text">${esc(t.why)}</span>` : ""}</p>`,
   });
   const say = { approval: "Or say what to change", waiting: "Your answer", done: "Ask for more" }[t.status];
   const actions = document.getElementById("task-actions");
-  actions.hidden = !say;
-  actions.innerHTML = say ? `${t.question ? `<strong>${esc(t.question)}</strong>` : ""}
-    <textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>
-    <div class="row">${t.status === "approval" ? UI.button("Approve", { kind: "primary", id: "task-approve" }) : ""}<span class="spacer"></span>${UI.button("Send", { id: "task-send" })}</div>` : "";
+  // every way to act on a job is here: approve or start it on the left, stop, discard and delete on the right
+  actions.innerHTML = `${say && t.question ? `<strong>${esc(t.question)}</strong>` : ""}
+    ${say ? `<textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>` : ""}
+    <div class="row">${t.status === "approval" ? UI.button("Approve", { kind: "primary", id: "task-approve" }) : ""}
+      ${say ? UI.button("Send", { id: "task-send" }) : ""}
+      ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""}
+      <span class="spacer"></span>
+      ${t.status === "running" ? UI.button("Stop", { kind: "danger-outline", id: "task-stop" }) : ""}
+      ${t.status === "closed" ? "" : UI.button("Discard", { id: "task-discard", title: "Stop and close the job; keep its conversation" })}
+      ${UI.button("Delete", { kind: "danger-outline", id: "task-delete", title: "Remove the job, its conversation and documents" })}</div>`;
+  const stays = `Anything it already changed or committed in ${esc(t.project)} stays.`;
+  const takeAway = (buttonId, path, question, done) => {
+    const button = document.getElementById(buttonId);
+    if (button) button.onclick = guard(async () => {
+      if (!(await confirmDialog(question))) return;
+      await api(path, { id: t.id });
+      clearTimeout(crewTimer);
+      toast(done);
+      location.hash = L("crew");
+    });
+  };
+  takeAway("task-discard", "/api/crew/discard", { title: "Discard this job?", bodyHtml: `Its agent is stopped and the job is closed. The conversation stays under Earlier. ${stays}`, confirm: "Discard" }, "Discarded");
+  takeAway("task-delete", "/api/crew/delete", { title: "Delete this job?", bodyHtml: `The job, its conversation and its documents are removed for good. ${stays}`, confirm: "Delete" }, "Deleted");
   const act = (buttonId, path, body, ok) => {
     const button = document.getElementById(buttonId);
     if (button) button.onclick = guard(async () => {

@@ -21,6 +21,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,12 +29,12 @@ import tempfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from keel import crew_log, guard, lifecycle, roles, smriti
-from keel.errors import KeelError
+from keel.errors import ConflictError, KeelError
 from keel.model import Item
 from keel.projects import item_folder, project_dir, project_paths
 from keel.scrub import Scrubber
@@ -51,6 +52,7 @@ TODOS = "todos"
 MARKER = re.compile(r"^\W{0,3}CREW:\s*(DONE|QUESTION|FAILED)\b[:\s-]*", re.MULTILINE)
 RUNNABLE = {"", "retry", "answered"}
 FINISHED = {"testing", "done", "dropped", "archived"}
+CLOSED = {"done", "dropped", "archived"}  # the owner is through with it
 FLOWS = {
     "": ("",),  # one agent does the whole task
     "quick": ("worker", "qa"),
@@ -58,6 +60,7 @@ FLOWS = {
 }
 YES = {"ok", "okay", "yes", "approve", "approved", "go", "go on", "proceed"}
 RULES_CAP = 8000  # characters of one rules file in a prompt
+STOPPED = "You stopped it. Say how to carry on."
 DEFAULT_TOOLS = [
     "Read",
     "Edit",
@@ -250,7 +253,7 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
         workspace.move_through(TODOS, task, "in-progress")
         if entry.get("flow"):  # more to do on finished work: a worker does it, then QA looks again
             changes.update(flow="quick", step=0, session=str(entry.get("worker_session", "")))
-    elif status == "waiting":
+    elif status == "waiting" and entry.get("question") != STOPPED:
         row = {
             "project": _project(workspace, task),
             "question": entry.get("question", ""),
@@ -304,10 +307,44 @@ def stop(workspace: Workspace, task: str) -> bool:
         return False  # it has already ended, and its number may belong to another process now
     with contextlib.suppress(ProcessLookupError):
         os.killpg(pid, signal.SIGTERM)
-    question = "You stopped it. Say how to carry on."
-    remember(root, task, status="waiting", question=question)
-    crew_log.add(root, task, "keel", question)
+    remember(root, task, status="waiting", question=STOPPED)
+    crew_log.add(root, task, "keel", STOPPED)
     return True
+
+
+def _quiet(workspace: Workspace, task: str) -> None:
+    """End its agent before the job is taken away; one started in a terminal can only be stopped there."""
+    entry = load_state(workspace.root).get(task, {})
+    working = entry.get("status") == "running" and busy(workspace.root, _project(workspace, task))
+    if working and not stop(workspace, task):
+        raise ConflictError("an agent started in a terminal is working on it: stop it there first")
+
+
+def discard(workspace: Workspace, task: str) -> None:
+    """Close a job the owner no longer wants. Its conversation stays; what was done in the project is not undone."""
+    if workspace.get_item(TODOS, task).state in CLOSED:
+        raise ConflictError("this job is closed already")
+    _quiet(workspace, task)
+    item = released(workspace.get_item(TODOS, task))
+    fields = {**item.fields, "drop_reason": "discarded by the owner"}
+    workspace.update_item(replace(item, fields=fields))
+    workspace.move_through(TODOS, task, "dropped")
+    remember(workspace.root, task, status="", session="", step=0, question="", answer="")
+    crew_log.add(workspace.root, task, "keel", "You discarded it.")
+
+
+def delete(workspace: Workspace, task: str) -> None:
+    """Remove a job with its conversation and documents. What was done in the project is not undone."""
+    _quiet(workspace, task)
+    workspace.delete_item(TODOS, task)  # also checks that the id is one
+    with _locked(workspace.root / "local" / "crew-state.lock"):
+        state = load_state(workspace.root)
+        if state.pop(task, None) is not None:
+            state_path(workspace.root).write_text(
+                json.dumps(state, indent=2) + "\n", encoding="utf-8"
+            )
+    crew_log.path(workspace.root, task).unlink(missing_ok=True)
+    shutil.rmtree(documents_path(workspace.root, task), ignore_errors=True)
 
 
 # -- choosing the work ---------------------------------------------------------------------------------------------

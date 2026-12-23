@@ -73,7 +73,7 @@ def _row(
     project = str(item.fields.get("project") or "")
     status = str(entry.get("status", ""))
     why = ""
-    if item.state in {"done", "dropped", "archived"}:
+    if item.state in crew.CLOSED:
         status = "closed"
     if status == "running" and not crew.busy(ws.root, project):
         status = ""  # its runner is gone
@@ -104,7 +104,7 @@ def _rows(ws: Workspace) -> list[dict[str, Any]]:
     state = crew.load_state(ws.root)
     _, held = crew.pick(ws, len(project_paths(ws)) or 1)
     items = [i for i in ws.list_items(crew.TODOS, skip_invalid=True) if crew.TAG in i.tags]
-    closed = [i for i in items if i.state in {"done", "dropped", "archived"}]
+    closed = [i for i in items if i.state in crew.CLOSED]
     closed.sort(key=lambda i: str(i.state_since), reverse=True)
     rows = [
         _row(ws, i, state, held) for i in [i for i in items if i not in closed] + closed[:EARLIER]
@@ -215,6 +215,22 @@ def api_stop(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
+def api_discard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    crew.discard(ws, item.id)
+    _audit(ws, "crew_discard", item.id)
+    return {"ok": True}
+
+
+def api_remove(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    crew.delete(ws, item.id)
+    _audit(ws, "crew_delete", item.id)
+    return {"ok": True}
+
+
 def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project = _text(body, "project")
@@ -232,5 +248,7 @@ POST = {
     "/api/crew/approve": api_approve,
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
+    "/api/crew/discard": api_discard,
+    "/api/crew/delete": api_remove,
     "/api/crew/guard": api_guard,
 }

@@ -185,3 +185,9 @@ def test_a_yes_from_telegram_approves_and_other_words_are_a_comment(
     assert crew.reply(full, "one", word) and entry(full)["step"] == 1
     crew.remember(full.root, "one", status="approval", step=0)
     assert crew.reply(full, "one", "yes but smaller") and entry(full)["status"] == "answered"
+
+
+def test_the_reply_after_a_stop_is_not_kept_as_a_decision(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", status="waiting", question=crew.STOPPED)
+    assert crew.answer(ws, "one", "carry on")
+    assert crew.learned(ws.root, "alpha") == []
