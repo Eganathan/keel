@@ -78,46 +78,103 @@ function drawTasks(all) {
   const box = document.getElementById("crew-list");
   if (!box) return;
   const groups = [["Needs you", ["approval", "waiting"]], ["Working", ["running"]], ["Waiting to start", ["queued", "held"]], ["Done, for you to check", ["done"]], ["Earlier", ["closed"]]];
-  box.innerHTML = groups.map(([title, statuses]) => {
+  const many = (...statuses) => tasks.filter((t) => statuses.includes(t.status)).length;
+  const doing = (t) => t.status === "running" && t.since ? `<span class="muted">${esc(t.role)} · ${took(Date.now() / 1000 - t.since)} · $${t.cost.toFixed(2)}</span>` : "";
+  const line = tasks.length ? `<p class="muted">${many("running")} working · ${many("approval", "waiting")} need you · ${many("done")} to check</p>` : "";
+  box.innerHTML = line + (groups.map(([title, statuses]) => {
     const rows = tasks.filter((t) => statuses.includes(t.status));
-    return rows.length ? UI.section(`${title} (${rows.length})`) + `<div class="tasks">${rows.map((t) => `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${esc(t.project)}</span>${stepChips(t)}</a>`).join("")}</div>` : "";
-  }).join("") || UI.empty("No jobs yet. Type one above.");
+    return rows.length ? UI.section(`${title} (${rows.length})`) + `<div class="tasks">${rows.map((t) => `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${esc(t.project)}</span>${doing(t)}${t.rating ? `<span class="muted" title="Your rating">${t.rating}/5</span>` : ""}${stepChips(t)}</a>`).join("")}</div>` : "";
+  }).join("") || UI.empty("No jobs yet. Type one above."));
+  crewCounts().catch(() => {});
   // while something can move by itself, look again
   if (tasks.some((t) => t.status === "running" || t.status === "queued")) later(box, async () => drawTasks((await api("/api/crew")).tasks), 3000);
 }
 
-const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", worker: "Worker", qa: "QA", designer: "Designer" };
+const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
 const TEAM_KINDS = [["research", "Question (researcher)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, designer, QA)"]];
 
 function message(row) {
   if (row.who === "you") return `<div class="msg you">${esc(row.text)}</div>`;
   if (row.who === "tool") return `<div class="msg tool" title="${esc(row.text)}">⏺ ${esc(row.text)}</div>`;
-  if (row.who === "keel") return `<div class="msg keel">${esc(row.text)}</div>`;
-  return `<div class="msg agent"><span class="who">${esc(WHO[row.who] || row.who)}</span>${esc(row.text)}</div>`;
+  const said = row.html ? `<div class="md">${row.html}</div>` : esc(row.text); // the server draws the Markdown
+  if (row.who === "keel") return `<div class="msg keel">${said}</div>`;
+  return `<div class="msg agent"><span class="who">${esc(WHO[row.who] || row.who)}</span>${said}</div>`;
+}
+
+const took = (seconds) => (seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`);
+const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] || 0), 0);
+
+// the job as a line of roles: where it is, what each cost, where your yes comes, what was sent back
+function flowView(flow) {
+  if (!flow) return ""; // the server is older than this page: restart keel ui
+  return `<div class="flow">${flow.map((box, i) => {
+    const cost = box.turns.length ? `$${sum(box.turns, "cost").toFixed(2)} · ${took(sum(box.turns, "seconds"))}` : "";
+    const model = box.turns.length ? box.turns[box.turns.length - 1].model : "";
+    return `<button type="button" class="node ${box.state}" data-node="${esc(box.id)}" aria-expanded="false">
+        <strong>${box.state === "done" ? "✓ " : box.state === "now" ? "● " : ""}${esc(box.title)}</strong>
+        <small>${esc([model, cost].filter(Boolean).join(" · ") || (box.state === "now" ? "working or waiting" : box.state))}</small>
+        ${box.sent_back ? `<small class="back">↩ sent back ${box.sent_back}×</small>` : ""}</button>
+      ${i < flow.length - 1 ? `<span class="arrow">${box.gate ? "<em>your yes</em> " : ""}→</span>` : ""}`;
+  }).join("")}</div><div id="flow-detail" hidden></div>`;
+}
+
+function wireFlow(flow) {
+  const detail = document.getElementById("flow-detail");
+  if (!flow) return;
+  on(main, "[data-node]", (button) => {
+    const box = flow.find((b) => b.id === button.dataset.node);
+    const open = button.getAttribute("aria-expanded") !== "true";
+    main.querySelectorAll("[data-node]").forEach((b) => b.setAttribute("aria-expanded", String(b === button && open)));
+    detail.hidden = !open;
+    detail.innerHTML = UI.card({ html: `<strong>${esc(box.title)}</strong>${box.turns.length ? `<ul>${box.turns.map((r) => `<li>${esc([r.model, took(r.seconds || 0), `$${(r.cost || 0).toFixed(2)}`, `${((r.tokens_in || 0) + (r.tokens_out || 0)).toLocaleString()} tokens`, r.outcome].filter(Boolean).join(" · "))}<br><span class="muted">${esc(r.note || "")}</span></li>`).join("")}</ul>` : `<p class="muted">No turn recorded yet.</p>`}` });
+  });
+}
+
+// the sidebar's badge: looked up again only while something is working
+let countTimer = null;
+async function crewCounts() {
+  clearTimeout(countTimer);
+  const badge = document.getElementById("crew-count");
+  if (!badge) return;
+  const n = await api("/api/crew/counts");
+  const parts = [[n.needs, "need you"], [n.working, "working"], [n.check, "to check"]].filter(([count]) => count);
+  badge.textContent = parts.length ? parts[0].join(" ") : "";
+  badge.title = parts.map((part) => part.join(" ")).join(", ");
+  badge.hidden = !parts.length;
+  if (n.working) countTimer = setTimeout(() => crewCounts().catch(() => {}), 5000);
 }
 
 async function pageTask(id) {
   const data = await api(`/api/crew/task?id=${encodeURIComponent(id)}`);
   main.innerHTML = UI.back("#/crew", "Crew")
-    + `<div id="task-head"></div><div id="task-log" class="chat"></div><div id="task-docs"></div><div id="task-actions" class="crew-actions"></div>`;
-  let shown = 0, drawn = "", docs = "";
+    + `<div id="task-head"></div><div id="task-flow"></div><div id="task-log" class="chat"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
+  let shown = 0, drawn = "", docs = "", flowed = "", marked = "", last = null;
   const log = document.getElementById("task-log");
   const draw = (data) => {
     const t = data.task;
     const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
     if (data.log.length) log.insertAdjacentHTML("beforeend", data.log.map(message).join(""));
     shown = data.total;
-    const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost]);
-    const text = data.documents.map((d) => `<details class="card crew-doc" ${t.status === "approval" || d.name === "answer.md" ? "open" : ""}><summary>${esc(d.name)}</summary>${d.html}</details>`).join("");
+    last = data.log[data.log.length - 1] || last;
+    const flow = flowView(data.flow);
+    if (flow !== flowed) { document.getElementById("task-flow").innerHTML = (flowed = flow); wireFlow(data.flow); }
+    const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, data.preview, data.result]);
+    const text = data.documents.map((d) => `<details class="card crew-doc" ${t.status === "approval" || ["answer.md", "handover.md"].includes(d.name) ? "open" : ""}><summary>${esc(d.name)}</summary>${d.html}</details>`).join("");
     const changed = data.changed ? `<details class="card crew-doc" ${["approval", "done"].includes(t.status) ? "open" : ""}><summary>Files changed</summary><pre>${esc(data.changed)}</pre></details>` : "";
     const past = data.history ? `<details class="card crew-doc" ${t.status === "done" ? "open" : ""}><summary>History and checks</summary>${data.history}</details>` : "";
     const pictures = data.shots.length ? `<details class="card crew-doc" open><summary>Screenshots</summary>${data.shots.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</details>` : "";
-    const below = outcome(t, data.result) + text + changed + pictures + past;
+    const below = outcome(t, data) + text + changed + pictures + past;
     if (below !== docs || now !== drawn) {
       document.getElementById("task-docs").innerHTML = (docs = below);
       showShots(t.id).catch((e) => toast(e.message, true));
+      wireResult(t, refresh);
     }
-    if (now !== drawn) { drawn = now; drawTaskState(t, refresh); }
+    if (now !== drawn) { drawn = now; drawTaskState(t, data, refresh); crewCounts().catch(() => {}); }
+    const live = document.getElementById("task-live");
+    if (live) live.textContent = t.status === "running" ? working(t, last) : "";
+    // redrawn only when the mark changes, so words being typed are not wiped
+    const mark = JSON.stringify([["done", "closed", "waiting"].includes(t.status), data.rated]);
+    if (mark !== marked) { marked = mark; drawRating(t, data.rated, refresh); }
     if (atEnd && data.log.length) window.scrollTo(0, document.body.scrollHeight);
   };
   const look = async () => {
@@ -132,17 +189,78 @@ async function pageTask(id) {
   if (["running", "queued"].includes(data.task.status)) later(log, refresh, 1500);
 }
 
+// "is it doing anything?": who, for how long, and when it last did something
+function working(t, last) {
+  const since = (ms) => took(Math.max(0, (Date.now() - ms) / 1000));
+  return [`● ${t.role} is working`, t.since ? since(t.since * 1000) : "", last && last.at ? `last step ${since(Date.parse(last.at))} ago` : ""].filter(Boolean).join(" · ");
+}
+
+function drawRating(t, rated, refresh) {
+  const box = document.getElementById("task-rate");
+  // `rated` is missing from a server older than this page
+  if (rated === undefined || !["done", "closed", "waiting"].includes(t.status)) return (box.innerHTML = "");
+  let picked = rated ? rated.rating : 0;
+  box.innerHTML = UI.card({ class: "crew-doc rate", html: `<strong>How did the crew do?</strong>
+    <div class="row"><span class="seg" role="group" aria-label="Rating, 1 is poor and 5 is great">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" class="${n === picked ? "on" : ""}" aria-pressed="${n === picked}">${n}</button>`).join("")}</span>
+      <input type="text" id="rate-why" placeholder="What was good or bad? (optional)" aria-label="Feedback" value="${esc(rated ? rated.feedback : "")}">
+      ${UI.button("Save rating", { id: "rate-save" })}</div>
+    <p class="muted">${rated ? `Saved: ${rated.rating} of 5.` : "1 is poor, 5 is great."} Kept with the job; your words are also given to this project's next jobs.</p>` });
+  box.querySelectorAll("[data-rate]").forEach((button) => {
+    button.onclick = () => {
+      picked = Number(button.dataset.rate);
+      box.querySelectorAll("[data-rate]").forEach((b) => { b.classList.toggle("on", b === button); b.setAttribute("aria-pressed", String(b === button)); });
+    };
+  });
+  document.getElementById("rate-save").onclick = guard(async () => {
+    if (!picked) return toast("Pick a number from 1 to 5", true);
+    await api("/api/crew/rate", { id: t.id, rating: picked, feedback: document.getElementById("rate-why").value });
+    toast("Rating saved");
+    await refresh();
+  });
+}
+
 // what the job left behind and what to do about it, in words
-function outcome(t, result) {
+const finished = (t) => ["done", "closed"].includes(t.status);
+const unpushed = (result) => (result ? result.commits.filter((c) => c.pushed === false).length : 0);
+
+function outcome(t, data) {
+  const result = data.result;
   if (!result || !["done", "waiting", "approval", "closed"].includes(t.status)) return "";
-  const local = result.commits.filter((c) => c.pushed === false).length;
   const rows = result.commits.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.subject)} ${c.pushed === null ? "" : UI.pill(c.pushed ? "Pushed" : "Not pushed", c.pushed ? "ok" : "warn")}</li>`).join("");
   const did = result.commits.length ? `<ul>${rows}</ul>` : `<p class="muted">Nothing has been committed.</p>`;
-  const push = local ? ` The crew never pushes. When you are happy, run <code>cd ${esc(result.folder)} &amp;&amp; git push</code>.` : "";
-  const next = t.status === "done" ? `Try it, then press Accept, or ask for more below.${push}`
-    : t.status === "closed" ? push.trim()
+  const dropped = t.state === "dropped";
+  const next = dropped ? (unpushed(result) ? "Discarded, but its commits are still in the project and would go with the next push." : "Discarded.")
+    : t.status === "done" ? `Try it, then ${unpushed(result) ? "Ship" : "Accept"}, or ask for more below.${unpushed(result) ? " Accept keeps it without pushing." : ""}`
+    : t.status === "closed" ? (unpushed(result) ? "Not pushed yet: Ship when you are ready." : "")
     : "It is waiting for you: see below.";
-  return UI.card({ class: "crew-doc", html: `<strong>Result: commits in ${esc(result.folder)}</strong>${did}${next ? `<p>${next}</p>` : ""}` });
+  const trying = !finished(t) || dropped || !data.flow ? "" : data.preview
+    ? `<div class="row"><a href="${esc(data.preview)}" target="_blank" rel="noreferrer">Open the preview</a> ${UI.button("Stop preview", { id: "task-untry" })}</div>`
+    : `<div class="row">${UI.button("Try it", { id: "task-try", title: "Serve this project on your computer" })}</div>`;
+  return UI.card({ class: "crew-doc", html: `<strong>Result: commits in ${esc(result.folder)}</strong>${did}${next ? `<p>${next}</p>` : ""}${trying}` });
+}
+
+function wireResult(t, refresh) {
+  for (const [buttonId, stop] of [["task-try", false], ["task-untry", true]]) {
+    const button = document.getElementById(buttonId);
+    if (button) button.onclick = guard(async () => {
+      button.disabled = true;
+      try { await api("/api/crew/preview", { id: t.id, stop }); await refresh(); } finally { button.disabled = false; }
+    });
+  }
+}
+
+// the one place a push happens: it says what goes, and whether that puts a site live
+async function shipJob(t, refresh) {
+  const plan = await api(`/api/crew/ship?id=${encodeURIComponent(t.id)}`);
+  if (plan.why) return toast(`Not ready to ship: ${plan.why}`, true);
+  const list = `<ul>${plan.commits.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.subject)}</li>`).join("")}</ul>`;
+  const live = plan.publishes ? "<p><strong>This push runs a workflow, so it may go live.</strong></p>" : "";
+  const yes = await confirmDialog({ title: `Push ${plan.commits.length} commit(s) from ${plan.project} to ${plan.branch}?`, bodyHtml: `${live}<p>Every commit not yet pushed goes, not only this job's. The project's check runs first.</p>${list}`, confirm: "Ship", kind: "primary" });
+  if (!yes) return;
+  toast("Checking, then pushing…");
+  await api("/api/crew/ship", { id: t.id, head: plan.head });
+  toast("Shipped");
+  await refresh();
 }
 
 const shots = new Map();
@@ -159,20 +277,22 @@ async function showShots(id) {
   }
 }
 
-function drawTaskState(t, refresh) {
+function drawTaskState(t, data, refresh) {
   document.getElementById("task-head").innerHTML = UI.header({
     title: t.title,
     badgeHtml: crewPill(t.status),
-    leadHtml: `<p class="lead">${esc(t.project)} · $${t.cost.toFixed(2)} so far · <a href="#/c/todos/${encodeURIComponent(t.id)}">open the item</a> ${stepChips(t)}${t.why ? `<br><span class="bad-text">${esc(t.why)}</span>` : ""}</p>`,
+    leadHtml: `<p class="lead">${esc(t.project)} · $${t.cost.toFixed(2)} so far · <a href="#/c/todos/${encodeURIComponent(t.id)}">open the item</a>${t.why ? `<br><span class="bad-text">${esc(t.why)}</span>` : ""}</p>`,
   });
   const say = { approval: "Or say what to change", waiting: "Your answer", done: "Ask for more" }[t.status];
   const actions = document.getElementById("task-actions");
   // every way to act on a job is here: approve or start it on the left, stop, discard and delete on the right
-  actions.innerHTML = `${say && t.question ? `<strong>${esc(t.question)}</strong>` : ""}
+  actions.innerHTML = `<div id="task-live" class="muted" role="status"></div>${say && t.question ? `<div class="md asked">${data.question_html || esc(t.question)}</div>` : ""}
     ${say ? `<textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>` : ""}
     <div class="row">${t.asks_team ? `<label class="muted">Team <select id="task-kind">${TEAM_KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
-      ${t.status === "approval" ? UI.button("Approve", { kind: "primary", id: "task-approve" }) : ""}
-      ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: "primary", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
+      ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : "Approve", { kind: "primary", id: "task-approve" }) : ""}
+      ${t.held_back ? UI.button("Go on as it is", { id: "task-asis", title: "Accept the work although the reviewer wanted more" }) : ""}
+      ${finished(t) && data.flow && t.state !== "dropped" && unpushed(data.result) ? UI.button("Ship", { kind: "primary", id: "task-ship", title: "Check again, then push" }) : ""}
+      ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: unpushed(data.result) ? "" : "primary", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
       ${say ? UI.button("Send", { id: "task-send" }) : ""}
       ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""}
       ${t.later.length && t.status !== "closed" ? `<label class="muted">Wait for me before <select id="task-pause"><option value="">nothing</option>${t.later.map((r) => `<option value="${esc(r.id)}" ${t.pause.includes(r.id) ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select></label>` : ""}
@@ -210,6 +330,12 @@ function drawTaskState(t, refresh) {
   act("task-send", "/api/crew/say", () => area.value.trim() && { id: t.id, text: area.value }, "Sent");
   act("task-approve", "/api/crew/approve", () => ({ id: t.id, kind: (document.getElementById("task-kind") || {}).value || "" }), "Approved");
   act("task-accept", "/api/crew/accept", () => ({ id: t.id }), "Accepted");
+  act("task-asis", "/api/crew/approve", () => ({ id: t.id, kind: "asis" }), "Going on");
+  const ship = document.getElementById("task-ship");
+  if (ship) ship.onclick = guard(async () => {
+    ship.disabled = true;
+    try { await shipJob(t, refresh); } finally { ship.disabled = false; }
+  });
   const pause = document.getElementById("task-pause");
   if (pause) pause.onchange = guard(async () => {
     await api("/api/crew/pause", { id: t.id, before: pause.value ? [pause.value] : [] });

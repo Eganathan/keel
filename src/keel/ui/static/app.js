@@ -115,7 +115,7 @@ function renderNav(key) {
     .join("");
   nav.innerHTML =
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
-    link(L("crew"), "Crew", "", key === "crew") +
+    link(L("crew"), "Crew", '<span class="count" id="crew-count" hidden></span>', key === "crew") +
     quickLinksNav(key) +
     `<h4>Projects<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
     (scope ? link("#/home", "All projects", "", false) : "") +
@@ -143,6 +143,7 @@ function renderNav(key) {
   });
   document.getElementById("add-project").onclick = pick;
   wireQuickLinks();
+  if (typeof crewCounts === "function") crewCounts().catch(() => {}); // crew.js may still be loading
   const addCollection = document.getElementById("add-collection");
   if (addCollection) addCollection.onclick = () => (location.hash = "#/new/collection");
   const suggest = nav.querySelector("[data-pick]");

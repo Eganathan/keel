@@ -17,6 +17,7 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import sys
 import threading
 import webbrowser
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__, logbook, private, quicklinks, secret_status
+from keel import __version__, logbook, private, quicklinks, secret_status, ship
 from keel.agents import plan_agent_files, write_plans
 from keel.briefing import project_counts
 from keel.connector_checks import (
@@ -1123,9 +1124,14 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
     )
     if open_browser:
         webbrowser.open(url)
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):  # end like Ctrl-C does, so previews are stopped too
+            if number := getattr(signal, name, None):
+                signal.signal(number, signal.default_int_handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        ship.stop_all()
         server.server_close()

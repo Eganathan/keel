@@ -289,3 +289,20 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .crew-doc img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 .crew-role textarea, .crew-role input { width: 100%; }
 .crew-role input { flex: 1; width: auto; }
+.msg .md { white-space: normal; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre { margin: 4px 0; }
+.md h1, .md h2, .md h3, .md h4 { margin: 8px 0 4px; font-size: 14px; }
+.md pre { white-space: pre; overflow-x: auto; }
+.asked { font-weight: 600; }
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 10px 0; }
+.flow .node { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 130px; padding: 6px 10px; text-align: left; }
+.flow .node.done { border-color: var(--ok); }
+.flow .node.now { border-color: var(--accent); background: var(--accent-soft); }
+.flow .node.later { opacity: .6; }
+.flow small { color: var(--muted); font: 11px var(--mono); }
+.flow small.back { color: var(--bad); }
+.flow .arrow { align-self: center; color: var(--muted); }
+.flow .arrow em { font: normal 10px var(--mono); }
+.rate .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.rate input { flex: 1; min-width: 200px; }

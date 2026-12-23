@@ -4,6 +4,11 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- A crew job's page shows its roles as a flow (model, time, cost, send-backs), draws messages as Markdown, and says how long the agent has been working and when it last did something. The sidebar counts what needs you.
+- QA and the designer can send work back to the worker, twice; then you decide. The project manager closes a job it opened with a hand-over.
+- Try it serves a finished job's project on your computer. Ship checks and pushes it on your click; agents still never push.
+- Rate a job from 1 to 5 with a few words; the words are given to that project's next jobs.
+
 - The crew's worker is told to use `keel shot` to look at a page, as QA and the designer are.
 - A finished crew job that you send back no longer drops off the Crew list.
 - A crew job's page lists its commits, whether they are pushed and what to do next, and has Accept for finished work.

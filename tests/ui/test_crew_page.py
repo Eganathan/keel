@@ -299,3 +299,75 @@ def test_a_finished_job_sent_back_stays_on_the_list(
     crew.remember(ws.root, task, status="done")
     [row] = live.get("/api/crew")[1]["tasks"]
     assert row["status"] == "queued"
+
+
+def test_the_sidebar_counts_what_is_going_on(live: Client, root: Path, started: list[str]) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    first, second = new(live)[1]["id"], new(live, prompt="add a date")[1]["id"]
+    ws = ws_of(root)
+    crew.remember(ws.root, first, status="approval")
+    crew.remember(ws.root, second, status="done")
+    ws.move_through("todos", second, "testing")
+    assert live.get("/api/crew/counts")[1] == {"working": 0, "needs": 1, "check": 1}
+
+
+def test_a_job_page_shows_the_flow_and_draws_markdown(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live, flow="full")[1]["id"]
+    ws = ws_of(root)
+    folder = crew.documents_path(ws.root, task)
+    (folder / "turns.jsonl").write_text(
+        '{"role": "planner", "outcome": "done", "cost": 1.5, "model": "opus"}\n'
+    )
+    (folder / "handover.md").write_text("## What you asked for\n")
+    (folder / "brief.md").write_text("brief")
+    crew.remember(ws.root, task, step=1)
+    crew_log.add(ws.root, task, "worker", "It is **done**.")
+    data = live.get(f"/api/crew/task?id={task}")[1]
+    assert [(b["id"], b["state"], b["gate"]) for b in data["flow"]] == [
+        ("planner", "done", True),
+        ("worker", "now", False),
+        ("qa", "later", False),
+    ]
+    assert data["flow"][0]["turns"][0]["cost"] == 1.5
+    assert "<strong>done</strong>" in data["log"][-1]["html"]
+    assert data["documents"][0]["name"] == "handover.md"
+
+
+def test_ship_and_try_are_for_finished_work(live: Client, root: Path, started: list[str]) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    assert live.post("/api/crew/ship", {"id": task})[0] == 409
+    plan = live.get(f"/api/crew/ship?id={task}")[1]
+    assert plan["project"] == "app" and "remote" in plan["why"]
+    crew.remember(ws_of(root).root, task, status="done")
+    assert live.post("/api/crew/ship", {"id": task})[0] == 409  # nothing to push it to
+    assert live.post("/api/crew/discard", {"id": task})[0] == 200
+    assert "that you kept" in live.post("/api/crew/ship", {"id": task})[1]["error"]
+    (root / "app" / "index.html").write_text("hi")
+    url = live.post("/api/crew/preview", {"id": task})[1]["url"]
+    try:
+        assert url.startswith("http://localhost:")
+        assert live.get(f"/api/crew/task?id={task}")[1]["preview"] == url
+    finally:
+        assert live.post("/api/crew/preview", {"id": task, "stop": True})[1]["stopped"]
+
+
+def test_the_owner_rates_a_job_and_the_words_are_kept(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    for bad in (0, 6, "4", True, 2.5):
+        assert live.post("/api/crew/rate", {"id": task, "rating": bad})[0] == 400
+    assert live.get(f"/api/crew/task?id={task}")[1]["rated"] is None
+    live.post("/api/crew/rate", {"id": task, "rating": 2})
+    live.post("/api/crew/rate", {"id": task, "rating": 4, "feedback": "shorter pages"})
+    data = live.get(f"/api/crew/task?id={task}")[1]
+    assert (data["rated"]["rating"], data["rated"]["feedback"]) == (4, "shorter pages")
+    assert data["task"]["rating"] == 4
+    ws = ws_of(root)
+    assert [r["rating"] for r in crew.ratings(ws.root, task)] == [2, 4]
+    assert "a job rated 4/5" in crew.learnings_path(ws.root).read_text()

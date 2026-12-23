@@ -57,6 +57,21 @@ ROLES = {
             "brief.md",
         ),
         Role(
+            "closer",
+            "Hand-over",
+            card(
+                "You are the project manager closing the job you opened: tell the owner what they got.",
+                "read the brief, the design, the job's history and the commits since the work started.",
+                "a short hand-over with these sections: What you asked for (each point of the brief: done, partly "
+                "or not done, one line each); How to try it (exact steps and the page to open); Not done or "
+                "skipped (with why, including anything refused); Decisions for you.",
+                "claim anything the history or the commits do not show, or call something tested that was not.",
+                "the hand-over is written and nothing in the project changed.",
+            ),
+            "handover.md",
+            approval=False,
+        ),
+        Role(
             "planner",
             "Planner",
             card(
@@ -106,8 +121,9 @@ ROLES = {
                 "go through the requirements one by one; write or extend tests, including UI tests where there "
                 "is an interface; try the edge cases; fix plain bugs. To see a page, `keel shot <localhost address "
                 "or file> --name <what>`, then read the picture.",
-                "each requirement with met or not met, what you ran, and what you fixed. If a requirement is "
-                "not met and you cannot fix it, end with CREW: FAILED.",
+                "each requirement with met or not met, what you ran, and what you fixed. If something is missing "
+                "or wrong that is more than a small fix, commit what you have and end with CREW: BACK and a short "
+                "numbered list for the worker, instead of CREW: DONE.",
                 "weaken or delete a test to make it pass, or call something tested that you did not run.",
                 "everything is committed and the project's check passes.",
             ),
@@ -120,7 +136,9 @@ ROLES = {
                 "compare with the project's existing screens and components; check narrow and wide screens, "
                 "light and dark, empty and error states, and the keyboard. Look at it: `keel shot <localhost "
                 "address or file> --name after` (add `--width 390` for a phone), then read the picture.",
-                "what you changed and why. If there is no user interface, change nothing and say so.",
+                "what you changed and why. If there is no user interface, change nothing and say so. If it needs "
+                "work on behaviour or a missing part, commit what you have and end with CREW: BACK and a short "
+                "numbered list for the worker, instead of CREW: DONE.",
                 "change behaviour, or introduce a new style or component where the project has one.",
                 "everything is committed and the project's check passes.",
             ),

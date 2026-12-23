@@ -7,7 +7,7 @@ import base64
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles, skills, team
+from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles, ship, skills, team
 from keel.errors import ConflictError, NotFoundError, ValidationError
 from keel.gitinfo import is_repository, run_git, warm
 from keel.minimd import to_html
@@ -103,7 +103,10 @@ def _row(
         "kind": str(entry.get("kind", "")),
         # at a brief, the owner may give the job to a different team
         "asks_team": status == "approval" and flow == "auto",
+        "rating": next((r["rating"] for r in reversed(crew.ratings(ws.root, item.id))), 0),
         "pause": [p for p in entry.get("pause", []) if p in roles.ROLES],
+        "held_back": status == "approval" and bool(entry.get("held_back")),
+        "since": float(entry.get("since", 0)) if status == "running" else 0,
         "later": [{"id": n, "title": roles.ROLES[n].title} for n in names[step + 1 :]],
         "state": item.state,
     }
@@ -162,6 +165,114 @@ def api_accept(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
+def _flow(ws: Workspace, task: str, entry: dict[str, Any], status: str) -> list[dict[str, Any]]:
+    """The roles of a job in order, where it is now, and what each turn cost."""
+    record = crew.turns(ws.root, task)
+    steps = crew.stages(entry)
+    names = [n for n in steps if n in roles.ROLES]
+    step = int(entry.get("step", 0))
+    current = steps[min(step, len(steps) - 1)] if status not in {"done", "closed"} else ""
+    if any(t.get("role") == "manager" for t in record) and "manager" not in names:
+        names.insert(0, "manager")
+    before = set(steps[:step]) | {str(t.get("role")) for t in record}
+    boxes = []
+    for name in dict.fromkeys(names):  # code may run a role twice; it is one box
+        mine = [t for t in record if t.get("role") == name]
+        if name == current:
+            when = "now"
+        elif status in {"done", "closed"} or name in before:
+            when = "done"
+        else:
+            when = "later"
+        brief_waits = name == "manager" and entry.get("kind") in team.WAITS
+        boxes.append(
+            {
+                "id": name,
+                "title": roles.ROLES[name].title,
+                "state": when,
+                "gate": brief_waits or name == "planner",  # your yes comes after it
+                "sent_back": sum(t.get("outcome") == "back" for t in mine),
+                "turns": mine,
+            }
+        )
+    return boxes
+
+
+def api_counts(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    """How much is going on, cheaply: the sidebar asks on every page."""
+    ws = state.workspace()
+    entries = crew.load_state(ws.root)
+    found = {"working": 0, "needs": 0, "check": 0}
+    for item in ws.list_items(crew.TODOS, skip_invalid=True):
+        if crew.TAG not in item.tags or item.state in crew.CLOSED:
+            continue
+        status = str(entries.get(item.id, {}).get("status", ""))
+        if status == "running" and crew.busy(ws.root, str(item.fields.get("project") or "")):
+            found["working"] += 1
+        elif status in {"approval", "waiting"}:
+            found["needs"] += 1
+        elif status == "done" and item.state in crew.FINISHED:
+            found["check"] += 1
+    return found
+
+
+def _folder(ws: Workspace, item: Item) -> tuple[str, Path]:
+    project = str(item.fields.get("project") or "")
+    check_project(ws, project)
+    return project, project_dir(ws) / project_paths(ws)[project]
+
+
+def api_ship_plan(state: Any, q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    project, folder = _folder(ws, _task(ws, (q.get("id") or [""])[0]))
+    return {"project": project, **ship.plan(folder)}
+
+
+def api_ship(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """The owner's click: push, then take the job off the list of things to check."""
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    status = crew.load_state(ws.root).get(item.id, {}).get("status")
+    if item.state == "dropped" or (status != "done" and item.state not in crew.CLOSED):
+        raise ConflictError("only finished work that you kept is shipped")
+    project, folder = _folder(ws, item)
+    check = team.check_command(folder, crew.load_config(ws.root).checks.get(project, ""))
+    head = str(body.get("head", "")) if isinstance(body, dict) else ""
+    with crew.project_lock(ws.root, project) as free:  # no agent starts while this pushes
+        if not free:
+            raise ConflictError(f"an agent is working in {project}; ship when it has finished")
+        sent = ship.ship(folder, ws.root, check, head)
+    if item.state == "testing":
+        ws.move_through(crew.TODOS, item.id, "done")
+    crew_log.add(ws.root, item.id, "you", f"Shipped {len(sent)} commit(s).")
+    _audit(ws, "crew_ship", item.id)
+    return {"commits": sent}
+
+
+def api_rate(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    rating = body.get("rating")
+    if type(rating) is not int or not 1 <= rating <= 5:
+        raise ValidationError("a rating is a whole number from 1 to 5")
+    feedback = str(body.get("feedback") or "").strip()[:2000]
+    crew.rate(ws.root, item.id, str(item.fields.get("project") or ""), rating, feedback)
+    _audit(ws, "crew_rate", item.id)
+    return {"rating": rating}
+
+
+def api_preview(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    project, folder = _folder(ws, item)
+    if isinstance(body, dict) and body.get("stop"):
+        return {"stopped": ship.stop_preview(project), "url": ""}
+    configured = crew.load_config(ws.root).previews.get(project, {})
+    url = ship.start_preview(project, folder, configured)
+    _audit(ws, "crew_preview", item.id)
+    return {"url": url}
+
+
 def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     ws = state.workspace()
     item = _task(ws, (query.get("id") or [""])[0])
@@ -187,8 +298,18 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
             project_dir(ws) / project_paths(ws)[project], base, project_paths(ws)[project]
         )
     past = crew.history(ws.root, item.id)
+    entry = state_now.get(item.id, {})
+    for said in log:
+        if said.get("who") not in {"you", "tool"}:  # agents write Markdown
+            said["html"] = to_html(str(said.get("text", "")))
+    documents = crew.documents(ws.root, item.id)
+    order = sorted(documents, key=lambda name: name != "handover.md")  # what you got, first
     return {
         "result": result,
+        "flow": _flow(ws, item.id, entry, row["status"]),
+        "preview": ship.preview_url(project),
+        "rated": next(iter(reversed(crew.ratings(ws.root, item.id))), None),
+        "question_html": to_html(row["question"]) if row["question"] else "",
         "shots": [  # `at` changes when a picture is taken again under the same name
             {"name": name, "at": (crew.evidence_path(ws.root, item.id) / name).stat().st_mtime_ns}
             for name in crew.screenshots(ws.root, item.id)
@@ -198,10 +319,7 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
         "task": row,
         "log": log,
         "total": start + len(log),
-        "documents": [
-            {"name": name, "html": to_html(text)}
-            for name, text in crew.documents(ws.root, item.id).items()
-        ],
+        "documents": [{"name": name, "html": to_html(documents[name])} for name in order],
     }
 
 
@@ -419,12 +537,17 @@ GET = {
     "/api/crew/task": api_task,
     "/api/crew/roles": api_roles,
     "/api/crew/shot": api_shot,
+    "/api/crew/counts": api_counts,
+    "/api/crew/ship": api_ship_plan,
 }
 POST = {
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
     "/api/crew/approve": api_approve,
     "/api/crew/accept": api_accept,
+    "/api/crew/ship": api_ship,
+    "/api/crew/preview": api_preview,
+    "/api/crew/rate": api_rate,
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
     "/api/crew/role": api_role,

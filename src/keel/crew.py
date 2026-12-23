@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
@@ -49,7 +50,9 @@ except ImportError:  # pragma: no cover - Windows
 TAG = "crew"
 DETACHED = "KEEL_CREW_DETACHED"  # set for a runner the web page started
 TODOS = "todos"
-MARKER = re.compile(r"^\W{0,3}CREW:\s*(DONE|QUESTION|FAILED)\b[:\s-]*", re.MULTILINE)
+MARKER = re.compile(r"^\W{0,3}CREW:\s*(DONE|QUESTION|FAILED|BACK)\b[:\s-]*", re.MULTILINE)
+REVIEWERS = {"qa", "designer"}  # may send work back to the worker
+MAX_BACKS = 2  # after this many rounds the owner decides
 RUNNABLE = {"", "retry", "answered"}
 FINISHED = {"testing", "done", "dropped", "archived"}
 CLOSED = {"done", "dropped", "archived"}  # the owner is through with it
@@ -115,6 +118,7 @@ class Config:
     skills: dict[str, list[str]] = field(
         default_factory=dict
     )  # role -> addresses of its skill files
+    previews: dict[str, dict[str, str]] = field(default_factory=dict)  # project -> command and url
     checks: dict[str, str] = field(
         default_factory=dict
     )  # project -> the command that proves it works
@@ -129,6 +133,9 @@ class Outcome:
     body: str = ""  # what came before the CREW line: a role's document
     broke: str = ""  # what the project's check said after this turn, when it failed
     checked: str = ""  # the check Keel ran, if any
+    seconds: float = 0.0
+    tokens_in: int = 0  # everything read, cached or not
+    tokens_out: int = 0
 
 
 # An agent turn: (command, folder, timeout in seconds, what to do with each line as it comes) -> everything
@@ -334,6 +341,11 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
     changes: dict[str, Any] = {"status": "answered", "answer": text, "failures": 0, "cost": 0}
     changes["reply"] = "answer" if status == "waiting" else "comment"
     project = _project(workspace, task)
+    if status == "approval" and entry.get("held_back"):  # another round, with the owner's words
+        _learn(root, project=project, about="a review", answer=text)
+        crew_log.add(root, task, "you", text)
+        _send_back(root, task, entry, f"{entry['held_back']}\nThe owner adds: {text}")
+        return True
     if status == "approval":  # a correction is the owner's clearest signal: keep it
         card = role_of(root, entry)
         _learn(root, project=project, about=card.document if card else "a plan", answer=text)
@@ -342,6 +354,7 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
             return False
         workspace.move_through(TODOS, task, "in-progress")
         _learn(root, project=project, about="finished work", answer=text)
+        changes.update(backs=0, back={}, recheck="", held_back="")
         if entry.get("flow") == "research":  # another question for the same researcher
             changes.update(step=0)
         elif entry.get(
@@ -356,11 +369,51 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
     return True
 
 
+def _send_back(root: Path, task: str, entry: dict[str, Any], wanted: str) -> None:
+    """The owner's yes to one more round after the reviewer's limit."""
+    step = int(entry.get("step", 0))
+    steps = stages(entry)
+    back = {"by": steps[step], "list": wanted, "step": step}
+    remember(
+        root,
+        task,
+        status="",
+        step=steps.index("worker"),
+        back=back,
+        held_back="",
+        session="",
+        question="",
+        failures=0,
+        cost=0,
+    )
+
+
+def _go_on(workspace: Workspace, task: str, entry: dict[str, Any]) -> None:
+    """The owner accepts the work as it is, although the reviewer wanted more."""
+    step = int(entry.get("step", 0))
+    steps = _closing(workspace.root, task, stages(entry), step)
+    changes: dict[str, Any] = {"held_back": "", "session": "", "question": "", "cost": 0}
+    if step + 1 < len(steps):
+        changes.update(status="", step=step + 1, stages=list(steps), failures=0)
+    else:
+        problem = _to_testing(workspace, task)
+        changes.update(status="waiting" if problem else "done", question=problem)
+    remember(workspace.root, task, **changes)
+
+
 def approve(workspace: Workspace, task: str, kind: str = "") -> bool:
     """The owner's yes to a document: the next role takes over. To a brief, `kind` can change the team."""
     entry = load_state(workspace.root).get(task, {})
     if entry.get("status") != "approval":
         return False
+    if entry.get("held_back"):
+        if kind == "asis":
+            crew_log.add(workspace.root, task, "you", "Go on with it as it is.")
+            _go_on(workspace, task, entry)
+        else:
+            crew_log.add(workspace.root, task, "you", "Approved another round.")
+            _send_back(workspace.root, task, entry, str(entry["held_back"]))
+        return True
     changes: dict[str, Any] = {"step": int(entry.get("step", 0)) + 1}
     if entry.get("flow") == "auto":
         suggested = str(entry.get("kind") or "feature")
@@ -600,6 +653,15 @@ def prompt(
             parts.append(f"From the job folder, {name}:\n{text}")
     if past_steps := history(workspace.root, item.id):
         parts.append(f"What has happened on this job so far:\n{past_steps[-HISTORY_CAP:]}")
+    if card and card.id == "worker" and (back := entry.get("back")):
+        by = roles.ROLES[back["by"]].title
+        parts.append(f"{by} sent this back to you. Fix exactly this:\n{back['list']}")
+    if card and card.id in REVIEWERS and entry.get("recheck"):
+        parts.append(f"It was sent back once before; check each point again:\n{entry['recheck']}")
+    if card and card.id == "closer" and entry.get("base"):
+        parts.append(
+            f"The work started at commit {entry['base']}: see `git log {entry['base']}..HEAD`."
+        )
     if notes := str(item.fields.get("notes") or ""):
         parts.append(f"Notes so far:\n{notes}")
     if past := learned(workspace.root, str(item.fields.get("project") or "")):
@@ -712,6 +774,10 @@ def read_outcome(printed: str) -> Outcome:
         text = str(raw.get("result") or raw.get("subtype") or "")
         session = str(raw.get("session_id") or "")
         cost = float(raw.get("total_cost_usd") or 0)
+        usage = raw.get("usage") or {}
+        read = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        tokens_in = sum(int(usage.get(key) or 0) for key in read)
+        tokens_out = int(usage.get("output_tokens") or 0)
     except (ValueError, TypeError, AttributeError):
         return Outcome("failed", "the agent's answer could not be read")
     found = list(MARKER.finditer(text))
@@ -719,7 +785,9 @@ def read_outcome(printed: str) -> Outcome:
         return Outcome("failed", f"no CREW line in the answer: {text[-300:]}", session, cost)
     last = found[-1]
     said = text[last.end() :].strip()[:1500]
-    return Outcome(last.group(1).lower(), said, session, cost, text[: last.start()].strip())
+    body = text[: last.start()].strip()
+    got = Outcome(last.group(1).lower(), said, session, cost, body)
+    return replace(got, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 def turn(
@@ -752,7 +820,8 @@ def _work(
     """One turn and, when it changed the project, the project's own check, run by Keel."""
     before = _git(folder, "rev-parse", "HEAD")
     dirty = "" if writes else _git(folder, "status", "--porcelain")
-    got = turn(cfg, line, folder, run, follow)
+    started = time.monotonic()
+    got = replace(turn(cfg, line, folder, run, follow), seconds=time.monotonic() - started)
     if not writes and _git(folder, "status", "--porcelain") != dirty:
         return replace(got, kind="failed", text="it changed files, which this role may not")
     if got.kind == "done" and check and _git(folder, "rev-parse", "HEAD") != before:
@@ -785,7 +854,9 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     folder_of = item_folder(workspace, item)
     writes = card is None or card.writes
     kind, text = got.kind, got.text
-    if kind == "done" and writes and _git(folder_of, "status", "--porcelain"):
+    if kind == "back" and not (card and card.id in REVIEWERS and "worker" in steps):
+        kind, text = "failed", "only a reviewer can send work back"
+    if kind in {"done", "back"} and writes and _git(folder_of, "status", "--porcelain"):
         kind, text = "failed", "it said done but left uncommitted changes"
     stuck = ""
     if kind == "done" and got.broke:
@@ -811,8 +882,9 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     base = str(entry.get("base", ""))
     files = _git(folder_of, "diff", "--name-only", f"{base}..HEAD").splitlines() if base else []
     dirty = bool(writes and _git(folder_of, "status", "--porcelain"))
-    said = text if kind == "done" else f"{kind}: {text}"
+    said = {"done": text, "back": f"sent back to the worker: {text}"}.get(kind, f"{kind}: {text}")
     _record(workspace, item.id, card, entry, said, files, got, dirty)
+    _turn(root, item.id, card, entry, got, kind, text)
     switch = ""  # the flow a brief starts
     if kind == "done" and card and card.id == "manager":
         work, named = team.read_brief(got.body)
@@ -828,9 +900,27 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     elif kind == "done" and card and not card.writes and card.approval:
         status = "approval"
         ask = f"{card.document} is ready for your approval: {text}"
+    elif kind == "back":
+        assert card is not None
+        rounds = int(entry.get("backs", 0))
+        if rounds >= MAX_BACKS:
+            status = "approval"
+            ask = f"{who} still wants changes after {rounds} rounds: {text}"
+            extra["held_back"] = text
+        else:
+            extra.update(backs=rounds + 1, sent_back=0)
+            extra["back"] = {"by": card.id, "list": text, "step": step}
+            status, step, session, failures = "next", steps.index("worker"), "", 0
+            _note(workspace, item.id, f"{who} sent it back: {text}")
+    elif kind == "done" and card and card.id == "worker" and entry.get("back"):
+        back = dict(entry["back"])  # straight back to whoever asked
+        extra.update(back={}, recheck=back["list"], sent_back=0)
+        status, step, session, failures = "next", int(back["step"]), "", 0
+        _note(workspace, item.id, f"{who} done: {text}")
     elif kind == "done":
-        if entry.get("flow") in BUILDS:
+        if entry.get("flow") in BUILDS and not (card and card.id == "closer"):
             steps = _last_word(steps, step, files)
+            steps = _closing(root, item.id, steps, step)
             extra["stages"] = list(steps)
         unseen = not team.touches_interface(files)  # nothing the user sees changed
         if step + 1 < len(steps) and steps[step + 1] == "designer" and unseen:
@@ -851,10 +941,8 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
             look = ", ".join(team.dependency_files(files))
             look = f" Look at the dependency files it changed: {look}." if look else ""
             _note(workspace, item.id, f"Done, for you to check: {text}{look}")
-            try:
-                workspace.move_through(TODOS, item.id, "testing")
-            except KeelError as error:  # a rule of the workflow: say so instead of running it again
-                status, ask = "waiting", f"The work is done but it cannot go to testing: {error}"
+            if problem := _to_testing(workspace, item.id):
+                status, ask = "waiting", problem
     elif kind == "question":
         status, ask = "waiting", text
     elif over:
@@ -878,6 +966,8 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         **extra,
     )
     crew_log.add(root, item.id, "keel", ask or (f"{who}: {text}" if text else who))
+    if status == "done":
+        tell(item.id, f"Keel crew: {item.title}\n\nReady for you to check in Crew.\n{text}")
     if ask:
         _note(workspace, item.id, f"Waiting for you: {ask}")
         how = "Reply OK to approve, or say what to change." if status == "approval" else ""
@@ -888,6 +978,89 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
             f"Keel crew: {item.title}\n\n{ask}{tried}\n\n{how or 'Reply to this message to answer.'}",
         )
     return status
+
+
+def _to_testing(workspace: Workspace, task: str) -> str:
+    """Finished work goes to testing; a rule of the workflow that forbids it is said, not retried."""
+    try:
+        workspace.move_through(TODOS, task, "testing")
+    except KeelError as error:
+        return f"The work is done but it cannot go to testing: {error}"
+    return ""
+
+
+def _closing(root: Path, task: str, steps: tuple[str, ...], step: int) -> tuple[str, ...]:
+    """The project manager who wrote a brief closes the job with a hand-over."""
+    brief = documents_path(root, task) / "brief.md"
+    if step + 1 < len(steps) or "closer" in steps or not brief.is_file():
+        return steps
+    return (*steps, "closer")
+
+
+def turns(root: Path, task: str) -> list[dict[str, Any]]:
+    """Every turn of a job: role, model, time, cost, tokens and how it ended."""
+    return _rows(documents_path(root, task) / "turns.jsonl")
+
+
+def ratings(root: Path, task: str) -> list[dict[str, Any]]:
+    """The owner's marks for a job, oldest first; the last one counts."""
+    return _rows(documents_path(root, task) / "ratings.jsonl")
+
+
+def rate(root: Path, task: str, project: str, rating: int, feedback: str) -> None:
+    """Keep the owner's mark with the job for a later review; their words are also learned for next time."""
+    entry = load_state(root).get(task, {})
+    row = {
+        "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "rating": rating,
+        "feedback": feedback,
+        "flow": entry.get("flow", ""),
+        "cost": round(float(entry.get("total_cost", 0)), 4),
+    }
+    _append(documents_path(root, task) / "ratings.jsonl", row)
+    if feedback:
+        _learn(root, project=project, about=f"a job rated {rating}/5", answer=feedback)
+
+
+def _append(path: Path, row: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    found = []
+    try:
+        lines = path.read_text("utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        with contextlib.suppress(ValueError):
+            found.append(json.loads(line))
+    return found
+
+
+def _turn(
+    root: Path,
+    task: str,
+    card: roles.Role | None,
+    entry: dict[str, Any],
+    got: Outcome,
+    kind: str,
+    text: str,
+) -> None:
+    row = {
+        "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "role": card.id if card else "",
+        "model": str(entry.get("ran", "")),
+        "seconds": round(got.seconds),
+        "cost": round(got.cost, 4),
+        "tokens_in": got.tokens_in,
+        "tokens_out": got.tokens_out,
+        "outcome": kind,
+        "note": text[:300],
+    }
+    _append(documents_path(root, task) / "turns.jsonl", row)
 
 
 def _record(
@@ -1023,6 +1196,7 @@ def run_round(
                 pid=os.getpid(),
                 detached=os.environ.get(DETACHED) == "1",
                 ran=model,
+                since=time.time(),
                 base=str(entry.get("base") or _git(folder, "rev-parse", "HEAD")),
             )
             who = card.id if card else "worker"

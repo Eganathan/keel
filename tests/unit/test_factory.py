@@ -232,10 +232,16 @@ def test_a_small_fix_is_sized_and_started_at_once(auto: Workspace) -> None:
     assert "Edit" in flag(agent.calls[0], "--disallowedTools")
     assert "What is needed" in document(auto, "brief.md")
     assert entry(auto)["flow"] == "quick"
-    agent = Agent(says("CREW: DONE fixed"))
-    assert step(auto, agent) == "next" and step(auto, agent) == "done"
+    agent = Agent(says("CREW: DONE fixed"), says("Done: all.\nCREW: DONE handed over"))
+    assert step(auto, agent) == "next" and step(auto, agent) == "next"
+    agent_closes = Agent(says("Done: all.\nCREW: DONE handed over"))
+    assert step(auto, agent_closes) == "done"
     assert [roles.title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
-    assert [flag(line, "--model") for line in agent.calls] == ["sonnet", "sonnet"]
+    assert roles.title_of(agent_closes.calls[0][2]) == "Hand-over"
+    assert (
+        flag(agent_closes.calls[0], "--model") == "haiku" and "git log" in agent_closes.calls[0][2]
+    )
+    assert "Done: all." in document(auto, "handover.md")
 
 
 def test_a_feature_waits_at_the_brief_and_the_owner_can_change_the_team(auto: Workspace) -> None:
@@ -414,3 +420,65 @@ def test_a_change_to_business_logic_alone_never_gets_a_designer(ws: Workspace) -
 def test_every_role_that_changes_files_is_told_how_to_look_at_a_page() -> None:
     for card in roles.ROLES.values():
         assert not card.writes or "keel shot" in card.brief, card.id
+
+
+# -- sending work back ---------------------------------------------------------------------------------------------
+
+
+def back(what: str) -> str:
+    return says(f"Not yet.\nCREW: BACK {what}")
+
+
+def titles(agent: Agent) -> list[str]:
+    return [roles.title_of(line[2]) for line in agent.calls]
+
+
+def test_a_reviewer_sends_work_back_twice_then_the_owner_decides(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick", step=1)
+    qa, worker = Agent(back("1. add the year")), Agent(says("CREW: DONE added"))
+    for _ in range(2):
+        assert step(ws, qa) == "next" and step(ws, worker) == "next"
+    assert step(ws, qa) == "approval"
+    assert "still wants changes after 2 rounds" in entry(ws)["question"]
+    assert titles(qa) == ["QA"] * 3 and titles(worker) == ["Worker"] * 2
+    assert "QA sent this back" in worker.calls[0][2] and "add the year" in worker.calls[0][2]
+    assert "check each point again" in qa.calls[1][2]
+    assert "sent back to the worker" in crew.history(ws.root, "one")
+
+    assert crew.answer(ws, "one", "only the footer")  # one more round, in the owner's words
+    assert step(ws, worker) == "next" and "only the footer" in worker.calls[-1][2]
+    assert step(ws, qa) == "approval"
+    assert crew.approve(ws, "one", "asis")
+    assert entry(ws)["status"] == "done" and ws.get_item("todos", "one").state == "testing"
+
+
+def test_only_a_reviewer_may_send_work_back(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    assert step(ws, Agent(back("redo it"))) == "retry"
+    assert "only a reviewer" in entry(ws)["question"]
+
+
+def test_every_turn_is_recorded_with_its_model_time_cost_and_tokens(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    printed = json.dumps(
+        {
+            "type": "result",
+            "result": "CREW: DONE ok",
+            "total_cost_usd": 0.5,
+            "session_id": "s",
+            "usage": {"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 7},
+        }
+    )
+    step(ws, Agent(printed))
+    [row] = crew.turns(ws.root, "one")
+    assert (row["role"], row["model"], row["outcome"]) == ("worker", "sonnet", "done")
+    assert (row["cost"], row["tokens_in"], row["tokens_out"]) == (0.5, 100, 7)
+
+
+def test_the_owner_is_told_when_a_job_is_ready(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick", step=1)
+    heard: list[str] = []
+    crew.run_round(
+        ws, crew.Config(), Agent(says("CREW: DONE ok")), lambda _t, m: heard.append(m), "alpha"
+    )
+    assert len(heard) == 1 and "Ready for you to check" in heard[0]
