@@ -1570,11 +1570,16 @@ def _cmd_connect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _shareable(briefing: dict[str, Any]) -> dict[str, Any]:
+    """A briefing to send or print for others: the owner's memory stays out."""
+    return {k: v for k, v in briefing.items() if k != "memory"}
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     box = Toolbox(workspace, client="cli")
     if args.briefing:
-        markdown = "```\n" + "\n".join(_briefing_lines(box.call("briefing"))) + "\n```"
+        markdown = "```\n" + "\n".join(_briefing_lines(_shareable(box.call("briefing")))) + "\n```"
         title = args.title or "Briefing"
     elif args.file:
         markdown = Path(args.file).read_text(encoding="utf-8")
@@ -1595,7 +1600,7 @@ def _cmd_send(args: argparse.Namespace) -> int:
     workspace = _resolve_workspace(args.workspace)
     box = Toolbox(workspace, client="cli")
     if args.briefing:
-        text = "\n".join(_briefing_lines(box.call("briefing")))
+        text = "\n".join(_briefing_lines(_shareable(box.call("briefing"))))
     elif args.stdin:
         text = sys.stdin.read()
     elif args.text:
@@ -2183,6 +2188,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
         args, lambda: _resolve_workspace(args.workspace), datetime.date.today().isoformat()
     ),
     "crew": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
+    "ask": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
     "guard": lambda args: guard_cli.run(args, lambda: _workspace_folder(args.workspace)),
     "save": lambda args: private_cli.run_save(args, lambda: _resolve_workspace(args.workspace)),
     "sync": lambda args: private_cli.run_sync(args, lambda: _resolve_workspace(args.workspace)),

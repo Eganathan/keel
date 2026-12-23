@@ -12,10 +12,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from keel import smriti
+
 # Lower is kept longer. The header and in-flight work are never left out.
 PRIORITIES: dict[str, int] = {
     "header": 0,
     "in-flight": 1,
+    "memory": 2,  # Smriti: what the owner wants kept in mind
     "attention": 2,  # onboarding, housekeeping, health
     "open": 3,
     "projects": 4,
@@ -230,6 +233,8 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 ],
             )
         )
+    if (memory := data.get("memory")) and (found := smriti.lines(memory)):
+        blocks.append(_Block([""], [_Line(t, PRIORITIES["memory"]) for t in found]))
     return blocks
 
 

@@ -25,7 +25,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import actions, feedback, logbook, modes, registries, runs, switches, toolsearch
+from keel import actions, feedback, logbook, modes, registries, runs, smriti, switches, toolsearch
 from keel.batch import BATCHABLE, Undo, run_batch
 from keel.briefing import briefing
 from keel.connectors import (
@@ -652,6 +652,8 @@ class Toolbox:
             project = project_of_folder(self.workspace, Path(os.getcwd()))
             inferred = project is not None
         result = briefing(self.workspace, project, inferred=inferred)
+        if self.client != "ui" and (memory := smriti.memory(project)):
+            result["memory"] = memory
         if self.client != "ui":  # opening a page must not run scripts; an agent's session start may
             sections = actions.session_sections(self.workspace.root, client=self.client or "hook")
             if sections:

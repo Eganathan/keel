@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import guard, lifecycle
+from keel import guard, lifecycle, smriti
 from keel.errors import KeelError
 from keel.model import Item
 from keel.projects import item_folder, project_paths
@@ -235,6 +235,9 @@ def prompt(workspace: Workspace, item: Item, entry: dict[str, Any]) -> str:
             return f"The owner answered: {entry.get('answer', '')}\n\nCarry on. {RULES}"
         return f"The last attempt did not finish: {entry.get('question', '')}\n\nCarry on. {RULES}"
     parts = [RULES, f"Task: {item.title}", item.description]
+    project = str(item.fields.get("project") or "") or None
+    if (memory := smriti.memory(project)) and "error" not in memory:
+        parts.append("\n".join(smriti.lines(memory)))
     if notes := str(item.fields.get("notes") or ""):
         parts.append(f"Notes so far:\n{notes}")
     if past := learned(workspace.root, str(item.fields.get("project") or "")):

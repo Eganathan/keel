@@ -361,6 +361,34 @@ keel doctor --undo     # put back what the last --fix changed
 
 `--fix` does two things only: it moves leftover `.tmp-` files from an interrupted write into `.keel/local/repair-backup/` (never deletes them), and adds `local/` to `.keel/.gitignore` if it is missing. It never touches an item, collection or workflow, and `--undo` reverses it. Anything else the doctor finds, it reports and leaves to you.
 
+## Hand a job to a project's agent
+
+`keel ask @project what to do` adds a todo for that project and queues it for the crew: headless Claude Code agents
+that work one todo per project, in parallel. Add `--run` to start now, or run `keel crew run`.
+
+```sh
+keel ask @website add an export button --run
+keel crew status
+keel crew answer website-add-an-export-button "CSV only"
+```
+
+A job runs only in a repository with `keel guard install` done and nothing uncommitted. The agent commits, cannot
+push, and leaves the todo in testing for you. A question reaches you on Telegram if you linked it.
+
+## Your memory in every briefing (Smriti)
+
+[Smriti](https://projects.eknath.dev/smriti/) keeps what every agent should know about you: preferences, goals,
+to-dos and notes. Connect a machine once, in `~/.smriti.env`, readable by you only:
+
+```sh
+export SMRITI=https://your-server/api/v1/smriti
+export SMRITI_KEY=your-key
+```
+
+Then `keel briefing`, the `briefing` tool, the session-start hook and crew agents include it, for any model that
+reads the briefing. It is left out of the web page, reports and sent briefings. To save or search from a model, connect
+it to Smriti's MCP server (`.../api/v1/smriti/mcp`).
+
 ## Commands
 
 | Command | What it does |

@@ -151,3 +151,16 @@ def test_a_task_sent_back_from_testing_runs_again_and_a_claimed_one_is_left(ws: 
     assert [i.id for i in crew.pick(ws, 3)[0]] == ["one"]
     results = crew.run_round(ws, crew.Config(), agent, quiet)
     assert results == {"one": "done"}
+
+
+def test_ask_queues_a_job_for_one_project(
+    ws: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    where = ["-w", str(ws.root.parent)]
+    for _ in range(2):
+        assert main(["ask", "@beta", "Add", "an", "export", "button", *where]) == 0
+    item = Workspace.open(ws.root).get_item(crew.TODOS, "beta-add-an-export-button")
+    assert item.fields["project"] == "beta" and crew.TAG in item.tags
+    assert Workspace.open(ws.root).get_item(crew.TODOS, "beta-add-an-export-button-2")
+    assert main(["ask", "@nowhere", "x", *where]) != 0
+    assert "queued for the crew" in capsys.readouterr().out

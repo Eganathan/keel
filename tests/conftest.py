@@ -35,6 +35,14 @@ def own_keel_home(
 
 
 @pytest.fixture(autouse=True)
+def no_smriti(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the owner's real memory."""
+    for name in ("SMRITI", "SMRITI_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SMRITI_ENV", os.devnull)
+
+
+@pytest.fixture(autouse=True)
 def own_claude_config(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

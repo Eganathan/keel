@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import re
 import shutil
 import sys
 import time
@@ -17,7 +18,9 @@ from typing import Any
 from keel import crew, notify
 from keel.errors import KeelError
 from keel.projectkey import user_dir
+from keel.projects import check_project
 from keel.store import Workspace
+from keel.tools import Toolbox
 
 PAUSE = 20  # seconds between looks for an answer while watching
 
@@ -30,6 +33,16 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         "(guard installed, nothing uncommitted), commits locally, never pushes, and goes to testing. Settings: "
         "the workspace's crew/config.json.",
     )
+    ask = commands.add_parser(
+        "ask",
+        parents=parents,
+        help="hand one project's agent a job: keel ask @project what to do",
+        description="Adds a todo for the project and queues it for the crew. The agent is briefed with the job, "
+        "your Smriti memory and what you decided before. --run works the queue now.",
+    )
+    ask.add_argument("project", help="@name of a project in this workspace")
+    ask.add_argument("job", nargs="+")
+    ask.add_argument("--run", action="store_true", help="run the crew now")
     sub = top.add_subparsers(dest="crew_command", required=True)
     add = sub.add_parser("add", parents=parents, help="put todos in the crew's queue")
     add.add_argument("ids", nargs="+")
@@ -120,8 +133,40 @@ def _only_one(root: Path) -> Any:
         lock.unlink(missing_ok=True)
 
 
+def _ask(ws: Workspace, name: str, job: str) -> str:
+    """One todo for the project, queued for the crew; its id."""
+    project = name.removeprefix("@")
+    check_project(ws, project)
+    words = re.sub(r"[^a-z0-9]+", "-", job.lower()).strip("-")[:40].rstrip("-") or "job"
+    task = f"{project}-{words}"
+    taken = {item.id for item in ws.list_items(crew.TODOS)}
+    number = 2
+    while task in taken:
+        task, number = f"{project}-{words}-{number}", number + 1
+    title = job if len(job) <= 80 else job[:79] + "…"
+    Toolbox(ws, client="cli").call(
+        "add_item",
+        {
+            "collection": crew.TODOS,
+            "id": task,
+            "title": title,
+            "description": job,
+            "fields": {"project": project},
+            "tags": [crew.TAG],
+        },
+    )
+    return task
+
+
 def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     ws = workspace()
+    if args.command == "ask":
+        task = _ask(ws, args.project, " ".join(args.job))
+        print(f"{task}: queued for the crew.")
+        if not args.run:
+            print("Start it with `keel crew run`.")
+            return 0
+        args.crew_command, args.watch = "run", False
     which = args.crew_command
     if which in {"add", "remove"}:
         return _tag(ws, args.ids, which == "add")
