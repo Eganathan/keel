@@ -35,7 +35,7 @@ async function api(path, body) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  if (body !== undefined && path !== "/api/call") healthStale = true; // a change outside the tools
+  if (body !== undefined && path !== "/api/call" && path !== "/api/render") healthStale = true; // a change outside the tools
   else if (body !== undefined && !READS.has(body.tool)) healthStale = true;
   const page = isPageRead(path, body);
   if (page) options.signal = reading.signal;
@@ -53,6 +53,8 @@ async function api(path, body) {
   return data;
 }
 const call = (tool, args = {}) => api("/api/call", { tool, arguments: args }).then((r) => r.result);
+// What a list shows of a description: its first line of text, without Markdown marks.
+const gist = (text) => ((text || "").split("\n").find((l) => l.trim() && !/^\s*#/.test(l)) || "").replace(/^\s*([-*+>]|\d+[.)])\s+/, "").replace(/\*\*|`/g, "");
 
 // -- shell ---------------------------------------------------------------------------------------------------
 
@@ -226,7 +228,7 @@ async function projectPanel(id) {
     ["tracked", row ? UI.pill(row.state, row.state === "tracked" ? "ok" : "") : ""],
   ]);
   const docList = docs.length
-    ? `<ul class="links">${docs.map((d) => `<li><a href="${L("c/")}docs/${esc(d.id)}">${esc(d.title)}</a><div class="muted">${esc(d.description)}</div></li>`).join("")}</ul>`
+    ? `<ul class="links">${docs.map((d) => `<li><a href="${L("c/")}docs/${esc(d.id)}">${esc(d.title)}</a><div class="muted desc">${esc(gist(d.description))}</div></li>`).join("")}</ul>`
     : UI.empty("No docs for this project yet. Ask your agent to onboard it, or add one in Docs.");
   return UI.card({ html: details }) + UI.section("Docs") + docList;
 }
@@ -286,17 +288,17 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
 const slugify = (text) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
 function itemRow(item) {
-  return { class: "link", "data-id": item.id, cells: [esc(item.title), stateBadge(item), `<span class="muted desc">${esc(item.description)}</span>`] };
+  return { class: "link", "data-id": item.id, cells: [esc(item.title), stateBadge(item), `<span class="muted desc">${esc(gist(item.description))}</span>`] };
 }
 
 function renderItems(meta, items, box, flow, select = null) {
   const open = (el) => (el.onclick = () => (location.hash = `${L("c/")}${meta.id}/${el.dataset.id}`));
   if (!items.length) { box.innerHTML = UI.empty("Nothing here."); return; }
   if (meta.view === "cards") {
-    box.innerHTML = `<div class="cards">${items.map((i) => UI.card({ link: true, "data-id": i.id, html: `<strong>${esc(i.title)}</strong> ${stateBadge(i)}<p class="muted">${esc(i.description)}</p>` })).join("")}</div>`;
+    box.innerHTML = `<div class="cards">${items.map((i) => UI.card({ link: true, "data-id": i.id, html: `<strong>${esc(i.title)}</strong> ${stateBadge(i)}<p class="muted desc">${esc(gist(i.description))}</p>` })).join("")}</div>`;
     box.querySelectorAll("[data-id]").forEach(open);
   } else if (meta.view === "links") {
-    box.innerHTML = `<ul class="links">${items.map((i) => { const u = safeUrl(i.url); return `<li><a href="${L("c/")}${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a>${u ? ` <a class="muted" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : ""}<div class="muted">${esc(i.description)}</div></li>`; }).join("")}</ul>`;
+    box.innerHTML = `<ul class="links">${items.map((i) => { const u = safeUrl(i.url); return `<li><a href="${L("c/")}${esc(meta.id)}/${esc(i.id)}">${esc(i.title)}</a>${u ? ` <a class="muted" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : ""}<div class="muted desc">${esc(gist(i.description))}</div></li>`; }).join("")}</ul>`;
   } else if (meta.view === "tree") {
     const kids = (parent) => items.filter((i) => (i.parent || null) === parent);
     const ids = new Set(items.map((i) => i.id));
@@ -455,10 +457,14 @@ async function pageItem(collection, id) {
     ["tags", item.tags && item.tags.length && item.tags.map((t) => UI.pill(t)).join(" ")],
     ...fields,
   ];
+  // drawn as Markdown: headings and lists stay readable, and nothing in it becomes HTML of its own
+  const plain = () => ({ html: `<p style="white-space: pre-line">${esc(item.description)}</p>` }); // a server still on older code
+  const about = item.description ? (await api("/api/render", { markdown: item.description }).catch(plain)).html : "";
   main.innerHTML = UI.back(`${L("c/")}${collection}`, meta ? meta.title : collection)
-    + UI.header({ title: item.title, lead: item.description, badgeHtml: stateBadge(item),
+    + UI.header({ title: item.title, badgeHtml: stateBadge(item),
         actionsHtml: UI.button("Edit", { href: `${L("edit/")}${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
     + (targets.length ? `<div class="row moves"><span class="muted">Move to</span>${targets.map((t) => UI.button(stateTitle(flow, t), { "data-move": t })).join("")}</div>` : "")
+    + (about ? UI.card({ html: `<div class="doc about">${about}</div>` }) : "")
     + UI.card({ html: UI.kv(details) })
     + `<div id="doc"></div>`
     + (hasNotes ? UI.section("Notes") + UI.card({ html: ((item.fields || {}).notes ? `<pre class="notes">${esc(item.fields.notes)}</pre>` : '<p class="muted">No notes yet. A note records what was tried or what to do next, so the next session resumes from it.</p>')
@@ -1308,7 +1314,7 @@ async function pageReports() {
 async function pageSearch(query) {
   const result = await call("search", { query, limit: 20 });
   main.innerHTML = UI.header({ title: "Search", lead: `${result.count} result(s) for “${query}”` })
-    + (result.hits.length ? `<ul class="links">${result.hits.map((h) => `<li><a href="${L("c/")}${esc(h.collection)}/${esc(h.id)}">${esc(h.title)}</a> ${UI.pill(h.collection)}<div class="muted">${esc(h.description)}</div></li>`).join("")}</ul>` : UI.empty("Nothing matched. Try fewer or different words."));
+    + (result.hits.length ? `<ul class="links">${result.hits.map((h) => `<li><a href="${L("c/")}${esc(h.collection)}/${esc(h.id)}">${esc(h.title)}</a> ${UI.pill(h.collection)}<div class="muted desc">${esc(gist(h.description))}</div></li>`).join("")}</ul>` : UI.empty("Nothing matched. Try fewer or different words."));
 }
 
 // -- setup wizard --------------------------------------------------------------------------------------------

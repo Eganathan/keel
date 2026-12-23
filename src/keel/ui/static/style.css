@@ -277,3 +277,11 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .crew-doc > summary { cursor: pointer; font-weight: 600; }
 .crew-actions { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 4px; border-top: 1px solid var(--line); }
 .crew-actions textarea { width: 100%; box-sizing: border-box; min-height: 44px; margin: 6px 0; font: inherit; }
+
+/* an item's description, read as a short document */
+.about { max-width: 760px; font-size: 14px; line-height: 1.65; }
+.about h2, .about h3 { font: 650 15px var(--sans); text-transform: none; letter-spacing: 0; color: var(--ink); margin: 16px 0 6px; }
+.about h2::after { display: none; }
+.about > :first-child { margin-top: 0; }
+.about > :last-child { margin-bottom: 0; }
+.moves { margin-top: 10px; }

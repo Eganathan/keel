@@ -1234,3 +1234,13 @@ def test_a_kept_connection_that_is_dropped_is_not_an_error(
     raw.close()
     time.sleep(0.3)
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_description_is_drawn_as_markdown_and_never_as_html(live: Client) -> None:
+    text = "## Why\n\n- one\n- two\n\n<img src=x> [bad](javascript:alert(1))"
+    status, drawn = live.post("/api/render", {"markdown": text})
+    assert status == 200
+    assert "<h2>Why</h2>" in drawn["html"] and "<li>two</li>" in drawn["html"]
+    assert "<img" not in drawn["html"] and "href" not in drawn["html"]
+    assert live.post("/api/render", {"markdown": 5})[0] == 400
+    assert live.post("/api/render", {"markdown": "x"}, api_header=False)[0] == 403

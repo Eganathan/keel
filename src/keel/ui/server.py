@@ -449,6 +449,14 @@ def api_doc(state: State, query: dict[str, list[str]], _b: Any) -> dict[str, Any
     return {"markdown": text, "html": to_html(text)}
 
 
+def api_render(_state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
+    """Markdown as the page shows it (an item's description). Nothing is read or written."""
+    text = body.get("markdown")
+    if not isinstance(text, str) or len(text) > MAX_DOC:
+        raise ApiError(400, "markdown must be text of at most 500 KB")
+    return {"html": to_html(text)}
+
+
 def api_doc_save(state: State, _q: dict[str, list[str]], body: Any) -> dict[str, Any]:
     workspace = state.workspace()
     target = _doc_file(workspace, str(body.get("collection", "")), str(body.get("id", "")))
@@ -854,6 +862,7 @@ POST_ROUTES = {
     "/api/call": api_call,
     "/api/item/delete": api_delete,
     "/api/doc/save": api_doc_save,
+    "/api/render": api_render,
     "/api/import": api_import,
     "/api/connectors/save": api_connector_save,
     "/api/pins/order": api_pins_order,
