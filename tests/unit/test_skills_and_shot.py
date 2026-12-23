@@ -30,6 +30,10 @@ def test_a_skill_is_saved_once_and_changes_only_when_accepted(
     assert not skills.accept(tmp_path, "testing")
 
 
+def test_a_sites_llms_file_is_named_after_the_site() -> None:
+    assert skills.name_of("https://design.example.com/llms.txt") == "design"
+
+
 @pytest.mark.parametrize(
     "url", ["http://example.com/skills/a/skill.md", "file:///etc/passwd", "https://example.com/"]
 )

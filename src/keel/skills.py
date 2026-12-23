@@ -25,6 +25,8 @@ def name_of(url: str) -> str:
     if parts and parts[-1].lower() == "skill.md":
         parts = parts[:-1]
     name = Path(parts[-1]).stem.lower() if parts else ""
+    if name == "llms":  # every site calls its file that, so the site is the name
+        name = (urlparse(url).hostname or "").split(".")[0]
     if not _NAME.fullmatch(name):
         raise ValidationError("a skill address ends in <name>/skill.md or <name>.md")
     return name
