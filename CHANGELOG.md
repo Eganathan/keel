@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- The crew's worker is told to use `keel shot` to look at a page, as QA and the designer are.
 - A finished crew job that you send back no longer drops off the Crew list.
 - A crew job's page lists its commits, whether they are pushed and what to do next, and has Accept for finished work.
 - The Crew job page does less on each refresh, never shows a message twice and fetches each screenshot once.

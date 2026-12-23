@@ -90,7 +90,9 @@ ROLES = {
             card(
                 "Build what was asked, and what the approved documents say.",
                 "read the project's AGENTS.md and the code around the change; follow its patterns and reuse its "
-                "components; write the tests with the change; run the checks; commit small steps.",
+                "components; write the tests with the change; run the checks; commit small steps. To see a page, "
+                "`keel shot <localhost address or file> --name <what>`, then read the picture; a browser started "
+                "any other way is refused.",
                 "what you changed, how you know it works, and anything left undone.",
                 "widen the scope, add a dependency the design did not name, push, or make a branch.",
                 "everything is committed and the project's check passes.",

@@ -409,3 +409,8 @@ def test_a_change_to_business_logic_alone_never_gets_a_designer(ws: Workspace) -
     agent = Agent(says("CREW: DONE ok"))
     assert step(ws, agent) == "done"
     assert [roles.title_of(line[2]) for line in agent.calls] == ["QA"]
+
+
+def test_every_role_that_changes_files_is_told_how_to_look_at_a_page() -> None:
+    for card in roles.ROLES.values():
+        assert not card.writes or "keel shot" in card.brief, card.id
