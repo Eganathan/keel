@@ -4,6 +4,10 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+(nothing yet)
+
+## [0.1.0a8] - 2026-12-23
+
 - **Smriti in the briefing**: on a machine connected to [Smriti](https://projects.eknath.dev/smriti/) (`SMRITI` and `SMRITI_KEY` in the environment or in `~/.smriti.env`), `keel briefing`, the MCP `briefing` tool, the session-start hook and every crew agent get your preferences, goals, to-dos and notes. Never from the workspace, never in the web page, a report or a sent briefing.
 - **`keel ask @project what to do`**: queues a todo for that project's agent (`--run` starts it now).
 - **`keel usage`**: counts Claude Code's own transcripts for the workspace folder into `usage/`, by month: tokens, tool failures, compactions, files read again, interruptions, questions and guard refusals, per project. Numbers and names only, never message text. `keel usage report` says what stands out; a finished month is announced for review at session start when `keel usage collect` runs from a SessionStart hook.

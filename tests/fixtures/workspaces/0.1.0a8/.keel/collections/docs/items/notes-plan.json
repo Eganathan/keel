@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "notes-plan",
+  "collection": "docs",
+  "title": "Plan",
+  "description": "Document: Plan",
+  "path": "notes/plan.md",
+  "fields": {
+    "project": "app"
+  }
+}
