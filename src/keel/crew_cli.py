@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew, notify
+from keel import crew, crew_log, notify
 from keel.errors import KeelError
 from keel.projectkey import user_dir
 from keel.projects import check_project
@@ -23,6 +23,11 @@ from keel.store import Workspace
 from keel.tools import Toolbox
 
 PAUSE = 20  # seconds between looks for an answer while watching
+
+
+FLOW_HELP = (
+    "quick: worker then QA. full: planner, manager, worker, QA, designer, with your approval first"
+)
 
 
 def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
@@ -43,9 +48,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     ask.add_argument("project", help="@name of a project in this workspace")
     ask.add_argument("job", nargs="+")
     ask.add_argument("--run", action="store_true", help="run the crew now")
+    ask.add_argument("--flow", choices=["quick", "full"], help=FLOW_HELP)
     sub = top.add_subparsers(dest="crew_command", required=True)
     add = sub.add_parser("add", parents=parents, help="put todos in the crew's queue")
     add.add_argument("ids", nargs="+")
+    add.add_argument("--flow", choices=["quick", "full"], help=FLOW_HELP)
     remove = sub.add_parser("remove", parents=parents, help="take todos out of the queue")
     remove.add_argument("ids", nargs="+")
     run = sub.add_parser(
@@ -54,10 +61,13 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     run.add_argument(
         "--watch", action="store_true", help="stay on, taking answers and new tasks (Ctrl-C ends)"
     )
+    run.add_argument("--project", dest="project_only", help="work only this project's tasks")
     sub.add_parser("status", parents=parents, help="what is queued, held or waiting for you")
     reply = sub.add_parser("answer", parents=parents, help="answer a waiting task")
     reply.add_argument("id")
     reply.add_argument("text", nargs="+")
+    approve = sub.add_parser("approve", parents=parents, help="approve a role's document")
+    approve.add_argument("id")
 
 
 def _key(task: str) -> str:
@@ -105,6 +115,8 @@ def _status(workspace: Workspace, cfg: crew.Config) -> int:
     for task, why in held.items():
         if why == "waiting":
             print(f"WAITING  {task}: {state[task].get('question', '')}")
+        elif why == "approval":
+            print(f"APPROVE  {task}: {state[task].get('question', '')} (keel crew approve {task})")
         else:
             print(f"held     {task}: {why}")
     done = [t for t, e in state.items() if e.get("status") == "done"]
@@ -133,7 +145,7 @@ def _only_one(root: Path) -> Any:
         lock.unlink(missing_ok=True)
 
 
-def _ask(ws: Workspace, name: str, job: str) -> str:
+def add_task(ws: Workspace, name: str, job: str, flow: str = "", client: str = "cli") -> str:
     """One todo for the project, queued for the crew; its id."""
     project = name.removeprefix("@")
     check_project(ws, project)
@@ -144,7 +156,7 @@ def _ask(ws: Workspace, name: str, job: str) -> str:
     while task in taken:
         task, number = f"{project}-{words}-{number}", number + 1
     title = job if len(job) <= 80 else job[:79] + "…"
-    Toolbox(ws, client="cli").call(
+    Toolbox(ws, client=client).call(
         "add_item",
         {
             "collection": crew.TODOS,
@@ -155,24 +167,48 @@ def _ask(ws: Workspace, name: str, job: str) -> str:
             "tags": [crew.TAG],
         },
     )
+    if flow:
+        crew.remember(ws.root, task, flow=flow)
+    crew_log.add(ws.root, task, "you", job)
     return task
+
+
+def _phone_may_answer(ws: Workspace, args: argparse.Namespace) -> bool:
+    """A runner the page started stays while a question of its project may be answered from the phone."""
+    if notify.load_config(user_dir()) is None or time.monotonic() > args.until:
+        return False
+    for task, entry in crew.load_state(ws.root).items():
+        if entry.get("status") in {"waiting", "approval"}:
+            with contextlib.suppress(KeelError):
+                if ws.get_item(crew.TODOS, task).fields.get("project") == args.project_only:
+                    return True
+    return False
 
 
 def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     ws = workspace()
     if args.command == "ask":
-        task = _ask(ws, args.project, " ".join(args.job))
+        task = add_task(ws, args.project, " ".join(args.job), args.flow or "")
         print(f"{task}: queued for the crew.")
         if not args.run:
             print("Start it with `keel crew run`.")
             return 0
-        args.crew_command, args.watch = "run", False
+        args.crew_command, args.watch, args.project_only = "run", False, None
     which = args.crew_command
     if which in {"add", "remove"}:
+        if which == "add" and args.flow:
+            for task in args.ids:
+                crew.remember(ws.root, task, flow=args.flow, step=0, session="", status="")
         return _tag(ws, args.ids, which == "add")
     cfg = crew.load_config(ws.root)
     if which == "status":
         return _status(ws, cfg)
+    if which == "approve":
+        if not crew.approve(ws, args.id):
+            print(f"keel crew: {args.id} is not waiting for approval.", file=sys.stderr)
+            return 1
+        print(f"{args.id}: approved; the next `keel crew run` carries on.")
+        return 0
     if which == "answer":
         if not crew.answer(ws, args.id, " ".join(args.text)):
             print(f"keel crew: {args.id} is not waiting for an answer.", file=sys.stderr)
@@ -182,16 +218,19 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     if not shutil.which("claude"):
         raise KeelError("the `claude` command is not on the path")
     tell, replies = _telegram()
-    with _only_one(ws.root):
+    args.until = time.monotonic() + 12 * 3600
+    # a runner for one project needs no lock of its own: each turn locks its project
+    alone = contextlib.nullcontext() if args.project_only else _only_one(ws.root)
+    with alone:
         while True:
             state = crew.load_state(ws.root)
             waiting = [t for t, e in state.items() if e.get("status") == "waiting"]
             for task, text in replies(waiting).items():
-                crew.answer(ws, task, text)
-            results = crew.run_round(ws, cfg, crew.run_claude, tell)
+                crew.reply(ws, task, text)
+            results = crew.run_round(ws, cfg, crew.run_claude, tell, project=args.project_only)
             for task, status in results.items():
                 print(f"{task}: {status}", flush=True)
             if all(status.startswith("not started") for status in results.values()):
-                if not args.watch:
+                if not args.watch and not (args.project_only and _phone_may_answer(ws, args)):
                     return _status(ws, cfg)
                 time.sleep(PAUSE)

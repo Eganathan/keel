@@ -47,6 +47,7 @@ from keel.connectors import (
 from keel.discover import discover, overview, track_folder, untrack
 from keel.doctor import diagnose
 from keel.errors import ConflictError, KeelError, NotFoundError
+from keel.gitinfo import is_repository, run_git, warm
 from keel.importers import (
     bookmark_warnings,
     bookmarks_items,
@@ -63,7 +64,7 @@ from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
-from keel.ui import actions_api, extensions_api, home_api, modes_api
+from keel.ui import actions_api, crew_api, extensions_api, home_api, modes_api
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
@@ -241,10 +242,25 @@ def api_projects(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, A
     """Every project and found folder, with what is in flight and open in each."""
     ws = state.workspace()
     counts = project_counts(ws)
+    found = overview(ws)
+    base = project_dir(ws)
+    latest = ("log", "-1", "--format=%ct")
+    folders = {str(row["id"]): base / str(row["path"]) for row in found if row["path"]}
+    folders = {pid: folder for pid, folder in folders.items() if is_repository(folder)}
+    warm((folder, latest) for folder in folders.values())
     rows = []
-    for row in overview(ws):
+    for row in found:
         known = counts.get(str(row["id"]), {})
-        rows.append({**row, "in_flight": known.get("in_flight", 0), "open": known.get("open", 0)})
+        folder = folders.get(str(row["id"]))
+        when = run_git(folder, *latest) if folder else None
+        rows.append(
+            {
+                **row,
+                "in_flight": known.get("in_flight", 0),
+                "open": known.get("open", 0),
+                "last_commit": int(when or 0),
+            }
+        )
     return {
         "root": ws.projects_root,
         "auto": ws.projects_auto,
@@ -864,6 +880,8 @@ GET_ROUTES.update(extensions_api.GET)
 POST_ROUTES.update(extensions_api.POST)
 GET_ROUTES.update(home_api.GET)
 POST_ROUTES.update(home_api.POST)
+GET_ROUTES.update(crew_api.GET)
+POST_ROUTES.update(crew_api.POST)
 
 
 NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>
@@ -888,6 +906,12 @@ class Handler(BaseHTTPRequestHandler):
     def state(self) -> State:
         return self.server.state  # type: ignore[attr-defined, no-any-return]
 
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except ConnectionResetError:  # the browser dropped a connection it had kept open
+            self.close_connection = True
+
     def log_message(self, *_: object) -> None:  # quiet: the terminal belongs to the user
         pass
 
@@ -895,6 +919,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(
         self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None = None
+    ) -> None:
+        try:
+            self._write(status, body, content_type, extra)
+        except (BrokenPipeError, ConnectionResetError):  # the page moved on and hung up
+            self.close_connection = True
+
+    def _write(
+        self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)

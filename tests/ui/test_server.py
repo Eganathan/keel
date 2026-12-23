@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
+import struct
 import sys
 import threading
 import time
@@ -13,12 +15,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.gitkit import git_identity, make_repo
 from tests.helpers import FakeOS
 
 from keel import secrets
 from keel.presets import install_tracker
 from keel.store import Workspace
+from keel.ui import server as ui_server
 from keel.ui.server import build_server
+
+__all__ = ["git_identity"]
 
 
 @dataclass
@@ -1183,3 +1189,48 @@ def test_the_page_switches_a_skill(live: Client, project: Path) -> None:
     assert live.post("/api/skills/switch", {"name": "release", "on": False})[0] == 200
     assert live.get("/api/actions")[1]["skills"][0]["off_by_person"] is True
     assert live.post("/api/skills/switch", {"name": "nope", "on": False})[0] == 404
+
+
+def test_projects_say_when_they_were_last_committed_to(
+    live: Client, project: Path, git_identity: None
+) -> None:
+    make_repo(project / "projects" / "active")
+    (project / "projects" / "plain").mkdir(parents=True)
+    live.post("/api/projects/track", {"paths": ["projects/active", "projects/plain"]})
+    rows = {r["id"]: r for r in live.get("/api/projects")[1]["projects"]}
+    assert rows["active"]["last_commit"] > 0 and rows["plain"]["last_commit"] == 0
+
+
+def test_a_browser_that_hangs_up_early_is_not_an_error(
+    live: Client, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def slow(*_: Any) -> dict[str, Any]:
+        time.sleep(0.2)
+        return {"filler": "x" * 2_000_000}
+
+    monkeypatch.setitem(ui_server.GET_ROUTES, "/api/reports", slow)
+    with socket.create_connection(("127.0.0.1", live.port)) as raw:
+        raw.sendall(
+            f"GET /api/reports HTTP/1.1\r\nHost: 127.0.0.1:{live.port}\r\n"
+            f"Cookie: {live.cookie}\r\nX-Keel: 1\r\n\r\n".encode()
+        )
+        # close with a reset, as a cancelled request does
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    time.sleep(0.8)
+    assert "Traceback" not in capsys.readouterr().err
+    assert live.get("/api/reports")[0] == 200
+
+
+def test_a_kept_connection_that_is_dropped_is_not_an_error(
+    live: Client, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = socket.create_connection(("127.0.0.1", live.port))
+    raw.sendall(
+        f"GET /api/reports HTTP/1.1\r\nHost: 127.0.0.1:{live.port}\r\n"
+        f"Cookie: {live.cookie}\r\nX-Keel: 1\r\n\r\n".encode()
+    )
+    assert raw.recv(65536).startswith(b"HTTP/1.1 200")
+    raw.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    raw.close()
+    time.sleep(0.3)
+    assert "Traceback" not in capsys.readouterr().err

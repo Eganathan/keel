@@ -4,6 +4,11 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **The crew works as a team.** A task can follow a flow: planner, project manager, worker, QA, designer and QA again, waiting for your approval of the design and of the plan, or just worker then QA for a small fix. Role cards can be replaced in `crew/roles/`, and `rules` in `crew/config.json` hands every agent your way of working.
+- **Crew page** in `keel ui`: type a job, watch each step as it happens, answer, approve, ask for more, or stop it. `keel crew approve`, `--flow` on `keel ask` and `keel crew add`, and `--project` on `keel crew run` do the same from a terminal.
+- **`keel compact`** moves old finished items to `archive/` with a monthly summary in `history/`; a dry run without `--apply`, and `--restore` brings one back.
+- The sidebar shows the five latest projects and folds the rest and the settings; the pages are more compact.
+- **The web page is much faster** on a workspace with many projects: git is asked once until a repository changes, and several questions at a time, so `keel briefing` and the Home and Setup pages take a fraction of the time. Clicking another section no longer waits for the one still loading.
 - **Setup shows whether the MCP server is approved**: the MCP step of `keel setup`, `setup_status` and the Setup page is no longer done just because `.mcp.json` is written. It stays pending until Claude Code has approved the server, and says when it was rejected. Until then the session-start briefing has its setup line.
 - **Fix:** with `CLAUDE_CONFIG_DIR` set, the approval and `claude mcp add` checks now read Claude Code's files from that folder.
 - **pai variables**: an `env:NAME` secret, and the Smriti settings, that are not in the environment are now read from [pai](https://github.com/Eganathan/pai)'s file (`~/.config/pai/env`, or `PAI_FILE`). Keel only looks values up; the processes it starts do not inherit them.

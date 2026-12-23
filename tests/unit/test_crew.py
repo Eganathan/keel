@@ -43,7 +43,7 @@ class Agent:
         self.answers = list(answers)
         self.calls: list[tuple[str, list[str]]] = []
 
-    def __call__(self, line: list[str], folder: Path, seconds: int) -> str:
+    def __call__(self, line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
         self.calls.append((folder.name, line))
         return self.answers[0] if len(self.answers) == 1 else self.answers.pop(0)
 
@@ -97,7 +97,7 @@ def test_a_spent_budget_is_asked_about(ws: Workspace) -> None:
 
 
 def test_done_with_uncommitted_work_is_not_done(ws: Workspace) -> None:
-    def careless(line: list[str], folder: Path, seconds: int) -> str:
+    def careless(line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
         (folder / "left.txt").write_text("x")
         return says("CREW: DONE all good")
 
@@ -115,7 +115,7 @@ def test_a_task_that_cannot_run_safely_is_held_with_the_reason(ws: Workspace) ->
 
 
 def test_a_timeout_or_an_unreadable_answer_is_a_failure(tmp_path: Path) -> None:
-    def slow(line: list[str], folder: Path, seconds: int) -> str:
+    def slow(line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
         raise subprocess.TimeoutExpired("claude", seconds)
 
     assert crew.turn(crew.Config(), [], tmp_path, slow).kind == "failed"

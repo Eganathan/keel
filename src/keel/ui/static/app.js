@@ -8,13 +8,27 @@ let info = null; // /api/state
 let scope = null; // the project the page is filtered to (from the address: #/p/<project>/...), or null
 // A link to a page inside the current scope: collections, items and forms keep the project filter
 const L = (path) => `#/${scope ? `p/${encodeURIComponent(scope)}/` : ""}${path}`;
+const LATEST = 5; // projects shown in the sidebar before "Show more"
+const foldOpen = (id) => sessionStorage.getItem(`keel-fold-${id}`) === "1";
+const fold = (id, label, html, open = false) => `<details class="fold" data-fold="${id}" ${open || foldOpen(id) ? "open" : ""}><summary>${label}</summary>${html}</details>`;
 
 // The health pill is checked on load and after something changed, not on every page switch: the check reads the
 // whole workspace, and it slowed down the page being opened.
 const READS = new Set(["doctor", "briefing", "list_items", "get_item", "search", "get_schema", "get_context", "get_history", "setup_status", "list_collections"]);
 let healthStale = true;
 
+// Each navigation takes a turn. A page still loading when the next one is asked for is dropped at its next read, so
+// nothing waits behind it and it can never draw over the newer page. The frame's own reads are always finished.
+let turn = 0;
+let reading = new AbortController(); // cancels the reads of the page being left
+const gone = () => new Promise(() => {}); // never settles: the page that asked is no longer shown
+const FRAME = ["/api/state", "/api/projects", "/api/counts", "/api/pins"];
+const isPageRead = (path, body) => body === undefined
+  ? !FRAME.some((p) => path.startsWith(p))
+  : path === "/api/call" && READS.has(body.tool) && body.tool !== "doctor";
+
 async function api(path, body) {
+  const mine = turn;
   const options = { headers: { "X-Keel": "1" }, credentials: "same-origin" };
   if (body !== undefined) {
     options.method = "POST";
@@ -23,9 +37,18 @@ async function api(path, body) {
   }
   if (body !== undefined && path !== "/api/call") healthStale = true; // a change outside the tools
   else if (body !== undefined && !READS.has(body.tool)) healthStale = true;
-  const response = await fetch(path, options);
-  const type = response.headers.get("Content-Type") || "";
-  const data = type.includes("json") ? await response.json() : { error: await response.text() };
+  const page = isPageRead(path, body);
+  if (page) options.signal = reading.signal;
+  let response, data;
+  try {
+    response = await fetch(path, options);
+    const type = response.headers.get("Content-Type") || "";
+    data = type.includes("json") ? await response.json() : { error: await response.text() };
+  } catch (error) {
+    if (error.name === "AbortError") return gone();
+    throw error;
+  }
+  if (page && mine !== turn) return gone();
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
@@ -55,7 +78,7 @@ function quickLinksNav(key) {
     : qlLink(e, "ql-top");
   const shown = pins.pinned.slice(0, QL_CAP), more = pins.pinned.slice(QL_CAP);
   return `<h4>Quick links<a class="mini" href="#/links" title="Manage quick links" aria-label="Manage quick links">⚙</a></h4>`
-    + (shown.map(entry).join("") || `<p class="muted nav-note">Nothing pinned yet. <a href="#/links">Pin something</a>.</p>`)
+    + shown.map(entry).join("")
     + (more.length ? `<div class="ql-more" hidden>${more.map(entry).join("")}</div><button type="button" class="ql-showmore" aria-expanded="false">Show ${more.length} more</button>` : "");
 }
 
@@ -75,23 +98,29 @@ function wireQuickLinks() {
 function renderNav(key) {
   const link = (href, label, extra = "", active = false) =>
     `<a href="${esc(href)}" class="${active ? "active" : ""}">${esc(label)}${extra}</a>`;
-  const count = (n) => `<span class="count">${esc(n)}</span>`;
-  const projects = (info.projects || []).filter((p) => p.state === "tracked");
+  const count = (n) => (n ? `<span class="count">${esc(n)}</span>` : "");
+  const projects = (info.projects || []).filter((p) => p.state === "tracked")
+    .sort((a, b) => (b.last_commit || 0) - (a.last_commit || 0) || a.id.localeCompare(b.id));
   const found = (info.projects || []).filter((p) => p.state === "found").length;
   const counts = info.counts || {};
-  const projectLinks = projects.map((p) => link(`#/p/${encodeURIComponent(p.id)}/home`, p.id, count(p.in_flight), scope === p.id)).join("");
+  const projectLink = (p) => link(`#/p/${encodeURIComponent(p.id)}/home`, p.id, count(p.in_flight), scope === p.id);
+  const shown = projects.filter((p, i) => i < LATEST || p.id === scope);
+  const rest = projects.filter((p) => !shown.includes(p));
+  const projectLinks = shown.map(projectLink).join("")
+    + (rest.length ? fold("projects", `Show ${rest.length} more`, rest.map(projectLink).join("")) : "");
   const collections = (info.collections || [])
     .map((c) => link(L(`c/${c.id}`), c.title, count(counts[c.id] ?? c.items), key === `c/${c.id}`))
     .join("");
   nav.innerHTML =
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
+    link(L("crew"), "Crew", "", key === "crew") +
     quickLinksNav(key) +
     `<h4>Projects<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
     (scope ? link("#/home", "All projects", "", false) : "") +
     (projectLinks || `<p class="muted nav-note">No projects tracked yet.</p>`) +
     (found ? `<a href="#" data-pick class="suggest">${found} folder${found === 1 ? "" : "s"} found</a>` : "") +
     `<h4>${scope ? esc(scope) : "Collections"}${scope ? "" : '<button type="button" class="mini" id="add-collection" title="New collection" aria-label="New collection">+</button>'}</h4>${collections}` +
-    `<h4>Keel</h4>` +
+    fold("tools", "Tools and settings",
     link("#/import", "Import", "", key === "import") +
     link("#/connectors", "Connectors", "", key === "connectors") +
     link("#/secrets", "Secrets", "", key === "secrets") +
@@ -100,7 +129,9 @@ function renderNav(key) {
     link("#/modes", "Modes", "", key === "modes") +
     link("#/reports", "Reports", "", key === "reports") +
     link("#/setup", "Setup", "", key === "setup") +
-    link("#/help", "Help", "", key === "help");
+    link("#/help", "Help", "", key === "help"),
+    ["import", "connectors", "secrets", "controls", "extensions", "modes", "reports", "setup", "help"].includes(key));
+  nav.querySelectorAll("[data-fold]").forEach((d) => (d.ontoggle = () => sessionStorage.setItem(`keel-fold-${d.dataset.fold}`, d.open ? "1" : "0")));
   const pick = guard(async () => {
     const paths = await chooseFolders();
     if (!paths) return;
@@ -226,10 +257,12 @@ async function pageHome(project) {
       lead: project ? "Everything for this project. The sidebar keeps this filter while you move around." : "What is in flight across the workspace",
       actionsHtml: project ? UI.button("Edit", { href: `#/edit/projects/${encodeURIComponent(project)}` }) + UI.button("Stop tracking", { kind: "danger-outline", id: "untrack" }) : "",
     })
-    + (await setup)
+    + `<div id="setup-slot"></div>`
     + tiles + projectTiles + (pending && !project ? pendingCard(pending) : "")
     + (sections || UI.empty(project ? "Nothing is in flight for this project yet." : "Nothing is in flight yet. Add a todo from the Todos collection."))
     + (project ? await panel : table);
+  // the checklist is slower than the rest: it takes its place when it is ready
+  setup.then((card) => { const slot = document.getElementById("setup-slot"); if (slot) slot.innerHTML = card; }).catch(() => {});
   on(main, "tr[data-project]", (tr) => (location.hash = `#/p/${encodeURIComponent(tr.dataset["project"])}/home`));
   const stop = document.getElementById("untrack");
   if (stop) stop.onclick = guard(async () => {
@@ -1479,6 +1512,10 @@ async function pageHelp(name) {
 // -- router --------------------------------------------------------------------------------------------------
 
 async function route() {
+  const mine = ++turn;
+  reading.abort();
+  reading = new AbortController();
+  main.classList.add("loading"); // shows after a moment, see the style sheet
   const hash = location.hash || "#/home";
   let parts = hash.slice(2).split("/").map(decodeURIComponent);
   const before = scope;
@@ -1488,6 +1525,7 @@ async function route() {
   try {
     if (!info) await refreshState();
     else if (info.workspace && (scope !== before || !info.counts)) await refreshScope();
+    if (mine !== turn) return;
     if (!info.workspace && parts[0] !== "help") { await pageSetup(); return; }
     const key = ["c", "new", "edit", "board"].includes(parts[0]) && parts[1] ? `c/${parts[1]}` : parts[0];
     navKey = key === "actions" ? "controls" : key;
@@ -1500,6 +1538,7 @@ async function route() {
     else if (parts[0] === "new" && parts[1] === "collection") await pageNewCollection();
     else if (parts[0] === "new") await pageForm(parts[1], null, parts[2]);
     else if (parts[0] === "edit") await pageForm(parts[1], parts[2]);
+    else if (parts[0] === "crew") await pageCrew(parts[1]);
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();
     else if (parts[0] === "secrets") await pageSecrets();
@@ -1514,8 +1553,9 @@ async function route() {
     else await pageHome(scope);
     main.focus({ preventScroll: true });
   } catch (error) {
-    main.innerHTML = UI.header({ title: "Something went wrong", lead: error.message });
+    if (mine === turn) main.innerHTML = UI.header({ title: "Something went wrong", lead: error.message });
   }
+  if (mine === turn) main.classList.remove("loading");
 }
 
 document.getElementById("search").onsubmit = (event) => {
@@ -1523,8 +1563,5 @@ document.getElementById("search").onsubmit = (event) => {
   const query = document.getElementById("search-box").value.trim();
   if (query) location.hash = `#/search/${encodeURIComponent(query)}`;
 };
-// Routes run one after another, so a slow page cannot finish after a newer one and overwrite it.
-let routing = Promise.resolve();
-const queueRoute = () => (routing = routing.then(route, route));
-window.addEventListener("hashchange", queueRoute);
-refreshState().then(queueRoute).catch((error) => (main.innerHTML = `<p>${esc(error.message)}</p>`));
+window.addEventListener("hashchange", route);
+refreshState().then(route).catch((error) => (main.innerHTML = `<p>${esc(error.message)}</p>`));

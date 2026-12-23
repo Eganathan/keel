@@ -1,0 +1,236 @@
+"""The Crew page's API. Giving a job, answering, approving and stopping are a person's acts, made in their own
+browser, and each is written to the audit log. No agent starts except by one of them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles
+from keel.errors import ConflictError, ValidationError
+from keel.gitinfo import is_repository, run_git, warm
+from keel.minimd import to_html
+from keel.model import Item
+from keel.projectkey import user_dir
+from keel.projects import check_project, item_folder, project_dir, project_paths
+from keel.store import Workspace
+from keel.tools import Audit
+
+Query = dict[str, list[str]]
+NEEDS_YOU = {
+    "approval": 0,
+    "waiting": 0,
+    "running": 1,
+    "queued": 2,
+    "held": 3,
+    "done": 4,
+    "closed": 6,
+}
+EARLIER = 10  # finished jobs still listed, newest first
+
+
+def _text(body: Any, key: str) -> str:
+    value = body.get(key) if isinstance(body, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError(f"{key} is needed")
+    return value.strip()
+
+
+def _audit(ws: Workspace, what: str, task: str) -> None:
+    Audit(ws.root / "local" / "audit.jsonl").record(what, True, crew.TODOS, task, "ui")
+
+
+def _guarded(folder: Path) -> bool:
+    where = run_git(folder, "rev-parse", "--git-path", "hooks")  # remembered: the page asks often
+    hooks = folder / (where or ".git/hooks")
+    return all(
+        (hooks / name).is_file() and guard.MARK in (hooks / name).read_text(errors="replace")
+        for name in guard.HOOKS
+    )
+
+
+def _projects(ws: Workspace) -> list[dict[str, Any]]:
+    """Projects that are git repositories, and whether an agent may work in them."""
+    base = project_dir(ws)
+    folders = {pid: base / path for pid, path in sorted(project_paths(ws).items())}
+    folders = {pid: folder for pid, folder in folders.items() if is_repository(folder)}
+    warm((folder, ("rev-parse", "--git-path", "hooks")) for folder in folders.values())
+    found = []
+    for pid, folder in folders.items():
+        ready = _guarded(folder)
+        why = "" if ready else "the guard is not installed there"
+        found.append({"id": pid, "ready": ready, "why": why})
+    return found
+
+
+def _row(
+    ws: Workspace, item: Item, state: dict[str, dict[str, Any]], held: dict[str, str]
+) -> dict[str, Any]:
+    entry = state.get(item.id, {})
+    flow = str(entry.get("flow", ""))
+    steps = [roles.ROLES[n].title if n else "Agent" for n in crew.FLOWS.get(flow, ("",))]
+    step = min(int(entry.get("step", 0)), len(steps) - 1)
+    project = str(item.fields.get("project") or "")
+    status = str(entry.get("status", ""))
+    why = ""
+    if item.state in {"done", "dropped", "archived"}:
+        status = "closed"
+    if status == "running" and not crew.busy(ws.root, project):
+        status = ""  # its runner is gone
+    if status == "done" and item.state not in crew.FINISHED:
+        status = ""  # sent back
+    elif status in crew.RUNNABLE:
+        status = "queued"
+        reason = held.get(item.id, "")
+        if reason not in {"", "next", "running"}:
+            status, why = "held", reason
+    return {
+        "id": item.id,
+        "title": item.title,
+        "project": project,
+        "flow": flow,
+        "steps": steps,
+        "step": step,
+        "role": steps[step],
+        "status": status,
+        "why": why,
+        "question": str(entry.get("question", "")),
+        "cost": float(entry.get("total_cost", 0)),
+        "state": item.state,
+    }
+
+
+def _rows(ws: Workspace) -> list[dict[str, Any]]:
+    state = crew.load_state(ws.root)
+    _, held = crew.pick(ws, len(project_paths(ws)) or 1)
+    items = [i for i in ws.list_items(crew.TODOS, skip_invalid=True) if crew.TAG in i.tags]
+    closed = [i for i in items if i.state in {"done", "dropped", "archived"}]
+    closed.sort(key=lambda i: str(i.state_since), reverse=True)
+    rows = [
+        _row(ws, i, state, held) for i in [i for i in items if i not in closed] + closed[:EARLIER]
+    ]
+    return sorted(rows, key=lambda r: (NEEDS_YOU.get(r["status"], 5), r["id"]))
+
+
+def api_crew(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    return {
+        "tasks": _rows(ws),
+        "projects": _projects(ws),
+        "budget": crew.load_config(ws.root).budget_usd,
+        "telegram": notify.load_config(user_dir()) is not None,
+    }
+
+
+def _task(ws: Workspace, task: str) -> Item:
+    crew_log.path(ws.root, task)  # refuses anything that is not an id
+    item = ws.get_item(crew.TODOS, task)
+    if crew.TAG not in item.tags:
+        raise ConflictError(f"{task} is not one of the crew's tasks")
+    return item
+
+
+def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, (query.get("id") or [""])[0])
+    since = (query.get("since") or ["0"])[0]
+    start = int(since) if since.isdigit() else 0
+    row = next((r for r in _rows(ws) if r["id"] == item.id), None)
+    log = crew_log.read(ws.root, item.id, start)
+    return {
+        "task": row or _row(ws, item, crew.load_state(ws.root), {}),
+        "log": log,
+        "total": start + len(log),
+        "documents": [
+            {"name": name, "html": to_html(text)}
+            for name, text in crew.documents(ws.root, item.id).items()
+        ],
+    }
+
+
+def _start(ws: Workspace, item: Item) -> dict[str, Any]:
+    """Start a runner for the task's project, or say why not."""
+    project = str(item.fields.get("project") or "")
+    cfg = crew.load_config(ws.root)
+    resuming = bool(crew.load_state(ws.root).get(item.id, {}).get("session"))
+    if why := crew.blocker(ws, item, resuming):
+        return {"started": False, "why": why}
+    at_work = sum(crew.busy(ws.root, pid) for pid in project_paths(ws))
+    if crew.busy(ws.root, project):
+        return {"started": False, "why": "an agent is at work there; this one follows"}
+    if at_work >= cfg.max_parallel:
+        return {
+            "started": False,
+            "why": f"{cfg.max_parallel} agents at once is the limit; start it later",
+        }
+    item_folder(ws, item)
+    return {"started": crew.start_runner(ws, project), "why": ""}
+
+
+def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    project, job = _text(body, "project"), _text(body, "prompt")
+    flow = str(body.get("flow") or "")
+    if flow not in crew.FLOWS:
+        raise ValidationError("flow is quick, full or empty")
+    check_project(ws, project)
+    task = crew_cli.add_task(ws, project, job, flow, client="ui")
+    _audit(ws, "crew_new", task)
+    return {"id": task, **_start(ws, ws.get_item(crew.TODOS, task))}
+
+
+def api_say(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    if not crew.answer(ws, item.id, _text(body, "text")):
+        raise ConflictError("it is not waiting for you; if it is working, stop it first")
+    _audit(ws, "crew_say", item.id)
+    return _start(ws, ws.get_item(crew.TODOS, item.id))
+
+
+def api_approve(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    if not crew.approve(ws, item.id):
+        raise ConflictError("there is nothing to approve")
+    _audit(ws, "crew_approve", item.id)
+    return _start(ws, item)
+
+
+def api_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    _audit(ws, "crew_run", item.id)
+    return _start(ws, item)
+
+
+def api_stop(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    task = _text(body, "id")
+    if not crew.stop(ws, task):
+        raise ConflictError(
+            "nothing this page can stop (a runner started in a terminal stops there)"
+        )
+    _audit(ws, "crew_stop", task)
+    return {"ok": True}
+
+
+def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    project = _text(body, "project")
+    check_project(ws, project)
+    folder = project_dir(ws) / project_paths(ws)[project]
+    lines = guard.install(folder, ws.root, guard_cli.keel_command())
+    _audit(ws, "crew_guard", project)
+    return {"lines": lines}
+
+
+GET = {"/api/crew": api_crew, "/api/crew/task": api_task}
+POST = {
+    "/api/crew/new": api_new,
+    "/api/crew/say": api_say,
+    "/api/crew/approve": api_approve,
+    "/api/crew/run": api_run,
+    "/api/crew/stop": api_stop,
+    "/api/crew/guard": api_guard,
+}
