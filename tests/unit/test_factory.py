@@ -191,3 +191,14 @@ def test_the_reply_after_a_stop_is_not_kept_as_a_decision(ws: Workspace) -> None
     crew.remember(ws.root, "one", status="waiting", question=crew.STOPPED)
     assert crew.answer(ws, "one", "carry on")
     assert crew.learned(ws.root, "alpha") == []
+
+
+def test_the_owners_corrections_are_kept_not_only_answers(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", status="approval", flow="full", question="design.md is ready")
+    assert crew.answer(ws, "one", "keep it on one screen")
+    ws.move_through("todos", "two", "testing")
+    crew.remember(ws.root, "two", status="done", flow="full")
+    assert crew.answer(ws, "two", "the button is too small")
+    past = "\n".join(crew.learned(ws.root, "alpha") + crew.learned(ws.root, "beta"))
+    assert "keep it on one screen" in past and "the button is too small" in past
+    assert "design.md is ready" not in past  # the role's own words are not the owner's

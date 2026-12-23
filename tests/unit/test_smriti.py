@@ -83,3 +83,14 @@ def test_a_refused_key_or_plain_http_is_said_not_raised(
     assert "could not be read" in "\n".join(smriti.lines(smriti.memory(None) or {}))
     monkeypatch.setenv("SMRITI", "http://example.com/api/v1/smriti")
     assert "https" in (smriti.memory(None) or {})["error"]
+
+
+def test_a_line_says_when_it_was_said_and_when_it_is_only_a_guess() -> None:
+    data = {
+        "preferences": [
+            {"text": "a", "by": "owner", "id": "1", "created_at": "2026-12-20T10:00:00Z"}
+        ],
+        "notes": [{"text": "b", "by": "claude", "id": "2", "basis": "guessed"}],
+    }
+    out = "\n".join(smriti.lines(data))
+    assert "a [owner, 2026-12-20, id 1]" in out and "b [claude, a guess, id 2]" in out

@@ -97,7 +97,10 @@ def lines(data: dict[str, Any]) -> list[str]:
             if key == "projects":
                 out.append(f"  - {entry.get('name')}: {text}")
             else:
-                out.append(f"  - {text} [{entry.get('by')}, id {entry.get('id')}]")
+                when = str(entry.get("created_at") or "")[:10]  # old notes are not current truth
+                guess = "a guess" if entry.get("basis") == "guessed" else ""
+                about = ", ".join(x for x in (str(entry.get("by")), when, guess) if x)
+                out.append(f"  - {text} [{about}, id {entry.get('id')}]")
         if len(entries) > SHOWN:
             out.append(f"  ({len(entries) - SHOWN} more)")
     if advice := [str(a) for a in data.get("save_when") or []]:

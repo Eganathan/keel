@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- The crew keeps your corrections to its documents and your requests on finished work, not only your answers, and Smriti lines carry their date.
 - An item's description is drawn as Markdown on its page (headings, lists, code), and lists show only its first line.
 - **The crew works as a team.** A task can follow a flow: planner, project manager, worker, QA, designer and QA again, waiting for your approval of the design and of the plan, or just worker then QA for a small fix. Role cards can be replaced in `crew/roles/`, and `rules` in `crew/config.json` hands every agent your way of working.
 - **Crew page** in `keel ui`: type a job, watch each step as it happens, answer, approve, ask for more, or stop, discard or delete it. `keel crew approve`, `--flow` on `keel ask` and `keel crew add`, and `--project` on `keel crew run` do the same from a terminal.

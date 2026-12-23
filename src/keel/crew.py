@@ -226,11 +226,22 @@ def learned(root: Path, project: str, limit: int = 10) -> list[str]:
     for line in lines:
         try:
             row = json.loads(line)
-            if row["project"] == project:
+            if row["project"] != project:
+                continue
+            if about := row.get("about"):
+                out.append(f"On {about}, the owner said: {row['answer']}")
+            else:
                 out.append(f"Asked: {row['question']} / The owner said: {row['answer']}")
         except (ValueError, KeyError, TypeError):
             continue
     return out[-limit:]
+
+
+def _learn(root: Path, **row: str) -> None:
+    path = learnings_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def _project(workspace: Workspace, task: str) -> str:
@@ -247,22 +258,19 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
         return False
     changes: dict[str, Any] = {"status": "answered", "answer": text, "failures": 0, "cost": 0}
     changes["reply"] = "answer" if status == "waiting" else "comment"
+    project = _project(workspace, task)
+    if status == "approval":  # a correction is the owner's clearest signal: keep it
+        card = role_of(root, entry)
+        _learn(root, project=project, about=card.document if card else "a plan", answer=text)
     if status == "done":
         if workspace.get_item(TODOS, task).state != "testing":
             return False
         workspace.move_through(TODOS, task, "in-progress")
+        _learn(root, project=project, about="finished work", answer=text)
         if entry.get("flow"):  # more to do on finished work: a worker does it, then QA looks again
             changes.update(flow="quick", step=0, session=str(entry.get("worker_session", "")))
     elif status == "waiting" and entry.get("question") != STOPPED:
-        row = {
-            "project": _project(workspace, task),
-            "question": entry.get("question", ""),
-            "answer": text,
-        }
-        path = learnings_path(root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        _learn(root, project=project, question=entry.get("question", ""), answer=text)
     crew_log.add(root, task, "you", text)
     remember(root, task, **changes)
     return True
