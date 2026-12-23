@@ -21,18 +21,20 @@ _TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*
 
 
 def _inline(text: str) -> str:
-    out: list[str] = []
-    for part in re.split(r"(`[^`]+`)", text):
-        if len(part) > 2 and part.startswith("`") and part.endswith("`"):
-            out.append(f"<code>{html.escape(part[1:-1], quote=False)}</code>")
-            continue
-        escaped = html.escape(part)
-        escaped = _IMAGE.sub(lambda m: m.group(1), escaped)
-        escaped = _LINK.sub(lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>', escaped)
-        escaped = _BOLD.sub(r"<strong>\1</strong>", escaped)
-        escaped = _ITALIC.sub(lambda m: f"<em>{m.group(1) or m.group(2)}</em>", escaped)
-        out.append(escaped)
-    return "".join(out)
+    code: list[str] = []
+
+    def hold(
+        found: re.Match[str],
+    ) -> str:  # set aside, so marks may wrap it and none are read inside it
+        code.append(f"<code>{html.escape(found[1], quote=False)}</code>")
+        return f"\x00{len(code) - 1}\x00"
+
+    escaped = html.escape(re.sub(r"`([^`]+)`", hold, text.replace("\x00", "")))
+    escaped = _IMAGE.sub(lambda m: m.group(1), escaped)
+    escaped = _LINK.sub(lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>', escaped)
+    escaped = _BOLD.sub(r"<strong>\1</strong>", escaped)
+    escaped = _ITALIC.sub(lambda m: f"<em>{m.group(1) or m.group(2)}</em>", escaped)
+    return re.sub("\x00(\\d+)\x00", lambda m: code[int(m[1])], escaped)
 
 
 def _cells(line: str) -> list[str]:

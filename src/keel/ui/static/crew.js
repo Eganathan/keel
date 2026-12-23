@@ -106,75 +106,175 @@ const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] || 0), 
 
 const short = (text) => text.replace(/\/(?:Users|home|private)\/[^\s'"]*\/(?=[^\/\s'"]+)/g, "");
 
-// the job from top to bottom: what you wrote, then each turn in the order it happened, and why it came
-function timeline(chat, strip) {
+const ENDS = { done: "Done, for you to check", closed: "Closed", waiting: "Waiting for you", approval: "Waiting for your yes", queued: "Waiting to start", held: "Waiting to start" };
+
+// the job as one line from start to end: a row for what you wrote and for each role's turn, opened to see more
+function timeline(box) {
   let turn = null, last = null; // the turn being filled, and the last thing that happened
-  let why = "", count = 0, later = [];
-  const clip = (text) => (text.length > 90 ? `${text.slice(0, 90)}…` : text);
+  let why = "", count = 0;
+  const took_part = new Map(); // role title -> turns it has taken
+  let asked = 0, sent = 0; // what the owner wrote after the request, and work sent back
+  let worked = 0, done = 0, first = "", latest = ""; // seconds in turns, turns finished, the job's first and last moment
+  let spent_on = []; // the turns that were measured
+  box.innerHTML = `<div class="tl tl-start"><strong>Start</strong></div><div class="tl-tail"></div>`;
+  const tail = box.querySelector(".tl-tail");
+  const add = (html) => { tail.insertAdjacentHTML("beforebegin", html); return tail.previousElementSibling; };
   const clock = (at) => String(at || "").slice(11, 16);
-  const add = (html) => { chat.insertAdjacentHTML("beforeend", html); return chat.lastElementChild; };
-  const chips = [];
-  const drawStrip = () => {
-    const made = chips.map((c, i) => `<button type="button" class="chip ${c.state}" data-turn="${c.id}">${c.state === "now" ? "● " : ""}${esc(c.title)}</button>${i < chips.length - 1 || later.length ? '<span class="arrow">→</span>' : ""}`);
-    strip.innerHTML = made.join("") + later.map((title) => `<span class="chip later">${esc(title)}</span>`).join('<span class="arrow">→</span>');
-    strip.querySelectorAll("[data-turn]").forEach((b) => { b.onclick = () => document.getElementById(b.dataset.turn).scrollIntoView({ block: "start", behavior: "smooth" }); });
-  };
+  const tag = (title) => `<span class="tag">${esc(title)}</span>`;
+  const roleOf = (title) => `role-${Object.keys(WHO).find((id) => WHO[id] === title) || "other"}`;
   const start = (row, title, model) => {
-    const id = `turn-${++count}`;
-    const el = add(`<section class="turn" id="${id}">
-      <div class="turn-head"><strong>${esc(title)}</strong> <span class="muted">${esc([clock(row.at), model].filter(Boolean).join(" · "))}</span></div>
-      ${why ? `<div class="muted turn-why">${esc(why)}</div>` : ""}
-      <details class="turn-steps"><summary>0 steps</summary><div></div></details>
-      <div class="turn-said"></div><p class="turn-out"></p></section>`);
-    turn = { el, title, at: row.at, steps: 0, chip: { id, title, state: "now" } };
-    chips.push(turn.chip);
+    const el = add(`<div class="tl tl-turn now ${roleOf(title)}" id="turn-${++count}">
+      <div class="tl-head"><button type="button" class="tag" title="Open or close the full reply">${esc(title)}</button><span class="muted tl-meta">${esc([clock(row.at), model, why].filter(Boolean).join(" · "))}</span><span class="muted tl-facts">working…</span></div>
+      <div class="turn-out"></div>
+      <details class="turn-more turn-steps" hidden><summary></summary><div></div></details>
+      <details class="turn-more turn-said" hidden><summary>${UI.icon("reply")} Full reply</summary><div></div></details></div>`);
+    took_part.set(title, (took_part.get(title) || 0) + 1);
+    el.querySelector("button.tag").onclick = () => {
+      const said = el.querySelector(".turn-said");
+      said.open = !said.open;
+    };
+    el.dataset.from = Date.parse(row.at) / 1000;
+    el.dataset.who = title;
+    turn = { el, title, at: row.at, steps: 0 };
   };
   const step = (html) => {
-    const box = turn.el.querySelector(".turn-steps > div");
-    box.insertAdjacentHTML("beforeend", html);
-    box.scrollTop = box.scrollHeight;
+    const more = turn.el.querySelector(".turn-steps");
+    more.hidden = false;
+    more.querySelector("div").insertAdjacentHTML("beforeend", html);
+    more.querySelector("summary").innerHTML = `${UI.icon("steps")} ${turn.steps} steps`;
   };
+  const now = (text) => (turn.el.querySelector(".turn-out").textContent = short(text).replace(/\s+/g, " ").slice(0, 120));
   const finish = (row, turns) => {
     const text = row.text.startsWith(`${turn.title}: `) ? row.text.slice(turn.title.length + 2) : row.text;
     const spent = turns.find((t) => WHO[t.role] === turn.title && Math.abs(Date.parse(t.at) - Date.parse(row.at)) < 20000);
-    const facts = [took(Math.max(0, (Date.parse(row.at) - Date.parse(turn.at)) / 1000)), spent ? `$${spent.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ");
-    turn.el.querySelector(".turn-out").innerHTML = `${esc(text)} <span class="muted">${esc(facts)}</span>`;
-    turn.el.querySelector(".turn-steps").open = false;
-    turn.chip.state = "done";
-    why = text.startsWith("sent back") ? `${turn.title} sent it back` : `After ${turn.title}`;
+    const seconds = Math.max(0, (Date.parse(row.at) - Date.parse(turn.at)) / 1000);
+    worked += seconds;
+    done += 1;
+    const facts = [took(seconds), spent ? `$${spent.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ");
+    const out = turn.el.querySelector(".turn-out"); // drawn by the server; its own role's name is on the tag
+    if (row.html) out.innerHTML = row.html.replace(`<p>${turn.title}: `, "<p>");
+    else out.textContent = text;
+    out.classList.add("md");
+    turn.el.querySelector(".tl-facts").textContent = facts;
+    turn.el.classList.remove("now");
+    turn.el.dataset.to = Date.parse(row.at) / 1000;
+    why = text.startsWith("sent back") ? `${turn.title} sent it back` : "";
+    if (why) sent += 1;
+    if (why) turn.el.insertAdjacentHTML("afterbegin", `<span class="mark back">${UI.icon("back")}</span>`);
     turn = null;
   };
   return {
-    add(rows, turns, upcoming) {
+    add(rows, turns, upcoming, status) {
+      spent_on = turns;
       for (const row of rows) {
+        first = first || row.at;
+        latest = row.at;
         const began = row.who === "keel" && /^(.+?) started(?: on (\S+))?$/.exec(row.text);
         if (began) start(row, began[1], began[2]);
         else if (row.who === "you") {
-          const id = `turn-${++count}`;
-          add(message(row)).id = id;
-          chips.push({ id, title: "You", state: "you" });
-          why = `Because you wrote “${clip(row.text)}”`;
+          const yes = /^Approved( another round)?\.$/.exec(row.text); // an approval is a tick on the line, not a speech
+          if (!yes) asked += 1;
+          const said = yes ? `<span class="approved">Approved${esc(yes[1] || "")}</span>` : "";
+          add(`<div class="tl tl-you ${yes ? "tl-yes" : ""}" id="turn-${++count}">${yes ? `<span class="mark">${UI.icon("check")}</span>` : ""}<div class="tl-head">${tag("You")}<span class="muted tl-meta">${esc(clock(row.at))}</span>${said}</div>${yes ? "" : message(row)}</div>`);
+          why = "";
           turn = null;
-        } else if (!turn) add(message(row));
+        } else if (!turn) add(`<div class="tl tl-note">${message(row)}</div>`);
         else if (row.who === "tool") {
           turn.steps += 1;
-          turn.el.querySelector("summary").textContent = `${turn.steps} steps`;
           last = row;
           step(message({ ...row, text: short(row.text) }));
+          now(row.text);
         } else if (row.who === "keel") finish(row, turns);
         else {
-          const said = turn.el.querySelector(".turn-said"); // the latest stays in sight; earlier ones join the steps
-          if (said.innerHTML) step(said.innerHTML);
-          said.innerHTML = message(row);
+          const said = turn.el.querySelector(".turn-said"); // the latest is the reply; earlier ones join the steps
+          if (!said.hidden) step(said.querySelector("div").innerHTML);
+          said.querySelector("div").innerHTML = message(row);
+          said.hidden = false;
           last = row;
+          now(row.text);
         }
       }
-      if (turn) turn.el.querySelector(".turn-steps").open = true;
-      later = upcoming;
-      drawStrip();
+      const next = upcoming.map((title) => `<div class="tl tl-next"><strong>${esc(title)}</strong> <span class="muted">next</span></div>`).join("");
+      tail.innerHTML = `${next}<div class="tl tl-finish ${status === "running" ? "tl-next" : ""}"><strong>End</strong> <span class="muted">${esc(ENDS[status] || "")}</span>${latest && status !== "running" ? ` <span class="muted tl-meta">${esc(when(latest, first))}</span>` : ""}</div>`;
+      box.querySelector(".tl-start").innerHTML = `<strong>Start</strong>${first ? ` <span class="muted tl-meta">${esc(when(first, first))}</span>` : ""}`;
     },
     last: () => last,
+    // who is on this job, how many turns each took, and how often it went round again
+    roles() {
+      const who = [...took_part].map(([title, n]) => `<span class="tag ${roleOf(title)}">${esc(title)}${n > 1 ? ` ×${n}` : ""}</span>`);
+      const tokens = spent_on.reduce((sum, t) => sum + (t.tokens_in || 0) + (t.tokens_out || 0), 0);
+      const facts = [
+        worked ? `${took(worked)} of work` : "",
+        first ? `${when(first, first)} → ${when(latest, first)} (${took(Math.max(0, (Date.parse(latest) - Date.parse(first)) / 1000))})` : "",
+        // older turns were not measured, so say how many the number covers
+        tokens ? `${many(tokens)} tokens${spent_on.length < done ? ` in ${spent_on.length} of ${done} turns` : ""}` : "",
+        asked > 1 ? `you wrote ${asked} times` : "",
+        sent ? `sent back ${sent === 1 ? "once" : `${sent} times`}` : "",
+      ].filter(Boolean).join(" · ");
+      return who.join("") + `<span class="spacer"></span><span class="muted tl-meta">${esc(facts)}</span>`;
+    },
+    // each turn's checks go on its row, and each document on the row of the turn that wrote it; returns the rest
+    extras(records, documents) {
+      const rows = [...box.querySelectorAll(".tl-turn[data-to]")];
+      const of = (title) => rows.filter((el) => el.dataset.who === title);
+      for (const title of new Set(records.map((r) => r.who))) {
+        const mine = records.filter((r) => r.who === title), els = of(title);
+        els.forEach((el, i) => {
+          const checks = mine[mine.length - els.length + i]?.checks; // matched from the newest back
+          if (!checks?.length || el.querySelector(".checks")) return;
+          el.querySelector(".turn-out").insertAdjacentHTML("afterend", `<div class="checks">${checks.map((c) => `<span class="${c.ok === false ? "del" : c.ok ? "add" : "muted"}">${c.ok === null ? "" : UI.icon(c.ok ? "check" : "x")} ${esc(c.text.replace(/^(screenshots|no check was run):.*/, "$1"))}</span>`).join("")}</div>`);
+        });
+      }
+      return documents.filter((d) => {
+        const el = d.name === "brief.md" ? of(d.role)[0] : of(d.role).pop();
+        if (!el) return true;
+        const said = el.querySelector(".turn-said");
+        if (said.doc !== d.html) {
+          said.doc = d.html;
+          said.hidden = false;
+          said.querySelector("summary").innerHTML = `${UI.icon("reply")} ${esc(d.name)}`;
+          said.querySelector("div").innerHTML = `<div class="md">${d.html}</div>`;
+          said.open = el === rows[rows.length - 1]; // what you are being asked about is open
+        }
+        return false;
+      });
+    },
+    // what belongs to the job as a whole hangs off its end
+    atEnd(html) {
+      const end = box.querySelector(".tl-finish");
+      if (end.dataset.extra !== html) end.querySelector(".tl-extra")?.remove();
+      if (html && !end.querySelector(".tl-extra")) end.insertAdjacentHTML("beforeend", `<div class="tl-extra">${html}</div>`);
+      end.dataset.extra = html;
+    },
+    // each picture goes to the turn that was running when it was written; the rest are returned
+    shots(all) {
+      const left = new Set(all);
+      for (const el of box.querySelectorAll(".tl-turn")) {
+        const from = Number(el.dataset.from) - 1, to = el.dataset.to ? Number(el.dataset.to) + 2 : Infinity;
+        const mine = all.filter((s) => left.has(s) && s.at / 1e9 >= from && s.at / 1e9 <= to);
+        mine.forEach((s) => left.delete(s));
+        const key = JSON.stringify(mine);
+        if (!mine.length || el.dataset.shots === key) continue;
+        el.dataset.shots = key;
+        const open = el.querySelector(".turn-shots")?.open;
+        el.querySelector(".turn-shots")?.remove();
+        el.insertAdjacentHTML("beforeend", `<details class="turn-more turn-shots" ${open ? "open" : ""}><summary>${UI.icon("image")} ${mine.length} screenshot${mine.length > 1 ? "s" : ""}</summary>${grid(mine)}</details>`);
+      }
+      return [...left];
+    },
   };
+}
+
+const grid = (list) => `<div class="shots">${list.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}" tabindex="0" role="button" title="${esc(s.name)}: open full screen"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</div>`;
+
+// pictures are fetched when their fold is opened, not before
+function watchShots(id) {
+  for (const details of document.querySelectorAll("details")) {
+    if (!details.querySelector(":scope > .shots")) continue;
+    const load = () => details.open && showShots(id, details).catch((e) => toast(e.message, true));
+    details.ontoggle = load;
+    load();
+  }
 }
 
 // the sidebar's badge: looked up again only while something is working
@@ -194,30 +294,34 @@ async function crewCounts() {
 async function pageTask(id) {
   const data = await api(`/api/crew/task?id=${encodeURIComponent(id)}`);
   main.innerHTML = UI.back("#/crew", "Crew")
-    + `<div id="task-head"></div><div id="task-flow" class="flow"></div><div id="task-log" class="chat"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
-  let shown = 0, drawn = "", docs = "", marked = "";
+    + `<div class="job-top"><div id="task-head"></div><div id="task-roles" class="tl-roles"></div></div><div id="task-verify"></div><div id="task-log" class="timeline"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
+  let shown = 0, drawn = "", docs = "", marked = "", topped = "";
   const log = document.getElementById("task-log");
-  const story = timeline(log, document.getElementById("task-flow"));
+  const story = timeline(log);
   const draw = (data) => {
     const t = data.task;
     const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
-    story.add(data.log, data.turns || [], data.upcoming || []);
+    story.add(data.log, data.turns || [], data.upcoming || [], t.status);
+    document.getElementById("task-roles").innerHTML = story.roles();
     shown = data.total;
     const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, data.preview, data.result]);
-    const text = data.documents.map((d) => attachment(d.name, d.name, t.status === "approval" || ["answer.md", "followup.md", "handover.md"].includes(d.name), `<div class="fold-body">${d.html}</div>`)).join("");
-    const changed = data.changed ? attachment("changed", "Files changed", false, `<pre class="fold-body">${esc(data.changed)}</pre>`) : "";
-    const past = data.history ? attachment("history", "History and checks", false, `<div class="fold-body">${data.history}</div>`) : "";
-    const pictures = data.shots.length ? attachment("shots", `Screenshots (${data.shots.length})`, true, `<div class="shots fold-body">${data.shots.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}" tabindex="0" role="button" title="${esc(s.name)}: open full screen"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</div>`) : "";
-    const below = outcome(t, data) + text + changed + pictures + past;
-    if (below !== docs || now !== drawn) {
+    const left = story.extras(data.records || [], data.documents);
+    const text = left.map((d) => attachment(d.name, d.name, t.status === "approval", `<div class="fold-body">${d.html}</div>`)).join("");
+    story.atEnd(data.changed ? `<details class="turn-more"><summary>${UI.icon("steps")} Files changed</summary><pre>${diffStat(data.changed)}</pre></details>` : "");
+    const others = story.shots(data.shots);
+    const pictures = others.length ? attachment("shots", `Other screenshots (${others.length})`, false, grid(others)) : "";
+    const below = outcome(t, data) + text + pictures;
+    const top = verifyCard(t, data);
+    if (below !== docs || top !== topped || now !== drawn) {
+      document.getElementById("task-verify").innerHTML = (topped = top);
       document.getElementById("task-docs").innerHTML = (docs = below);
-      showShots(t.id).catch((e) => toast(e.message, true));
       document.querySelectorAll("[data-fold] > summary").forEach((summary) => {
         summary.onclick = () => folds.set(summary.parentElement.dataset.fold, !summary.parentElement.open);
       });
-      wireResult(t, refresh);
+      wireResult(t, data, refresh);
     }
     if (now !== drawn) { drawn = now; drawTaskState(t, data, refresh); crewCounts().catch(() => {}); }
+    watchShots(t.id);
     const live = document.getElementById("task-live");
     if (live) live.textContent = t.status === "running" ? working(t, story.last()) : "";
     // redrawn only when the mark changes, so words being typed are not wiped
@@ -268,6 +372,16 @@ function drawRating(t, rated, refresh) {
   });
 }
 
+// a time of day, with its date when that is not the day the job began
+const when = (at, began) => `${at.slice(0, 10) === began.slice(0, 10) && at !== began ? "" : `${Number(at.slice(8, 10))}/${Number(at.slice(5, 7))} `}${at.slice(11, 16)}`;
+
+const many = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+
+const diffStat = (text) => esc(text)
+  .replace(/^(.*\|\s*\d+ )(\+*)(-*)$/gm, (_, head, plus, minus) => `${head}<span class="add">${plus}</span><span class="del">${minus}</span>`)
+  .replace(/\d+ insertions?\(\+\)/, '<span class="add">$&</span>')
+  .replace(/\d+ deletions?\(-\)/, '<span class="del">$&</span>');
+
 // what the job left behind and what to do about it, in words
 const finished = (t) => ["done", "closed"].includes(t.status);
 const unpushed = (result) => (result ? result.commits.filter((c) => c.pushed === false).length : 0);
@@ -282,13 +396,33 @@ function outcome(t, data) {
     : t.status === "done" ? `Try it, then ${unpushed(result) ? "Ship" : "Accept"}, or ask for more below.${unpushed(result) ? " Accept keeps it without pushing." : ""}`
     : t.status === "closed" ? (unpushed(result) ? "Not pushed yet: Ship when you are ready." : "")
     : "It is waiting for you: see below.";
-  const trying = !finished(t) || dropped || data.upcoming === undefined ? "" : data.preview
-    ? `<div class="row"><a href="${esc(data.preview)}" target="_blank" rel="noreferrer">Open the preview</a> ${UI.button("Stop preview", { id: "task-untry" })}</div>`
-    : `<div class="row">${UI.button("Try it", { id: "task-try", title: "Serve this project on your computer" })}</div>`;
+  // with steps to verify, trying is up there with them
+  const trying = !finished(t) || dropped || data.upcoming === undefined || data.verify ? "" : tryButtons(data);
   return UI.card({ class: "crew-doc", html: `<strong>Result: commits in ${esc(result.folder)}</strong>${did}${next ? `<p>${next}</p>` : ""}${trying}` });
 }
 
-function wireResult(t, refresh) {
+function tryButtons(data) {
+  return data.preview
+    ? `<div class="row"><a href="${esc(data.preview)}" target="_blank" rel="noreferrer">Open the preview</a> ${UI.button("Stop preview", { id: "task-untry" })}</div>`
+    : `<div class="row">${UI.button("Try it", { id: "task-try", title: "Serve this project on your computer" })}</div>`;
+}
+
+// the builder's own steps, there as soon as the build ends
+function verifyCard(t, data) {
+  if (!data.verify || t.state === "dropped") return "";
+  const keep = data.keep ? `<div class="row"><span class="muted">Keel does not know how to serve this project.</span> ${UI.button("Use this command for Try it", { id: "task-keep" })}</div>` : "";
+  return UI.card({ class: "crew-doc", html: `<strong>To verify</strong><div class="md fold-body">${data.verify}</div>${data.can_try ? tryButtons(data) : keep}` });
+}
+
+function wireResult(t, data, refresh) {
+  const keep = document.getElementById("task-keep");
+  if (keep) keep.onclick = guard(async () => {
+    const yes = await confirmDialog({ title: "Keep this command for the project?", bodyHtml: `<p>An agent wrote it. Keel will run it on your computer each time you press Try it.</p><pre>${esc(data.keep)}</pre>`, confirm: "Keep it", kind: "primary" });
+    if (!yes) return;
+    await api("/api/crew/preview", { id: t.id, keep: data.keep });
+    toast("Kept");
+    await refresh();
+  });
   for (const [buttonId, stop] of [["task-try", false], ["task-untry", true]]) {
     const button = document.getElementById(buttonId);
     if (button) button.onclick = guard(async () => {
@@ -342,13 +476,14 @@ function viewShot(figures, at) {
 }
 
 const shots = new Map();
-async function showShots(id) {
-  const figures = [...document.querySelectorAll("[data-shot]")];
+async function showShots(id, box) {
+  const figures = [...box.querySelectorAll("[data-shot]")];
   figures.forEach((figure, i) => {
     figure.onclick = () => viewShot(figures, i);
     figure.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); viewShot(figures, i); } };
   });
-  for (const box of document.querySelectorAll("[data-shot]")) {
+  for (const box of figures) {
+    if (box.querySelector("img")) continue;
     const path = `/api/crew/shot?id=${encodeURIComponent(id)}&name=${encodeURIComponent(box.dataset.shot)}`;
     const key = `${path}&at=${box.dataset.at}`;
     // the request itself is remembered, so two draws never fetch one picture twice
@@ -368,21 +503,23 @@ function drawTaskState(t, data, refresh) {
   });
   const say = { approval: "Or say what to change", waiting: "Your answer", done: "Ask for more" }[t.status];
   const actions = document.getElementById("task-actions");
-  // every way to act on a job is here: approve or start it on the left, stop, discard and delete on the right
+  // taking a job away is on the left; going on with it is on the right, the likeliest step last
+  const typed = document.getElementById("task-say")?.value || "";
+  const ship = finished(t) && data.upcoming && t.state !== "dropped" && unpushed(data.result);
   actions.innerHTML = `<div id="task-live" class="muted" role="status"></div>${say && t.question ? `<div class="md asked">${data.question_html || esc(t.question)}</div>` : ""}
     ${say ? `<textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>` : ""}
-    <div class="row">${t.asks_team ? `<label class="muted">Team <select id="task-kind">${TEAM_KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
-      ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : "Approve", { kind: "primary", id: "task-approve" }) : ""}
-      ${t.held_back ? UI.button("Go on as it is", { id: "task-asis", title: "Accept the work although the reviewer wanted more" }) : ""}
-      ${finished(t) && data.upcoming && t.state !== "dropped" && unpushed(data.result) ? UI.button("Ship", { kind: "primary", id: "task-ship", title: "Check again, then push" }) : ""}
-      ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: unpushed(data.result) ? "" : "primary", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
-      ${say ? UI.button("Send", { id: "task-send" }) : ""}
-      ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""}
-      ${t.later.length && t.status !== "closed" ? `<label class="muted">Wait for me before <select id="task-pause"><option value="">nothing</option>${t.later.map((r) => `<option value="${esc(r.id)}" ${t.pause.includes(r.id) ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select></label>` : ""}
+    <div class="row">${UI.button("Delete job", { kind: "danger-outline", icon: "trash", iconOnly: true, id: "task-delete", title: "Remove the job, its conversation and documents" })}
+      ${t.status === "closed" ? "" : UI.button("Drop job", { icon: "drop", iconOnly: true, id: "task-discard", title: "Not wanted: stop it and close it, keeping its conversation" })}
+      ${t.status === "running" ? UI.button("Stop", { kind: "danger-outline", icon: "stop", id: "task-stop", title: "Stop the agent now" }) : ""}
       <span class="spacer"></span>
-      ${t.status === "running" ? UI.button("Stop", { kind: "danger-outline", id: "task-stop" }) : ""}
-      ${t.status === "closed" ? "" : UI.button("Discard", { id: "task-discard", title: "Stop and close the job; keep its conversation" })}
-      ${UI.button("Delete", { kind: "danger-outline", id: "task-delete", title: "Remove the job, its conversation and documents" })}</div>`;
+      ${t.asks_team ? `<label class="muted">Team <select id="task-kind">${TEAM_KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
+      ${t.later.length && t.status !== "closed" ? `<label class="muted">Wait for me before <select id="task-pause"><option value="">nothing</option>${t.later.map((r) => `<option value="${esc(r.id)}" ${t.pause.includes(r.id) ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select></label>` : ""}
+      ${t.held_back ? UI.button("Go on as it is", { icon: "play", id: "task-asis", title: "Accept the work although the reviewer wanted more" }) : ""}
+      ${say ? UI.button("Send", { icon: "send", iconOnly: true, id: "task-send", title: "Send (⌘ Enter)" }) : ""}
+      ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: ship ? "" : "primary", icon: "check", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
+      ${ship ? UI.button("Ship", { kind: "primary", icon: "ship", id: "task-ship", title: "Check again, then push" }) : ""}
+      ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : "Approve", { kind: "primary", icon: "check", id: "task-approve" }) : ""}
+      ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", icon: "play", id: "task-run" }) : ""}</div>`;
   const stays = `Anything it already changed or committed in ${esc(t.project)} stays.`;
   const takeAway = (buttonId, path, question, done) => {
     const button = document.getElementById(buttonId);
@@ -394,7 +531,7 @@ function drawTaskState(t, data, refresh) {
       location.hash = L("crew");
     });
   };
-  takeAway("task-discard", "/api/crew/discard", { title: "Discard this job?", bodyHtml: `Its agent is stopped and the job is closed. The conversation stays under Earlier. ${stays}`, confirm: "Discard" }, "Discarded");
+  takeAway("task-discard", "/api/crew/discard", { title: "Drop this job?", bodyHtml: `Its agent is stopped and the job is closed. The conversation stays under Earlier. ${stays}`, confirm: "Drop job" }, "Dropped");
   takeAway("task-delete", "/api/crew/delete", { title: "Delete this job?", bodyHtml: `The job, its conversation and its documents are removed for good. ${stays}`, confirm: "Delete" }, "Deleted");
   const act = (buttonId, path, body, ok) => {
     const button = document.getElementById(buttonId);
@@ -414,10 +551,10 @@ function drawTaskState(t, data, refresh) {
   act("task-approve", "/api/crew/approve", () => ({ id: t.id, kind: (document.getElementById("task-kind") || {}).value || "" }), "Approved");
   act("task-accept", "/api/crew/accept", () => ({ id: t.id }), "Accepted");
   act("task-asis", "/api/crew/approve", () => ({ id: t.id, kind: "asis" }), "Going on");
-  const ship = document.getElementById("task-ship");
-  if (ship) ship.onclick = guard(async () => {
-    ship.disabled = true;
-    try { await shipJob(t, refresh); } finally { ship.disabled = false; }
+  const shipIt = document.getElementById("task-ship");
+  if (shipIt) shipIt.onclick = guard(async () => {
+    shipIt.disabled = true;
+    try { await shipJob(t, refresh); } finally { shipIt.disabled = false; }
   });
   const pause = document.getElementById("task-pause");
   if (pause) pause.onchange = guard(async () => {
@@ -426,7 +563,21 @@ function drawTaskState(t, data, refresh) {
   });
   act("task-run", "/api/crew/run", () => ({ id: t.id }), "Started");
   act("task-stop", "/api/crew/stop", () => ({ id: t.id }), "Stopped");
-  if (area) sendOnEnter(area, document.getElementById("task-send"));
+  if (area) {
+    // nothing to send until something is written; once it is, sending is the next step
+    const send = document.getElementById("task-send");
+    const usual = [...actions.querySelectorAll("button.primary")];
+    const weigh = () => {
+      const written = Boolean(area.value.trim());
+      send.disabled = !written;
+      send.classList.toggle("primary", written);
+      usual.forEach((button) => button.classList.toggle("primary", !written));
+    };
+    area.value = typed;
+    area.oninput = weigh;
+    weigh();
+    sendOnEnter(area, send);
+  }
 }
 
 // what each role is told, which model it runs on, and the owner's additions

@@ -295,22 +295,34 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .md h1, .md h2, .md h3, .md h4 { margin: 8px 0 4px; font-size: 14px; }
 .md pre { white-space: pre; overflow-x: auto; }
 .asked { font-weight: 600; }
-.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0; }
-.flow .chip { padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; font: 12px var(--mono); color: var(--ink); }
-.flow .chip.done { border-color: var(--ok); }
-.flow .chip.now { border-color: var(--accent); background: var(--accent-soft); }
-.flow .chip.you { color: var(--accent); }
-.flow .chip.later { opacity: .55; }
-.flow .arrow { color: var(--muted); font-size: 11px; }
-.turn { border-left: 2px solid var(--line-2); padding: 2px 0 2px 12px; margin: 8px 0; scroll-margin-top: 70px; }
-.turn-why { font-size: 12px; }
-.turn-steps summary { cursor: pointer; color: var(--muted); font: 11px var(--mono); }
-.turn-steps > div { max-height: 260px; overflow-y: auto; }
-.turn-said .msg { max-height: 260px; overflow-y: auto; margin: 4px 0; }
-.turn-out { margin: 4px 0 0; }
+.timeline { position: relative; padding-left: 28px; margin: 14px 0; }
+.timeline::before { content: ""; position: absolute; left: 9px; top: 14px; bottom: 14px; width: 2px; background: var(--line-2); }
+.tl { position: relative; padding: 6px 0; }
+.tl::before { content: ""; position: absolute; left: -24px; top: 11px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--ok); background: var(--bg); }
+.tl-start::before, .tl-finish::before { border-radius: 2px; border-color: var(--muted); background: var(--muted); }
+.tl-you::before { border-color: var(--accent); background: var(--accent); }
+.tl-you .msg.you { align-self: auto; max-width: none; margin-top: 3px; white-space: pre-wrap; }
+.tl-note::before { left: -22px; width: 4px; height: 4px; border-color: var(--line-2); }
+.tl-note .msg { padding: 0; }
+.tl-next { opacity: .55; }
+.tl-next::before { border: 2px dashed var(--muted); background: var(--bg); border-radius: 50%; }
+.tl-turn.now::before { box-shadow: 0 0 0 4px var(--accent-soft); }
+:where(.tl, .tl-roles .tag) { --hue: var(--muted); }
+.tl-turn::before { border-color: var(--hue); }
+.tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tag { padding: 1px 9px; border-radius: 999px; font: 600 11px var(--mono); color: color-mix(in srgb, var(--hue) 75%, var(--ink)); background: color-mix(in srgb, var(--hue) 16%, transparent); }
+.tl-you { --hue: var(--accent); }
+.tl-meta, .tl-facts { font: 11px var(--mono); }
+.tl-facts { margin-left: auto; }
+.turn-out { margin-top: 3px; font-size: 13px; overflow-wrap: anywhere; }
+.tl-turn.now .turn-out { color: var(--muted); font: 12px var(--mono); }
+.turn-more { margin-top: 2px; }
+.turn-more > summary { cursor: pointer; color: var(--muted); font: 11px var(--mono); }
+.turn-said .msg { margin: 4px 0; }
+.turn-said .who { display: none; }
 .rate .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 .rate input { flex: 1; min-width: 200px; }
-.fold-body { max-height: 420px; overflow: auto; }
+.fold-body { overflow-x: auto; }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
 .shots figure { margin: 0; cursor: zoom-in; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column-reverse; }
 .shots figure:hover, .shots figure:focus-visible { border-color: var(--accent); }
@@ -321,3 +333,31 @@ dialog.viewer[open] { display: flex; flex-direction: column; gap: 8px; }
 dialog.viewer .row { display: flex; align-items: center; gap: 8px; }
 dialog.viewer .stage { flex: 1; min-height: 0; display: grid; place-items: center; }
 dialog.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.timeline pre, .crew-doc pre { max-height: none; }
+.add { color: var(--ok); } .del { color: var(--bad); }
+.crew-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ico { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; }
+button.iconed { display: inline-flex; align-items: center; gap: 6px; }
+button.iconed.only { padding-inline: 10px; }
+button.tag { border: 0; cursor: pointer; line-height: 1.7; }
+button.tag:hover { background: color-mix(in srgb, var(--hue) 30%, transparent); }
+.mark { position: absolute; left: -28px; top: 7px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: var(--bg); z-index: 1; }
+.mark .ico { width: 11px; height: 11px; stroke-width: 2.2; }
+.mark.back { background: var(--warn, #f59e0b); }
+.approved { color: var(--ok); font: 600 12px var(--mono); }
+.tl-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 2px; }
+.tl-roles .tag { line-height: 1.7; }
+.role-manager { --hue: #a78bfa; } .role-planner { --hue: #38bdf8; } .role-worker { --hue: #2dd4bf; }
+.role-qa { --hue: #f59e0b; } .role-designer { --hue: #f472b6; } .role-closer { --hue: #4ade80; } .role-researcher { --hue: #60a5fa; }
+/* you are not a role: a solid tag, so it is never read as one */
+.tl-you { --hue: var(--ink); }
+.tl-you .tag { color: var(--bg); background: var(--ink); }
+.tl-you::before { border-color: var(--ink); background: var(--ink); }
+/* a job's name and totals stay in sight, as its actions do below */
+.job-top { position: sticky; top: 52px; z-index: 2; background: var(--bg); padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
+.job-top h1 { margin: 0; font-size: 18px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-top .row { flex-wrap: nowrap; }
+.job-top .lead { margin: 2px 0 0; }
+.job-top .tl-roles { margin: 6px 0 0; }
+.checks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 3px; font: 11px var(--mono); }
+.tl-extra .turn-more { margin-top: 4px; }

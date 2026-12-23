@@ -4,11 +4,24 @@ browser, and each is written to the audit log. No agent starts except by one of 
 from __future__ import annotations
 
 import base64
+import re
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles, ship, skills, team
-from keel.errors import ConflictError, NotFoundError, ValidationError
+from keel import (
+    crew,
+    crew_cli,
+    crew_log,
+    guard,
+    guard_cli,
+    notify,
+    roles,
+    ship,
+    skills,
+    team,
+    to_verify,
+)
+from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
 from keel.gitinfo import is_repository, run_git, warm
 from keel.minimd import to_html
 from keel.model import Item
@@ -245,10 +258,53 @@ def api_preview(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     project, folder = _folder(ws, item)
     if isinstance(body, dict) and body.get("stop"):
         return {"stopped": ship.stop_preview(project), "url": ""}
+    steps = crew.documents(ws.root, item.id).get(to_verify.NAME, "")
+    if isinstance(body, dict) and "keep" in body:  # the owner's yes to a command an agent wrote
+        command = to_verify.run_command(steps)
+        if body["keep"] != command or "{port}" not in command:
+            raise ValidationError("that is not the command this job's steps name now: look again")
+        previews = crew.load_config(ws.root).previews
+        crew.save_setting(ws.root, "previews", {**previews, project: {"command": command}})
+        _audit(ws, "crew_keep_command", item.id)
+        return {"url": ""}
     configured = crew.load_config(ws.root).previews.get(project, {})
     url = ship.start_preview(project, folder, configured)
     _audit(ws, "crew_preview", item.id)
-    return {"url": url}
+    return {"url": to_verify.joined(url, steps)}
+
+
+def _to_verify(ws: Workspace, project: str, text: str) -> dict[str, Any]:
+    """How to check the job, whether Keel can serve it, and a command it could keep for that."""
+    drawn = to_html(to_verify.readable(text)) if text else ""
+    try:
+        folder = project_dir(ws) / project_paths(ws)[project]
+    except (KeyError, KeelError):
+        return {"verify": drawn, "can_try": False, "keep": ""}
+    can = to_verify.can_serve(folder, crew.load_config(ws.root).previews.get(project, {}))
+    command = to_verify.run_command(text)
+    keep = command if not can and "{port}" in command else ""
+    return {"verify": drawn, "can_try": can, "keep": keep}
+
+
+def _records(past: str) -> list[dict[str, Any]]:
+    """Each turn's checks, in order, from the job's history, which only Keel writes."""
+    titles = {card.title for card in roles.ROLES.values()} | {"Agent"}
+    found: list[dict[str, Any]] = []
+    apart = True  # Keel's lines are the last run of ticks; an earlier one was the reply's own
+    for line in past.splitlines():
+        head = re.fullmatch(r"## (.+?)(?: \(\S+\))?", line)
+        if head and head[1] in titles:
+            found.append({"who": head[1], "checks": []})
+            apart = True
+        elif found and line.startswith(("- ✓ ", "- ✗ ", "- no check ")):
+            ok = {"✓": True, "✗": False}.get(line[2])
+            said = line[2 if ok is None else 4 :].replace("`", "")
+            if apart:
+                found[-1]["checks"], apart = [], False
+            found[-1]["checks"].append({"ok": ok, "text": said})
+        else:
+            apart = True
+    return found
 
 
 def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
@@ -281,24 +337,32 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
         if said.get("who") not in {"you", "tool"}:  # agents write Markdown
             said["html"] = to_html(str(said.get("text", "")))
     documents = crew.documents(ws.root, item.id)
+    how = documents.pop(to_verify.NAME, "")  # shown on its own, on top
     order = sorted(documents, key=lambda name: name != "handover.md")  # what you got, first
+    url = ship.preview_url(project)
+    writers = {card.document: card.title for card in roles.ROLES.values() if card.document}
+    writers[crew.FOLLOW_UP_DOCUMENT] = writers.get("brief.md", "")
     return {
         "result": result,
         "turns": crew.turns(ws.root, item.id),
         "upcoming": _upcoming(ws, entry, row["status"]),
-        "preview": ship.preview_url(project),
+        "preview": to_verify.joined(url, how) if url else "",
+        **_to_verify(ws, project, how),
         "rated": next(iter(reversed(crew.ratings(ws.root, item.id))), None),
         "question_html": to_html(row["question"]) if row["question"] else "",
         "shots": [  # `at` changes when a picture is taken again under the same name
             {"name": name, "at": (crew.evidence_path(ws.root, item.id) / name).stat().st_mtime_ns}
             for name in crew.screenshots(ws.root, item.id)
         ],
-        "history": to_html(past) if past else "",
+        "records": _records(past),
         "changed": changed,
         "task": row,
         "log": log,
         "total": start + len(log),
-        "documents": [{"name": name, "html": to_html(documents[name])} for name in order],
+        "documents": [
+            {"name": name, "role": writers.get(name, ""), "html": to_html(documents[name])}
+            for name in order
+        ],
     }
 
 

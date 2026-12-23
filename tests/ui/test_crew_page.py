@@ -325,11 +325,30 @@ def test_a_job_page_shows_the_flow_and_draws_markdown(
     (folder / "brief.md").write_text("brief")
     crew.remember(ws.root, task, step=1)
     crew_log.add(ws.root, task, "worker", "It is **done**.")
+    crew.history_path(ws.root, task).write_text(
+        "## Worker (haiku)\nMade it.\n- ✓ a tick in the reply\n\n- ✓ committed\n"
+        "- no check was run: nothing changed\n- ✗ no screenshot was taken\n"
+    )
     data = live.get(f"/api/crew/task?id={task}")[1]
     assert data["upcoming"] == ["QA"]
     assert data["turns"][0]["cost"] == 1.5
     assert "<strong>done</strong>" in data["log"][-1]["html"]
-    assert data["documents"][0]["name"] == "handover.md"
+    assert data["documents"][0] | {"html": ""} == {
+        "name": "handover.md",
+        "role": "Hand-over",
+        "html": "",
+    }
+    # the checks Keel wrote, for that turn's row; not what the reply itself ticked
+    assert data["records"] == [
+        {
+            "who": "Worker",
+            "checks": [
+                {"ok": True, "text": "committed"},
+                {"ok": None, "text": "no check was run: nothing changed"},
+                {"ok": False, "text": "no screenshot was taken"},
+            ],
+        }
+    ]
 
 
 def test_ship_and_try_are_for_finished_work(live: Client, root: Path, started: list[str]) -> None:
@@ -367,3 +386,24 @@ def test_the_owner_rates_a_job_and_the_words_are_kept(
     ws = ws_of(root)
     assert [r["rating"] for r in crew.ratings(ws.root, task)] == [2, 4]
     assert "a job rated 4/5" in crew.learnings_path(ws.root).read_text()
+
+
+def test_the_steps_to_check_a_job_are_on_top_and_a_command_is_kept_only_as_shown(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    folder = crew.documents_path(ws.root, task)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "verify.md").write_text("RUN: serve --port {port}\nOPEN: /app/\n")
+    data = live.get(f"/api/crew/task?id={task}")[1]
+    assert "serve --port" in data["verify"] and "verify.md" not in [
+        d["name"] for d in data["documents"]
+    ]
+    assert (data["can_try"], data["keep"]) == (False, "serve --port {port}")
+    other = {"id": task, "keep": "rm -rf . {port}"}
+    assert live.post("/api/crew/preview", other)[0] == 400
+    assert live.post("/api/crew/preview", {"id": task, "keep": data["keep"]})[0] == 200
+    assert crew.load_config(ws.root).previews["app"] == {"command": "serve --port {port}"}
+    assert live.get(f"/api/crew/task?id={task}")[1]["can_try"]

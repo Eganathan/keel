@@ -211,8 +211,20 @@ def auto(ws: Workspace) -> Workspace:  # noqa: F811
     return ws
 
 
-def committing(folder_file: str, printed: str) -> Any:
+HOW = "## To verify\nOpen the file and read it.\n"
+
+
+def with_steps(printed: str) -> str:
+    """A builder's answer says how to check the work, as it is asked to."""
+    out = json.loads(printed)
+    if "## To verify" not in out["result"] and "CREW: DONE" in out["result"]:
+        out["result"] = out["result"].replace("CREW: DONE", f"{HOW}CREW: DONE")
+    return json.dumps(out)
+
+
+def committing(folder_file: str, printed: str, steps: bool = True) -> Any:
     """A worker that really changes the project."""
+    printed = with_steps(printed) if steps else printed
 
     def agent(line: list[str], folder: Path, seconds: int, on_line: Any = None) -> str:
         path = folder / folder_file
@@ -574,3 +586,60 @@ def test_a_follow_up_that_changes_nothing_is_not_checked(ws: Workspace) -> None:
     step(ws, Agent(says("KIND: fix\nCREW: DONE look")))  # the manager took it for work
     assert step(ws, Agent(says("CREW: DONE nothing changed"))) == "done"
     assert entry(ws)["stages"] == ["worker"]
+
+
+# -- how to check the work -----------------------------------------------------------------------------------------
+
+
+def verifying(steps: str) -> str:
+    return says(f"Built.\n\n## To verify\n{steps}\nCREW: DONE built")
+
+
+def test_the_builders_steps_are_saved_and_given_to_qa(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    built = verifying("RUN: `make run`\nType a name; it greets you.")
+    assert step(ws, committing("a.txt", built)) == "next"
+    assert document(ws, "verify.md").strip() == "RUN: `make run`\nType a name; it greets you."
+    checker = Agent(says("CREW: DONE ok"))
+    step(ws, checker)
+    assert "greets you" in checker.calls[0][2] and "do not start a server" in checker.calls[0][2]
+
+
+def test_a_build_without_steps_to_check_it_goes_back(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    silent = committing("a.txt", says("CREW: DONE built"), steps=False)
+    assert step(ws, silent) == "retry"
+    assert "To verify" in entry(ws)["question"]
+    assert step(ws, Agent(verifying("Run it."))) == "next"  # no new commit needed
+    assert document(ws, "verify.md").strip() == "Run it." and entry(ws)["step"] == 1
+
+
+def test_a_follow_up_retried_for_its_steps_is_still_checked(ws: Workspace) -> None:  # noqa: F811
+    finished(ws)
+    assert crew.answer(ws, "one", "add the year")
+    step(ws, Agent(says("KIND: fix\nCREW: DONE small")))
+    assert step(ws, committing("b.txt", says("CREW: DONE added"), steps=False)) == "retry"
+    assert step(ws, Agent(verifying("Run it."))) == "next"  # QA still looks
+
+
+def test_keel_opens_the_page_named_and_sends_a_broken_one_back(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    built = committing("index.html", verifying("OPEN: /missing/"))
+    assert step(ws, built) == "retry"
+    assert "answers 404" in entry(ws)["question"]
+    assert "Try it` fails" in crew.history(ws.root, "one")
+    assert step(ws, Agent(verifying("OPEN: /index.html"))) == "next"
+    assert "page opens" in crew.history(ws.root, "one")
+
+
+def test_the_hand_over_starts_with_the_builders_own_steps(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    path = crew.documents_path(ws.root, "one")
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "brief.md").write_text("brief\n")
+    step(ws, committing("a.txt", verifying("RUN: `make run`")))
+    step(ws, Agent(says("CREW: DONE ok")))
+    closer = Agent(says("## What you asked for\nDone.\nCREW: DONE handed over"))
+    assert step(ws, closer) == "done"
+    assert document(ws, "handover.md").startswith("## To verify\n\nRUN: `make run`")
+    assert "do not write steps" in closer.calls[0][2]

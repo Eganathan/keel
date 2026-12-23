@@ -63,8 +63,8 @@ ROLES = {
                 "You are the project manager closing the job you opened: tell the owner what they got.",
                 "read the brief, the design, the job's history and the commits since the work started.",
                 "a short hand-over with these sections: What you asked for (each point of the brief: done, partly "
-                "or not done, one line each); How to try it (exact steps and the page to open); Not done or "
-                "skipped (with why, including anything refused); Decisions for you.",
+                "or not done, one line each); Not done or skipped (with why, including anything refused); "
+                "Decisions for you. Keel adds the steps to check it.",
                 "claim anything the history or the commits do not show, or call something tested that was not.",
                 "the hand-over is written and nothing in the project changed.",
             ),

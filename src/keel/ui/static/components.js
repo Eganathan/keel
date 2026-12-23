@@ -23,7 +23,30 @@ const UI = {
   pill: (text, tone = "") => `<span class="${cls("pill", tone)}">${esc(text)}</span>`,
 
   // A button, or a link that looks like one when `href` is given. kind: "", primary, danger, danger-outline
-  button(text, { kind = "", href, ...rest } = {}) {
+  // small line drawings in the text's own colour; a button that shows only one needs a title, which names it
+  icon(name) {
+    const paths = {
+      check: "M3 8.5l3.2 3.2L13 4.8",
+      back: "M6 3.5 2.5 7 6 10.5M2.5 7H10a3.5 3.5 0 0 1 0 7H8",
+      trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v4.5M9.5 6.5v4.5",
+      drop: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM3.8 3.8l8.4 8.4",
+      stop: "M4 4h8v8H4Z",
+      send: "M14 2 2 7l5 2 2 5 5-12ZM7 9l7-7",
+      ship: "M8 13V3M4 7l4-4 4 4M3 13.5h10",
+      play: "M5 3l8 5-8 5Z",
+      x: "M4 4l8 8M12 4l-8 8",
+      steps: "M6 4h8M6 8h8M6 12h8M2 4h.5M2 8h.5M2 12h.5",
+      reply: "M2.5 3h11v8H7l-3.5 3v-3h-1Z",
+      image: "M2 3h12v10H2ZM2 11l3.5-3.500 3 3 2-2 3.500 3.500M10.500 6h.01",
+    };
+    return `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+  },
+
+  button(text, { kind = "", href, icon = "", iconOnly = false, ...rest } = {}) {
+    if (icon) {
+      const name = iconOnly ? { "aria-label": text, title: rest.title || text } : {};
+      return `<button ${attrs({ class: cls(kind, "iconed", iconOnly && "only"), type: "button", ...rest, ...name })}>${UI.icon(icon)}${iconOnly ? "" : esc(text)}</button>`;
+    }
     if (href) return `<a ${attrs({ class: cls("button", kind), href, ...rest })}>${esc(text)}</a>`;
     return `<button ${attrs({ class: kind, type: "button", ...rest })}>${esc(text)}</button>`;
   },

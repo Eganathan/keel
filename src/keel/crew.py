@@ -34,7 +34,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew_log, guard, lifecycle, roles, shot, skills, smriti, team
+from keel import crew_log, guard, lifecycle, roles, shot, skills, smriti, team, to_verify
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.model import Item
 from keel.projects import item_folder, project_dir, project_paths
@@ -144,6 +144,7 @@ class Outcome:
     broke: str = ""  # what the project's check said after this turn, when it failed
     checked: str = ""  # the check Keel ran, if any
     moved: bool = False  # the turn made a commit
+    verified: bool = False  # Keel opened the page the builder named
     seconds: float = 0.0
     tokens_in: int = 0  # everything read, cached or not
     tokens_out: int = 0
@@ -174,13 +175,19 @@ def load_config(root: Path) -> Config:
         raw = json.loads(config_path(root).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Config()
+    except ValueError as error:
+        raise ValidationError(f"crew/config.json is not valid JSON: {error}") from error
     base = Config()
-    if not isinstance(raw, dict) or set(raw) - set(vars(base)):
-        raise ValueError(f"crew/config.json may only set: {', '.join(vars(base))}")
+    unknown = sorted(set(raw) - set(vars(base))) if isinstance(raw, dict) else ["(not an object)"]
+    if unknown:
+        raise ValidationError(
+            f"crew/config.json has settings this Keel does not know: {', '.join(unknown)}. It may only set "
+            f"{', '.join(vars(base))}. If Keel was just updated, restart `keel ui`."
+        )
     for name, value in raw.items():
         want = (int, float) if name == "budget_usd" else type(getattr(base, name))
         if not isinstance(value, want):
-            raise ValueError(f"crew/config.json: {name} has the wrong kind of value")
+            raise ValidationError(f"crew/config.json: {name} has the wrong kind of value")
     return Config(**raw)
 
 
@@ -245,7 +252,7 @@ def documents_path(root: Path, task: str) -> Path:
 def documents(root: Path, task: str) -> dict[str, str]:
     found = {}
     names = [card.document for card in roles.ROLES.values() if card.document]
-    for name in [*names, FOLLOW_UP_DOCUMENT]:
+    for name in [to_verify.NAME, *names, FOLLOW_UP_DOCUMENT]:
         file = documents_path(root, task) / name
         if file.is_file():
             found[name] = file.read_text(encoding="utf-8")
@@ -372,6 +379,7 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
         elif entry.get("flow"):
             # the manager reads it first: a question needs no team
             changes.update(flow="auto", step=0, stages=[], session="", followup=True)
+            changes.update(changed=False, needs_verify=False)
     elif status == "waiting" and not _own_question(str(entry.get("question", ""))):
         _learn(root, project=project, question=entry.get("question", ""), answer=text)
     crew_log.add(root, task, "you", text)
@@ -655,6 +663,8 @@ def prompt(
 ) -> str:
     card = role_of(workspace.root, entry)
     ask = DOCUMENT_RULES if card and not card.writes else RULES
+    if card and card.id == "worker" and entry.get("flow") in BUILDS:
+        ask = f"{ask}\n{to_verify.ASK}"
     if entry.get("session"):
         if entry.get("status") == "answered":
             said = "says" if entry.get("reply") == "comment" else "answered"
@@ -679,6 +689,17 @@ def prompt(
     if card and card.id == "worker" and (back := entry.get("back")):
         by = roles.ROLES[back["by"]].title
         parts.append(f"{by} sent this back to you. Fix exactly this:\n{back['list']}")
+    if (
+        card
+        and card.id == "qa"
+        and (documents_path(workspace.root, item.id) / to_verify.NAME).is_file()
+    ):
+        parts.append(to_verify.FOLLOW)
+    if card and card.id == "closer":
+        parts.append(
+            "Keel puts the builder's To verify section at the top of your hand-over: "
+            "do not write steps to run or open it yourself."
+        )
     if card and card.id in REVIEWERS and entry.get("recheck"):
         parts.append(f"It was sent back once before; check each point again:\n{entry['recheck']}")
     if card and card.id == "closer" and entry.get("base"):
@@ -843,6 +864,7 @@ def _work(
     follow: Callable[[str], None],
     check: list[str],
     writes: bool,
+    project: str = "",
 ) -> Outcome:
     """One turn and, when it changed the project, the project's own check, run by Keel."""
     before = _git(folder, "rev-parse", "HEAD")
@@ -854,6 +876,15 @@ def _work(
     got = replace(got, moved=_git(folder, "rev-parse", "HEAD") != before)
     if got.kind == "done" and check and got.moved:
         got = replace(got, checked=" ".join(check), broke=team.run_check(folder, check))
+    steps = ""
+    if writes and got.kind == "done" and not got.broke:
+        steps = to_verify.section(got.body, folder)
+    if steps:
+        configured = cfg.previews.get(project, {})
+        if broke := to_verify.check(project, folder, configured, steps):
+            return replace(got, checked="Try it", broke=broke)
+        served = to_verify.path_of(steps) and to_verify.can_serve(folder, configured)
+        got = replace(got, verified=bool(served))
     return got
 
 
@@ -918,11 +949,31 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     if kind == "done" and card and not card.writes:
         scrubbed = Scrubber(workspace).text(got.body)
         path = documents_path(root, item.id)
+        if (
+            card.id == "closer" and (path / to_verify.NAME).is_file()
+        ):  # the builder's steps, unchanged
+            how = (path / to_verify.NAME).read_text(encoding="utf-8").strip()
+            scrubbed = f"## To verify\n\n{how}\n\n{scrubbed}"
         path.mkdir(parents=True, exist_ok=True)
         (path / _document(card, entry)).write_text(scrubbed + "\n", encoding="utf-8")
     base = str(entry.get("base", ""))
     files = _git(folder_of, "diff", "--name-only", f"{base}..HEAD").splitlines() if base else []
     dirty = bool(writes and _git(folder_of, "status", "--porcelain"))
+    # kept even when a check failed, so the owner who is asked can see what was meant
+    steps_text = to_verify.section(got.body, folder_of) if writes else ""
+    saved = documents_path(root, item.id) / to_verify.NAME
+    if card and card.id == "worker" and kind == "done" and entry.get("flow") in BUILDS:
+        owed = got.moved or entry.get("needs_verify") or not saved.is_file()
+        if files and owed and not steps_text:
+            kind, failures = "failed", failures + 1
+            text = f"it committed but gave no `## To verify` section. {to_verify.ASK}"
+            extra["needs_verify"] = True
+    if steps_text:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(Scrubber(workspace).text(steps_text) + "\n", encoding="utf-8")
+        extra["needs_verify"] = False
+    if card and card.id == "worker" and got.moved:
+        extra["changed"] = True
     said = {"done": text, "back": f"sent back to the worker: {text}"}.get(kind, f"{kind}: {text}")
     _record(workspace, item.id, card, entry, said, files, got, dirty)
     _turn(root, item.id, card, entry, got, kind, text)
@@ -938,7 +989,10 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     closed_early = (
         kind == "done"
         and entry.get("followup")
-        and (extra.get("kind") == "answer" or (card and card.id == "worker" and not got.moved))
+        and (
+            extra.get("kind") == "answer"
+            or (card and card.id == "worker" and not (got.moved or entry.get("changed")))
+        )
     )
     if stuck:
         status, ask = "waiting", stuck
@@ -1158,6 +1212,8 @@ def _record(
                 if seen
                 else "- ✗ no screenshot was taken of the changed interface"
             )
+        if got.verified:
+            lines.append("- ✓ the To verify page opens")
         added = team.dependency_files(files)
         lines.append(
             f"- ✗ dependency files changed, look at them: {', '.join(added)}"
@@ -1273,7 +1329,8 @@ def run_round(
             writes = card is None or card.writes
             project = str(item.fields.get("project") or "")
             check = team.check_command(folder, cfg.checks.get(project, "")) if writes else []
-            running[pool.submit(_work, cfg, line, folder, run, follow, check, writes)] = item
+            job = (cfg, line, folder, run, follow, check, writes)
+            running[pool.submit(_work, *job, str(item.fields.get("project") or ""))] = item
         for future in as_completed(running):
             item = running[future]
             fresh = workspace.get_item(TODOS, item.id)

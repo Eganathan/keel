@@ -12,6 +12,7 @@ from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 
 from keel import crew, guard
 from keel.cli import main
+from keel.errors import ValidationError
 from keel.store import Workspace
 
 COMMAND = [sys.executable, "-m", "keel"]
@@ -130,7 +131,11 @@ def test_the_agent_gets_the_guard_and_cannot_be_given_typos_in_settings(tmp_path
     path = crew.config_path(tmp_path)
     path.parent.mkdir(parents=True)
     path.write_text('{"max_paralel": 2}')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError) as said:  # in words, on the page too, not as a bare crash
+        crew.load_config(tmp_path)
+    assert "max_paralel" in str(said.value) and "restart `keel ui`" in str(said.value)
+    path.write_text("{ not json")
+    with pytest.raises(ValidationError, match="not valid JSON"):
         crew.load_config(tmp_path)
 
 
