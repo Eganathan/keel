@@ -4,6 +4,21 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- A project without docs is no longer listed as something pending (`keel docs` still shows it). The worker notes what the next job would need in the project's AGENTS.md.
+- The sidebar's foot shows the Keel version and links to its site.
+- Settings, Help and a light or dark switch are in the top bar; the sidebar holds only your work. Tool lists moved into the Library.
+- A follow-up job's row keeps everyone who has worked on it.
+- A writer for articles and documents: pick Write (or leave it on Auto) and it drafts in the project, following how that project already writes. You correct it in the same conversation; publishing stays yours.
+- A shorter sidebar: Projects and Quick links appear once, Modes is a tab of the Library, Connectors, Telegram and Reports are one Connections entry, and Import is a tab of Setup. Old links still work.
+- The automatic record of a session is no longer titled with a greeting or a "yes".
+- A Library page in the sidebar: your own skills, specs and resources: add one from an address or write it, rename or change it later, then name it with `@` (`@skill:name`, `@spec:name`) when you ask, and everyone on that job gets it. The job modes are now Auto, Question, Fix, Plan and Design.
+
+- Typing `@` in the Crew box offers your projects; a leading `@project` chooses it for the job.
+
+- The Crew list says when each job was, how long the crew worked and what it cost, shows roles in the same colours as the job page, and puts the newest first.
+
+- Speak instead of typing (where the browser has a speech engine, and it says so where it does not): a microphone beside Send on the Crew pages, on this computer when the browser can. Send wakes only when something is written, and Stop everything shows only when something could be stopped.
+
 - Every crew build says how to verify it: shown on top of the job page as soon as the build ends, followed by QA, and the page it names is opened by Keel before you get it.
 
 - A question about finished crew work is answered by the project manager alone, not by the whole team.

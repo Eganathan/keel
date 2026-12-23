@@ -217,13 +217,18 @@ def test_the_briefing_lists_pending_onboarding(hub: Workspace) -> None:
     pending = result["onboarding"]
     assert {u["path"] for u in pending["unregistered"]} == {"blog", "sites/landing"}
     assert pending["stale_docs"][0]["id"] == "android-architecture"
-    assert pending["projects_without_docs"] == []
 
 
-def test_a_project_without_docs_is_listed(hub: Workspace) -> None:
+def test_a_project_without_docs_is_not_something_waiting(
+    hub: Workspace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Docs get written as work teaches something; their absence is not a chore. `keel docs` still lists it."""
     register_android(hub)
-    result = Toolbox(hub).call("briefing", {"all_projects": True})
-    assert result["onboarding"]["projects_without_docs"] == ["android"]
+    pending = Toolbox(hub).call("briefing", {"all_projects": True})["onboarding"]
+    assert "projects_without_docs" not in pending
+    monkeypatch.chdir(hub.root.parent)
+    assert main(["docs"]) == 0
+    assert "android: no docs yet" in capsys.readouterr().out
 
 
 def test_nothing_pending_means_no_onboarding_section(tmp_path: Path) -> None:

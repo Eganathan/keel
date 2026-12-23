@@ -11,20 +11,21 @@ import subprocess
 from pathlib import Path
 
 # the manager's word for the work -> the flow it starts
-FLOW_OF = {"research": "research", "fix": "quick", "feature": "full", "ui": "ui"}
+FLOW_OF = {"research": "research", "write": "write", "fix": "quick", "feature": "full", "ui": "ui"}
 WAITS = {"feature", "ui"}  # the owner says yes to the brief of these before anything is built
 LADDER = ("haiku", "sonnet", "opus")  # anything dearer is never picked by code or by a manager
 MODELS = {
     "manager": "haiku",
     "planner": "opus",
     "researcher": "sonnet",
+    "writer": "sonnet",
     "worker": "sonnet",
     "qa": "sonnet",
     "designer": "sonnet",
     "closer": "haiku",
 }
 ENGINES = ("claude",)  # others come later; a model is named `sonnet` or `claude:sonnet`
-_KIND = re.compile(r"(?im)^[\s*_#-]*KIND\s*:[\s*_]*(answer|research|fix|feature|ui)\b")
+_KIND = re.compile(r"(?im)^[\s*_#-]*KIND\s*:[\s*_]*(answer|research|write|fix|feature|ui)\b")
 _MODELS = re.compile(r"(?im)^[\s*_#-]*MODELS\s*:\s*(.+)$")
 _STYLES = (".html", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte")
 _SCREEN_CODE = (".js", ".ts", ".kt", ".swift", ".dart")

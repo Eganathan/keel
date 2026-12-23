@@ -198,13 +198,6 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 for u in pending["unregistered"]
             )
             block.lines.append(_Line(f"  folders not registered as projects: {names}", attention))
-        if pending["projects_without_docs"]:
-            block.lines.append(
-                _Line(
-                    f"  projects without docs: {', '.join(pending['projects_without_docs'])}",
-                    attention,
-                )
-            )
         for doc in pending["stale_docs"][:STALE_SHOWN]:
             block.lines.append(
                 _Line(f"  stale doc: {doc['id']} ({doc['project']}): {doc['reason']}", attention)

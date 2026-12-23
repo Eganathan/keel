@@ -5,17 +5,30 @@
 let crewTimer = null;
 const CREW_STATUS = { approval: ["Approve", "warn"], waiting: ["Question", "warn"], running: ["Working", "info"], queued: ["Waiting to start", ""], held: ["Cannot start", "bad"], done: ["Check it", "ok"], closed: ["Closed", ""] };
 const crewPill = (status) => UI.pill(...(CREW_STATUS[status] || [status || "", ""]));
-const stepChips = (t) => `<span class="steps">${t.steps.map((s, i) => `<b class="${t.status === "done" || i < t.step ? "done" : i === t.step ? "now" : ""}">${esc(s)}</b>`).join("")}</span>`;
+// the roles of a job, in the colours they have on its page. A finished job shows everyone who worked on it;
+// one still going shows its plan, the current one ringed and the rest faded
+const stepChips = (t) => {
+  const over = ["done", "closed"].includes(t.status) && (t.team || []).length;
+  const before = over ? [] : (t.team || []).filter((s) => !t.steps.includes(s)); // earlier rounds of a follow-up
+  const chips = [...before, ...(over ? t.team : t.steps)];
+  return `<span class="job-team">${chips.map((s, i) => {
+    const id = Object.keys(WHO).find((key) => WHO[key] === s) || "other";
+    const step = i - before.length;
+    const at = over || step < 0 || ["done", "closed"].includes(t.status) || step < t.step ? "" : step === t.step ? "now" : "later";
+    return `<span class="crew-chip role-${id} ${at}"><b>${esc(s)}</b></span>`;
+  }).join("")}</span>`;
+};
 const later = (box, fn, ms) => { clearTimeout(crewTimer); crewTimer = setTimeout(() => box.isConnected && fn().catch((e) => toast(e.message, true)), ms); };
 const sendOnEnter = (area, button) => (area.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); button.click(); } });
 const told = (result, ok) => toast(result.started ? ok : `${ok}, not started yet: ${result.why}`, !result.started);
 
 const FLOW_BUTTONS = [
-  ["auto", "Let it decide", "The project manager writes a brief, sizes the job and picks the team"],
+  ["auto", "Auto", "The project manager writes a brief, sizes the job and picks the team"],
   ["research", "Question", "One researcher reads and searches, and answers. Nothing changes"],
-  ["quick", "Small fix", "Worker, then QA"],
-  ["full", "Plan first", "Planner's design waits for your yes, then worker and QA"],
-  ["ui", "Interface", "Plan first, for what you see"],
+  ["write", "Write", "A writer drafts it in the project; you correct it. Nothing is published"],
+  ["quick", "Fix", "A small change: worker, then QA"],
+  ["full", "Plan", "The planner's design waits for your yes, then worker and QA"],
+  ["ui", "Design", "Plan first, for something you will look at"],
 ];
 
 async function pageCrew(task) {
@@ -33,20 +46,123 @@ async function pageCrew(task) {
         `<div class="row"><select id="crew-project" aria-label="Project">${options}</select>
           <span class="seg" role="group" aria-label="How to work">${FLOW_BUTTONS.map(([id, label, what]) => `<button type="button" data-flow="${id}" title="${esc(what)}">${label}</button>`).join("")}</span>
           <span class="spacer"></span>${UI.button("Stop everything", { kind: "danger-outline", id: "crew-halt", title: "Stop this project's agent and hold its queued jobs" })}${UI.button("Guard this project", { id: "crew-guard", title: "Git hooks that stop an agent pushing, branching or adding AI attribution" })}</div>
-        <textarea id="crew-prompt" placeholder="What should be done?  (⌘ Enter sends)" aria-label="The job"></textarea>
-        <div class="row"><span class="spacer"></span>${UI.button("Send", { kind: "primary", id: "crew-send" })}</div>` }) : UI.empty("Track a project that is a git repository first."))
+        <textarea id="crew-prompt" placeholder="What should be done?  @ for a project, skill or spec, ⌘ Enter sends" aria-label="The job"></textarea>
+        <div class="row"><span class="spacer"></span>${UI.button("Send", { icon: "send", iconOnly: true, id: "crew-send", title: "Send (⌘ Enter)" })}</div>` }) : UI.empty("Track a project that is a git repository first."))
     + `<div id="crew-list"></div>`;
+  stopVoice();
   if (data.projects.length) wireComposer(data, flow);
   drawTasks(data.tasks);
+}
+
+// typing @ offers projects and your library (@spec: narrows to one kind); what you pick stays in what you wrote
+function mention(area, options, pick = () => {}) {
+  area.insertAdjacentHTML("afterend", `<div class="mentions" role="listbox" aria-label="Projects and library" hidden></div>`);
+  const menu = area.nextElementSibling;
+  let found = [], at = 0;
+  const typed = () => /(^|\s)@([\w.:-]*)$/.exec(area.value.slice(0, area.selectionStart));
+  const close = () => { menu.hidden = true; found = []; };
+  const take = (option) => {
+    const match = typed();
+    if (!match) return close();
+    const start = area.selectionStart - match[2].length - 1;
+    const tag = `@${option.kind}:${option.name} `;
+    area.value = `${area.value.slice(0, start)}${tag}${area.value.slice(area.selectionStart)}`;
+    area.selectionStart = area.selectionEnd = start + tag.length;
+    close();
+    pick(option);
+    area.focus();
+    area.dispatchEvent(new Event("input"));
+  };
+  const show = () => {
+    menu.innerHTML = found.map((o, i) => `<button type="button" role="option" aria-selected="${i === at}" data-at="${i}"><span class="muted">@${o.kind}:</span>${esc(o.name)}</button>`).join("");
+    menu.hidden = !found.length;
+    for (const button of menu.children) button.onmousedown = (e) => { e.preventDefault(); take(found[Number(button.dataset.at)]); };
+  };
+  area.addEventListener("input", () => {
+    const match = typed();
+    const want = match ? match[2].toLowerCase() : "";
+    found = match ? options.filter((o) => `${o.kind}:${o.name}`.toLowerCase().includes(want)).slice(0, 10) : [];
+    at = 0;
+    show();
+  });
+  area.addEventListener("keydown", (e) => {
+    if (menu.hidden || e.metaKey || e.ctrlKey) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") at = (at + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+    else if (e.key === "Enter" || e.key === "Tab") return void (e.preventDefault(), take(found[at]));
+    else if (e.key === "Escape") return close();
+    else return;
+    e.preventDefault();
+    show();
+  });
+  area.addEventListener("blur", close);
+}
+
+const LIBRARY_KINDS = ["skill", "spec", "resource"];
+
+// your library of skills, specs and resources: kept from an address or written here, named with @ when you ask
+async function pageLibrary() {
+  const { skills } = await api("/api/crew/skills");
+  const kinds = (chosen) => LIBRARY_KINDS.map((k) => `<option ${k === chosen ? "selected" : ""}>${k}</option>`).join("");
+  const card = (skill) => UI.card({ class: "crew-doc", html: `<div class="row"><strong>@${esc(skill.kind)}:${esc(skill.name)}</strong> <span class="muted">${skill.url ? esc(skill.url) : "written here"}${skill.roles.length ? ` · every job: ${esc(skill.roles.join(", "))}` : ""}</span><span class="spacer"></span>${skill.url ? UI.button("Check for updates", { "data-check": skill.name }) : ""}${UI.button("Remove", { kind: "danger-outline", icon: "trash", iconOnly: true, "data-forget": skill.name })}</div>
+    <details><summary>Edit</summary><div class="row"><input type="text" id="skill-rename-${esc(skill.name)}" value="${esc(skill.name)}" aria-label="Name of ${esc(skill.name)}"><select id="skill-kind-${esc(skill.name)}" class="library-kind" aria-label="What ${esc(skill.name)} is">${kinds(skill.kind)}</select></div>
+    <textarea id="skill-text-${esc(skill.name)}" rows="12" aria-label="Text of ${esc(skill.name)}">${esc(skill.text)}</textarea>
+    <div class="row"><span class="spacer"></span>${UI.button("Save", { "data-save": skill.name })}</div></details><div id="changes-${esc(skill.name)}"></div>` });
+  main.innerHTML = sectionTabs("library") + UI.header({ title: "Library", lead: "Skills say how to work, specs what the work must meet, resources what to read. Name one with @ when you ask, and everyone on that job gets it. To give a role a skill on every job, use the Roles page." })
+    + UI.card({ class: "composer", html: `<div class="row"><label class="muted" for="skill-kind">Add a</label><select id="skill-kind" class="library-kind">${kinds("skill")}</select></div>
+      <div class="row"><input type="text" id="skill-url" placeholder="Add from an address: https://…/skills/name/skill.md" aria-label="Skill address">${UI.button("Add", { "data-add": true })}</div>
+      <div class="row"><input type="text" id="skill-name" placeholder="Or write one. Its name, such as project-update" aria-label="Name of a new skill"></div>
+      <textarea id="skill-body" rows="4" placeholder="What to do, in plain words" aria-label="What the new skill says"></textarea>
+      <div class="row"><span class="spacer"></span>${UI.button("Save new", { "data-new": true })}</div>` })
+    + (skills.length ? skills.map(card).join("") : UI.empty("Nothing kept yet."));
+  const keep = (body) => api("/api/crew/library", body);
+  const value = (id) => document.getElementById(id).value;
+  const done = async (body, words) => { await keep(body); toast(words); await pageLibrary(); };
+  on(main, "[data-add]", guard(() => value("skill-url").trim() && done({ act: "add", url: value("skill-url").trim(), kind: value("skill-kind") }, "Added")));
+  on(main, "[data-new]", guard(() => done({ act: "save", name: value("skill-name").trim(), text: value("skill-body"), kind: value("skill-kind") }, "Saved")));
+  on(main, "[data-save]", guard((b) => {
+    const name = b.dataset.save;
+    return done({ act: "edit", name, to: value(`skill-rename-${name}`).trim(), kind: value(`skill-kind-${name}`), text: value(`skill-text-${name}`) }, "Saved");
+  }));
+  on(main, "[data-forget]", guard(async (b) => {
+    const yes = await confirmDialog({ title: `Remove @${b.dataset.forget}?`, bodyHtml: "Its saved text is deleted. Jobs already done keep what they were told.", confirm: "Remove" });
+    if (yes) await done({ act: "remove", name: b.dataset.forget }, "Removed");
+  }));
+  on(main, "[data-check]", guard(async (b) => {
+    const name = b.dataset.check;
+    const { diff } = await keep({ act: "check", name });
+    if (!diff) return toast("Your copy is current");
+    const box = document.getElementById(`changes-${name}`);
+    box.innerHTML = `<details open><summary>The published one has changed</summary><pre>${esc(diff)}</pre>${UI.button("Accept", { "data-accept": name })}</details>`;
+    on(box, "[data-accept]", guard(() => done({ act: "accept", name }, "Updated")));
+  }));
 }
 
 function wireComposer(data, flow) {
   const project = document.getElementById("crew-project"), area = document.getElementById("crew-prompt");
   const send = document.getElementById("crew-send"), protect = document.getElementById("crew-guard");
   area.value = sessionStorage.getItem("keel-crew-draft") || "";
-  area.oninput = () => sessionStorage.setItem("keel-crew-draft", area.value);
+  const weigh = () => {
+    send.disabled = !area.value.trim();
+    send.classList.toggle("primary", !send.disabled);
+  };
+  area.oninput = () => {
+    sessionStorage.setItem("keel-crew-draft", area.value);
+    weigh();
+  };
+  weigh();
+  voiceButton(area, send);
+  const names = data.projects.map((p) => p.id);
+  mention(area, [...names.map((name) => ({ name, kind: "project" })), ...(data.skills || [])], ({ name, kind }) => {
+    if (kind !== "project") return;
+    project.value = name;
+    project.onchange();
+  });
   const showGuard = () => (protect.hidden = (data.projects.find((p) => p.id === project.value) || {}).ready !== false);
-  project.onchange = showGuard; showGuard();
+  project.onchange = () => {
+    showGuard();
+    showHalt(data.tasks);
+  };
+  showGuard();
   const mark = () => main.querySelectorAll("[data-flow]").forEach((b) => b.classList.toggle("on", b.dataset.flow === flow));
   on(main, "[data-flow]", (b) => { flow = b.dataset.flow; localStorage.setItem("keel-crew-flow", flow); mark(); });
   mark();
@@ -60,6 +176,11 @@ function wireComposer(data, flow) {
   });
   protect.onclick = guard(async () => { await api("/api/crew/guard", { project: project.value }); toast("Guard installed"); await pageCrew(); });
   send.onclick = guard(async () => {
+    const tagged = /^\s*@(?:project:)?([\w.-]+)\s+/.exec(area.value); // a leading tag says the project, not part of the job
+    if (tagged && names.includes(tagged[1])) {
+      project.value = tagged[1];
+      area.value = area.value.slice(tagged[0].length);
+    }
     if (!area.value.trim()) return;
     send.disabled = true;
     try {
@@ -68,30 +189,43 @@ function wireComposer(data, flow) {
       sessionStorage.removeItem("keel-crew-draft");
       told(result, "Sent");
       location.hash = `#/crew/${result.id}`;
-    } finally { send.disabled = false; }
+    } finally { weigh(); }
   });
   sendOnEnter(area, send);
 }
 
+// offered only while the chosen project has something running or waiting to start
+function showHalt(all) {
+  const halt = document.getElementById("crew-halt"), project = document.getElementById("crew-project");
+  if (!halt || !project) return;
+  halt.hidden = !all.some((t) => t.project === project.value && ["running", "queued", "held"].includes(t.status));
+}
+
 function drawTasks(all) {
+  showHalt(all);
   const tasks = all.filter((t) => !scope || t.project === scope); // inside a project: only its conversations
   const box = document.getElementById("crew-list");
   if (!box) return;
   const groups = [["Needs you", ["approval", "waiting"]], ["Working", ["running"]], ["Waiting to start", ["queued", "held"]], ["Done, for you to check", ["done"]], ["Earlier", ["closed"]]];
   const many = (...statuses) => tasks.filter((t) => statuses.includes(t.status)).length;
-  const doing = (t) => t.status === "running" && t.since ? `<span class="muted">${esc(t.role)} · ${took(Date.now() / 1000 - t.since)} · $${t.cost.toFixed(2)}</span>` : "";
+  // two lines: what it is; then which project, when, how long and what it cost, and who worked on it
+  const row = (t) => {
+    const facts = [esc(t.project), t.at ? day(t.at) : "", t.seconds ? took(t.seconds) : "", t.cost ? `$${t.cost.toFixed(2)}` : "", t.rating ? `rated ${t.rating}/5` : ""].filter(Boolean).join(" · ");
+    return `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="what"><span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${facts}${doing(t) ? ` · ${doing(t)}` : ""}</span></span>${stepChips(t)}</a>`;
+  };
+  const doing = (t) => t.status === "running" && t.since ? `${esc(t.role)} working for ${took(Date.now() / 1000 - t.since)}` : "";
   const line = tasks.length ? `<p class="muted">${many("running")} working · ${many("approval", "waiting")} need you · ${many("done")} to check</p>` : "";
   box.innerHTML = line + (groups.map(([title, statuses]) => {
     const rows = tasks.filter((t) => statuses.includes(t.status));
-    return rows.length ? UI.section(`${title} (${rows.length})`) + `<div class="tasks">${rows.map((t) => `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${esc(t.project)}</span>${doing(t)}${t.rating ? `<span class="muted" title="Your rating">${t.rating}/5</span>` : ""}${stepChips(t)}</a>`).join("")}</div>` : "";
+    return rows.length ? UI.section(`${title} (${rows.length})`) + `<div class="tasks">${rows.map(row).join("")}</div>` : "";
   }).join("") || UI.empty("No jobs yet. Type one above."));
   crewCounts().catch(() => {});
   // while something can move by itself, look again
   if (tasks.some((t) => t.status === "running" || t.status === "queued")) later(box, async () => drawTasks((await api("/api/crew")).tasks), 3000);
 }
 
-const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
-const TEAM_KINDS = [["research", "Question (researcher)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, QA, and the designer if in the team)"]];
+const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", writer: "Writer", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
+const TEAM_KINDS = [["research", "Question (researcher)"], ["write", "Article or document (writer)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, QA, and the designer if in the team)"]];
 
 function message(row) {
   if (row.who === "you") return `<div class="msg you">${esc(row.text)}</div>`;
@@ -586,6 +720,7 @@ function drawTaskState(t, data, refresh) {
   });
   const say = { approval: "Or say what to change", waiting: "Your answer", done: "Ask for more" }[t.status];
   const actions = document.getElementById("task-actions");
+  stopVoice();
   // taking a job away is on the left; going on with it is on the right, the likeliest step last
   const typed = document.getElementById("task-say")?.value || "";
   const ship = finished(t) && data.upcoming && t.state !== "dropped" && unpushed(data.result);
@@ -659,6 +794,8 @@ function drawTaskState(t, data, refresh) {
     area.value = typed;
     area.oninput = weigh;
     weigh();
+    voiceButton(area, send);
+    mention(area, data.skills || []);
     sendOnEnter(area, send);
   }
 }

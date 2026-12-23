@@ -1,4 +1,4 @@
-/* Keel HQ: a calm mission-control look. Dark by default, light when the system asks for it.
+/* Keel HQ: a calm mission-control look. Dark or light: the system's choice until the owner makes one.
    One accent (signal teal), one attention colour (amber); state colours are used only for state. */
 :root {
   color-scheme: dark;
@@ -11,16 +11,14 @@
   --sans: Inter, -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --r: 10px;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f3f5f8; --bg-2: #eaeef3; --panel: #ffffff; --raise: #f7f9fb; --hover: #eef2f6;
-    --ink: #0f1722; --ink-2: #3a4757; --muted: #697689; --line: #dfe5ec; --line-2: #c9d2dd;
-    --accent: #0f766e; --accent-2: #115e59; --accent-ink: #ffffff; --accent-soft: rgba(15, 118, 110, .09);
-    --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --info: #1d4ed8; --code: #eef2f6;
-    --shadow: 0 1px 2px rgba(15,23,34,.06), 0 4px 16px rgba(15,23,34,.05);
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8; --bg-2: #eaeef3; --panel: #ffffff; --raise: #f7f9fb; --hover: #eef2f6;
+  --ink: #0f1722; --ink-2: #3a4757; --muted: #697689; --line: #dfe5ec; --line-2: #c9d2dd;
+  --accent: #0f766e; --accent-2: #115e59; --accent-ink: #ffffff; --accent-soft: rgba(15, 118, 110, .09);
+  --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --info: #1d4ed8; --code: #eef2f6;
+  --shadow: 0 1px 2px rgba(15,23,34,.06), 0 4px 16px rgba(15,23,34,.05);
   }
-}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { scrollbar-color: var(--line-2) transparent; }
@@ -263,7 +261,9 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .seg button.on { background: var(--accent-soft); color: var(--accent); }
 .tasks a.task { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
 .tasks a.task:hover { background: var(--hover); }
-.tasks a.task .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tasks a.task .what { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12px; font-variant-numeric: tabular-nums; }
+.tasks a.task .t { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tasks a.task .job-team { flex: none; max-width: 45%; margin: 0; justify-content: flex-end; }
 .steps { display: inline-flex; gap: 3px; flex-wrap: wrap; font: 11px var(--mono); color: var(--muted); }
 .steps b { font-weight: 500; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; }
 .steps b.done { color: var(--ok); }
@@ -394,3 +394,28 @@ button.iconed { display: inline-flex; align-items: center; gap: 6px; }
 button.iconed.only { padding-inline: 10px; }
 button.hash { display: inline; padding: 1px 6px; border: 0; border-radius: 6px; background: var(--code); color: var(--ink); font: 12px var(--mono); cursor: copy; vertical-align: baseline; }
 button.hash:hover { background: var(--accent-soft); color: var(--accent); }
+button[hidden] { display: none; }
+button[data-mic][aria-pressed="true"] { color: var(--bad); border-color: var(--bad); animation: listening 1.4s ease-in-out infinite; }
+@keyframes listening { 50% { background: color-mix(in srgb, var(--bad) 18%, transparent); } }
+.crew-chip.now { box-shadow: 0 0 0 1px var(--hue); }
+.crew-chip.later { opacity: .45; }
+.mentions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.mentions[hidden] { display: none; }
+.mentions button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
+#skill-url, #skill-name { flex: 1; min-width: 0; }
+select.library-kind { width: auto; min-width: 7em; flex: 0 0 auto; }
+.crew-doc input[type="text"] { flex: 1; min-width: 0; }
+.tabs { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
+.tabs a { padding: 6px 10px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; }
+.tabs a.active { color: var(--accent); border-color: var(--accent); }
+nav h4 a.head, nav h4 a.head:hover { color: inherit; font: inherit; letter-spacing: inherit; background: none; padding: 0; }
+.role-writer, .crew-chip.role-writer { --hue: #a3e635; }
+.top-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); }
+.top-icon:hover { color: var(--ink); background: var(--hover); }
+.top-icon.active { color: var(--accent); background: var(--accent-soft); }
+.top-icon .ico { width: 16px; height: 16px; }
+#nav { display: flex; flex-direction: column; }
+#nav > * { flex-shrink: 0; }
+#nav .nav-foot { margin: auto 0 0; padding: 12px 8px 2px; display: flex; justify-content: space-between; gap: 8px; font: 11px var(--mono); color: var(--muted); }
+#nav .nav-foot a { display: inline; padding: 0; font: inherit; color: var(--muted); }
+#nav .nav-foot a:hover { color: var(--accent); background: none; }

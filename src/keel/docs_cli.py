@@ -9,7 +9,7 @@ import argparse
 import json
 from typing import Any
 
-from keel.briefing import onboarding
+from keel.briefing import without_docs
 from keel.freshness import stale_docs
 from keel.projects import project_paths
 from keel.store import Workspace
@@ -30,9 +30,7 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
 
 def gather(workspace: Workspace) -> tuple[list[str], list[dict[str, object]]]:
     """(projects with no docs, stale docs with their reasons), every one: not capped like the briefing."""
-    missing = list(
-        onboarding(workspace, None, project_paths(workspace)).get("projects_without_docs", [])
-    )
+    missing = without_docs(workspace, None, project_paths(workspace))
     return missing, [s.to_document() for s in stale_docs(workspace)]
 
 

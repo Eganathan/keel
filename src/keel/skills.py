@@ -1,6 +1,7 @@
-"""Skills a role follows, published somewhere else (a `skill.md` at a web address) and kept here as a saved copy.
-Nothing is fetched while an agent works: a changed skill is shown as a difference first, and the copy changes only
-when the owner accepts it."""
+"""Skills the crew follows: published somewhere else (a `skill.md` at a web address) and kept here as a saved copy,
+or written here by the owner. A role can be given one for every job, and the owner can name one with @ for a single
+job. Nothing is fetched while an agent works: a changed skill is shown as a difference first, and the copy changes
+only when the owner accepts it."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from urllib.parse import urlparse
 from keel.connectors import _check_url, tls_context
 from keel.errors import KeelError, ValidationError
 
+KINDS = ("skill", "spec", "resource")  # how to work, what to meet, what to read
 MAX_BYTES = 60_000
 PROMPT_CAP = 32_000  # characters of one skill in a prompt
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
@@ -69,17 +71,104 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def library(root: Path) -> list[str]:
+    """Every skill kept here, by name."""
+    return sorted(
+        p.stem for p in (root / "crew" / "skills").glob("*.md") if _NAME.fullmatch(p.stem)
+    )
+
+
+def source(root: Path, name: str) -> str:
+    """The address a saved copy came from; "" for one written here."""
+    try:
+        return path_of(root, name).with_suffix(".url").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def kind_of(root: Path, name: str) -> str:
+    try:
+        kind = path_of(root, name).with_suffix(".kind").read_text(encoding="utf-8").strip()
+    except OSError:
+        return KINDS[0]
+    return kind if kind in KINDS else KINDS[0]
+
+
+def set_kind(root: Path, name: str, kind: str) -> None:
+    if kind not in KINDS:
+        raise ValidationError(f"it is one of: {', '.join(KINDS)}")
+    path = path_of(root, name).with_suffix(".kind")
+    if kind == KINDS[0]:
+        path.unlink(missing_ok=True)
+    else:
+        _write(path, kind + "\n")
+
+
+def set_source(root: Path, name: str, url: str) -> None:
+    _write(path_of(root, name).with_suffix(".url"), url + "\n")
+
+
+def name_for(root: Path, url: str) -> str:
+    """What the copy of this address is called here: the owner may have renamed it."""
+    return next((n for n in library(root) if source(root, n) == url), "") or name_of(url)
+
+
+def rename(root: Path, old: str, new: str) -> None:
+    if not _NAME.fullmatch(new):
+        raise ValidationError("a name is small letters, numbers and dashes")
+    if not saved(root, old):
+        raise ValidationError(f"there is nothing called {old}")
+    if saved(root, new):
+        raise ValidationError(f"there is already something called {new}")
+    for suffix in (".md", ".new", ".url", ".kind"):
+        path = path_of(root, old).with_suffix(suffix)
+        if path.is_file():
+            path.replace(path_of(root, new).with_suffix(suffix))
+
+
 def keep(root: Path, url: str) -> str:
     """The first copy of a skill, saved as it is: the owner chose the address just now."""
-    name = name_of(url)
+    name = name_for(root, url)
     if not saved(root, name):
         _write(path_of(root, name), fetch(url))
+    if not source(root, name):
+        set_source(root, name, url)
     return name
+
+
+def write(root: Path, name: str, text: str, kind: str = "") -> None:
+    """A skill in the owner's own words. A changed copy keeps its address, so looking for updates shows what
+    differs and the owner decides."""
+    path = path_of(root, name)
+    if not text.strip() or len(text.encode()) > MAX_BYTES:
+        raise ValidationError("a skill needs some text, of a sensible size")
+    if kind:
+        set_kind(root, name, kind)
+    _write(path, text.strip() + "\n")
+    path_of(root, name, pending=True).unlink(missing_ok=True)
+
+
+def forget(root: Path, name: str) -> None:
+    for path in (path_of(root, name), path_of(root, name, pending=True)):
+        path.unlink(missing_ok=True)
+    for suffix in (".url", ".kind"):
+        path_of(root, name).with_suffix(suffix).unlink(missing_ok=True)
+
+
+def mentioned(root: Path, texts: list[str]) -> list[str]:
+    """What is kept here and named in what the owner wrote, as @name or with its kind (@spec:name), in order."""
+    have = set(library(root))
+    found: dict[str, None] = {}
+    for text in texts:
+        for kind, name in re.findall(r"(?<![\w.@/])@(?:([a-z]+):)?([a-z0-9][a-z0-9-]*)", text):
+            if name in have and kind in {"", kind_of(root, name)}:
+                found[name] = None
+    return list(found)
 
 
 def check(root: Path, url: str) -> str:
     """The difference between the saved copy and what is published now, kept aside to be accepted. "" if none."""
-    name = name_of(url)
+    name = name_for(root, url)
     now, before = fetch(url), saved(root, name)
     pending = path_of(root, name, pending=True)
     if now == before:

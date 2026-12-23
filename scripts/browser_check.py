@@ -199,10 +199,17 @@ FAKE_REF = "env:FAKE_BOT"
 
 
 def extensions_page(page) -> None:  # type: ignore[no-untyped-def]
-    """The Extensions page: without Telegram it says how to set it up (in a terminal); with it, settings save from the page
-    and Pause pauses it (a refused tool list address is covered by the API test)."""
+    """Settings > Telegram: without it the page says how to set it up (in a terminal); with it, settings save from the
+    page and Pause pauses it. Tool lists sit in the Library (a refused address is covered by the API test)."""
+    page.evaluate("h => (location.hash = h)", "#/tool-lists")
+    page.wait_for_selector("[data-reg-add]")
+    check(
+        page.locator("#nav a.active").inner_text() == "Library",
+        "tool lists are part of the Library",
+    )
     page.evaluate("h => (location.hash = h)", "#/extensions")
-    page.wait_for_selector("h1:has-text('Extensions')")
+    page.wait_for_selector("h1:has-text('Telegram')")
+    check(page.locator("#to-settings.active").count() == 1, "Telegram is a tab of Settings")
     check(
         "keel setup --guided" in page.inner_text("main"),
         "no Telegram: the page says how to set it up",
@@ -215,6 +222,9 @@ def extensions_page(page) -> None:  # type: ignore[no-untyped-def]
     page.wait_for_selector("[data-switch='midturn']")
     page.uncheck("[data-switch='midturn']")
     page.wait_for_selector("[data-switch='midturn']:not(:checked)")
+    page.wait_for_selector(
+        "#toast:has-text('Saved')"
+    )  # the box unticks before the server has answered
     check(notify.load_config(notify.user_dir()).midturn is False, "unticking a switch saves it")  # type: ignore[union-attr]
     page.click("[data-pause='1']")
     page.wait_for_selector("text=Resume")

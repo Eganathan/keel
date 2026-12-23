@@ -4,7 +4,10 @@ browser, and each is written to the audit log. No agent starts except by one of 
 from __future__ import annotations
 
 import base64
+import datetime
+import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +80,38 @@ def _projects(ws: Workspace) -> list[dict[str, Any]]:
     return found
 
 
+@lru_cache(maxsize=256)
+def _timed(path: Path, _changed: int) -> tuple[str, int, tuple[str, ...]]:
+    """When a job began, the seconds its turns took and who took them, from its log; read again only when the
+    log changes."""
+    began, open_at, seconds = "", None, 0.0
+    team: dict[str, None] = {}  # in the order each first worked
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            at = datetime.datetime.fromisoformat(row["at"])
+        except (ValueError, KeyError, TypeError):  # a line being written right now
+            continue
+        began = began or row["at"]
+        turn = re.fullmatch(r"(.+?) started(?: on \S+)?", str(row.get("text", "")))
+        if row.get("who") == "keel" and turn:
+            team[turn[1]] = None
+            open_at = at
+        elif row.get("who") in {"keel", "you"}:
+            if open_at and row["who"] == "keel":
+                seconds += (at - open_at).total_seconds()
+            open_at = None
+    return began, round(seconds), tuple(team)
+
+
+def _timing(root: Path, task: str) -> tuple[str, int, tuple[str, ...]]:
+    path = crew_log.path(root, task)
+    try:
+        return _timed(path, path.stat().st_mtime_ns)
+    except OSError:
+        return "", 0, ()
+
+
 def _row(
     ws: Workspace, item: Item, state: dict[str, dict[str, Any]], held: dict[str, str]
 ) -> dict[str, Any]:
@@ -101,8 +136,12 @@ def _row(
         reason = held.get(item.id, "")
         if reason not in {"", "next", "running"}:
             status, why = "held", reason
+    at, seconds, team = _timing(ws.root, item.id)
     return {
         "id": item.id,
+        "at": at or str(item.state_since or ""),
+        "seconds": seconds,
+        "team": list(team),
         "title": item.title,
         "project": project,
         "flow": flow,
@@ -134,7 +173,8 @@ def _rows(ws: Workspace) -> list[dict[str, Any]]:
     rows = [
         _row(ws, i, state, held) for i in [i for i in items if i not in closed] + closed[:EARLIER]
     ]
-    return sorted(rows, key=lambda r: (NEEDS_YOU.get(r["status"], 5), r["id"]))
+    rows.sort(key=lambda r: (r["at"], r["id"]), reverse=True)  # newest first within each group
+    return sorted(rows, key=lambda r: NEEDS_YOU.get(r["status"], 5))
 
 
 def api_crew(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
@@ -142,6 +182,7 @@ def api_crew(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
     return {
         "tasks": _rows(ws),
         "projects": _projects(ws),
+        "skills": _offered(ws.root),
         "budget": crew.load_config(ws.root).budget_usd,
         "telegram": notify.load_config(user_dir()) is not None,
     }
@@ -355,6 +396,7 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
             for name in crew.screenshots(ws.root, item.id)
         ],
         "records": _records(past),
+        "skills": _offered(ws.root),
         "changed": changed,
         "task": row,
         "log": log,
@@ -489,7 +531,8 @@ def api_roles(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
                 "replaced": own,
                 "upstream_changed": moved,
                 "skills": [
-                    {"url": url, "name": skills.name_of(url)} for url in cfg.skills.get(name, [])
+                    {"url": url, "name": skills.name_for(ws.root, url)}
+                    for url in cfg.skills.get(name, [])
                 ],
             }
         )
@@ -557,7 +600,7 @@ def api_skill(state: Any, _q: Query, body: Any) -> dict[str, Any]:
         crew.save_setting(ws.root, "skills", every)
     elif act == "check":
         result["changes"] = [
-            {"name": skills.name_of(url), "diff": diff}
+            {"name": skills.name_for(ws.root, url), "diff": diff}
             for url in urls
             if (diff := skills.check(ws.root, url))
         ]
@@ -567,6 +610,94 @@ def api_skill(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     else:
         raise ValidationError("act is add, remove, check or accept")
     _audit(ws, f"crew_skill_{act}", role)
+    return result
+
+
+def _used_by(ws: Workspace, name: str) -> list[tuple[str, str]]:
+    """The roles given this skill for every job, and the address each was given."""
+    cfg = crew.load_config(ws.root)
+    return [
+        (roles.ROLES[role].title, url)
+        for role, urls in cfg.skills.items()
+        for url in urls
+        if role in roles.ROLES and skills.name_for(ws.root, url) == name
+    ]
+
+
+def _offered(root: Path) -> list[dict[str, str]]:
+    return [{"name": name, "kind": skills.kind_of(root, name)} for name in skills.library(root)]
+
+
+def api_library(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    found = []
+    for name in skills.library(ws.root):
+        used = _used_by(ws, name)
+        url = skills.source(ws.root, name) or (used[0][1] if used else "")
+        roles_using = [title for title, _url in used]
+        found.append(
+            {
+                "name": name,
+                "kind": skills.kind_of(ws.root, name),
+                "url": url,
+                "text": skills.saved(ws.root, name),
+                "roles": roles_using,
+            }
+        )
+    return {"skills": found}
+
+
+def api_keep(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Keep, change, remove or bring up to date one of the owner's skills."""
+    ws = state.workspace()
+    act = _text(body, "act")
+    name = skills.name_of(_text(body, "url")) if act == "add" else _text(body, "name")
+    result: dict[str, Any] = {"ok": True, "name": name}
+    kind = str(body.get("kind") or "")
+    if kind and kind not in skills.KINDS:
+        raise ValidationError(f"it is one of: {', '.join(skills.KINDS)}")
+    if act in {"add", "save"} and name in project_paths(ws):
+        raise ValidationError(f"{name} is a project's name; give the skill another")
+    if act == "add":
+        url = _text(body, "url")
+        name = result["name"] = skills.name_for(ws.root, url)
+        ours = skills.source(ws.root, name) == url or any(u == url for _t, u in _used_by(ws, name))
+        if skills.saved(ws.root, name) and not ours:
+            raise ConflictError(f"you already have something called {name}: rename it first")
+        skills.keep(ws.root, url)
+        if kind:
+            skills.set_kind(ws.root, name, kind)
+    elif act == "save":
+        skills.write(ws.root, name, _text(body, "text"), kind)
+    elif act == "edit":
+        to, text = _text(body, "to"), _text(body, "text")
+        if to != name:
+            if to in project_paths(ws):
+                raise ValidationError(f"{to} is a project's name; choose another")
+            used = _used_by(ws, name)
+            address = skills.source(ws.root, name) or (used[0][1] if used else "")
+            skills.rename(ws.root, name, to)
+            if address:
+                skills.set_source(ws.root, to, address)  # the roles were given the address
+            name = result["name"] = to
+        if text.strip() != skills.saved(ws.root, name).strip():
+            skills.write(ws.root, name, text)
+        if kind:
+            skills.set_kind(ws.root, name, kind)
+    elif act == "remove":
+        if used := _used_by(ws, name):
+            who = ", ".join(sorted({title for title, _url in used}))
+            raise ConflictError(f"{who} uses {name} on every job: take it away on the Roles page")
+        skills.forget(ws.root, name)
+    elif act == "check":
+        url = skills.source(ws.root, name)
+        result["diff"] = skills.check(ws.root, url) if url else ""
+    elif act == "accept":
+        if not skills.accept(ws.root, name):
+            raise ConflictError("there is nothing waiting to be accepted")
+    else:
+        raise ValidationError("act is add, save, edit, remove, check or accept")
+    _audit(ws, f"crew_library_{act}", name)
     return result
 
 
@@ -584,6 +715,7 @@ GET = {
     "/api/crew": api_crew,
     "/api/crew/task": api_task,
     "/api/crew/roles": api_roles,
+    "/api/crew/skills": api_library,
     "/api/crew/shot": api_shot,
     "/api/crew/counts": api_counts,
     "/api/crew/ship": api_ship_plan,
@@ -600,6 +732,7 @@ POST = {
     "/api/crew/stop": api_stop,
     "/api/crew/role": api_role,
     "/api/crew/skill": api_skill,
+    "/api/crew/library": api_keep,
     "/api/crew/pause": api_pause,
     "/api/crew/halt": api_halt,
     "/api/crew/discard": api_discard,

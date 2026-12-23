@@ -41,7 +41,7 @@ async function syncDialog() {
 async function pageModes(id, asDraft) {
   if (id) return pageMode(id, asDraft);
   const data = await api("/api/modes");
-  main.innerHTML = UI.header({
+  main.innerHTML = sectionTabs("modes") + UI.header({
     title: "Modes",
     leadHtml: '<p class="lead">Ways of working your agents follow: plan, review, audit and more. The built-in ones are common-practice starting points, not a certified standard; fork one to change it, or write your own. Your files always win, and Keel never rewrites or deletes them.</p>',
     actionsHtml: UI.button("New mode", { "data-new": true }) + " " + UI.button("Generate commands…", { kind: "primary", "data-sync": true }),

@@ -48,8 +48,8 @@ ROLES = {
                 "first). Note what is unclear.",
                 "a short brief with these sections: The request (the owner's exact words); What is needed "
                 "(fuller, each point testable); Assumptions; Open questions; Stages. Then these lines:\n"
-                "KIND: one of research (a question to answer, nothing changes), fix (a small change), feature "
-                "(needs a design), ui (a feature the user sees).\n"
+                "KIND: one of research (a question to answer, nothing changes), write (an article or a document to "
+                "draft), fix (a small change), feature (needs a design), ui (a feature the user sees).\n"
                 "MODELS: only if this job is harder than usual, such as `planner=opus worker=opus`, and say why.",
                 "guess silently, widen the request, or propose a bigger team than the job needs.",
                 "the brief is written and nothing in the project changed.",
@@ -100,12 +100,27 @@ ROLES = {
             approval=False,
         ),
         Role(
+            "writer",
+            "Writer",
+            card(
+                "Draft what the owner wants to publish or hand to someone, in their voice.",
+                "read the project's writing rules and two or three of its latest pieces first, and follow their "
+                "shape and tone; take facts only from the request and the project; mark each claim you could not "
+                "check with [check]. Keep a draft marked as a draft.",
+                "where the draft is, its outline in a few lines, and what the owner should check or decide.",
+                "publish, clear a draft mark, or make up a fact, a number, a quote or an experience.",
+                "the draft is committed and the project's check passes.",
+            ),
+        ),
+        Role(
             "worker",
             "Worker",
             card(
                 "Build what was asked, and what the approved documents say.",
                 "read the project's AGENTS.md and the code around the change; follow its patterns and reuse its "
-                "components; write the tests with the change; run the checks; commit small steps. To see a page, "
+                "components; write the tests with the change; run the checks; commit small steps. If you had to find "
+                "out something the next job would need (how to run it, where a thing lives, a rule of the place), "
+                "add it to the project's AGENTS.md or the doc it points to, in a line or two. To see a page, "
                 "`keel shot <localhost address or file> --name <what>`, then read the picture; a browser started "
                 "any other way is refused.",
                 "what you changed, how you know it works, and anything left undone.",

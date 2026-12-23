@@ -72,6 +72,7 @@ function qlLink(entry, extra = "") {
 
 function quickLinksNav(key) {
   const pins = info.pins || { installed: false, pinned: [] };
+  if (pins.installed && !pins.pinned.length) return ""; // nothing to show: they are managed in Settings
   if (!pins.installed) return `<h4>Quick links</h4><button type="button" class="mini wide" id="add-quick-links" title="Pin the places your work lives">+ Add quick links</button>`;
   const open = qlOpen();
   const entry = (e) => e.children.length
@@ -97,7 +98,40 @@ function wireQuickLinks() {
   if (add) add.onclick = guard(async () => { await api("/api/preset/quick-links", {}); toast("Quick links added"); await refreshState(); location.hash = "#/links"; route(); });
 }
 
+// pages that share one entry in the sidebar, shown there as tabs
+const SECTION_TABS = {
+  library: [["library", "Skills, specs and resources"], ["modes", "Modes"], ["tool-lists", "Tool lists"]],
+  settings: [["connectors", "Connections"], ["extensions", "Telegram"], ["reports", "Reports"], ["secrets", "Secrets"],
+    ["controls", "Controls"], ["links", "Quick links"], ["setup", "Setup"], ["import", "Import"]],
+};
+const sectionOf = (key) => Object.keys(SECTION_TABS).find((id) => SECTION_TABS[id].some(([page]) => page === key)) || key;
+const sectionTabs = (current) => `<div class="tabs" role="navigation" aria-label="Pages in this section">${SECTION_TABS[sectionOf(current)]
+  .map(([page, label]) => `<a href="#/${page}" ${page === current ? 'class="active" aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+const OWN_SECTION = ["projects", "links"]; // collections the sidebar already lists under their own heading
+
+// light or dark: the choice made here, else what the system says
+const SYSTEM_LIGHT = matchMedia("(prefers-color-scheme: light)");
+function showTheme() {
+  const theme = localStorage.getItem("keel-theme") || (SYSTEM_LIGHT.matches ? "light" : "dark");
+  const button = document.getElementById("theme");
+  document.documentElement.dataset.theme = theme;
+  button.innerHTML = UI.icon(theme === "light" ? "moon" : "sun");
+  button.title = button.ariaLabel = theme === "light" ? "Switch to dark" : "Switch to light";
+  button.onclick = () => { localStorage.setItem("keel-theme", theme === "light" ? "dark" : "light"); showTheme(); };
+}
+SYSTEM_LIGHT.addEventListener("change", showTheme);
+showTheme();
+document.getElementById("to-settings").innerHTML = UI.icon("gear");
+document.getElementById("to-help").innerHTML = UI.icon("help");
+
+// which top bar button stands for the page being read
+function lightTopBar(key) {
+  document.getElementById("to-settings").classList.toggle("active", key === "settings");
+  document.getElementById("to-help").classList.toggle("active", key === "help");
+}
+
 function renderNav(key) {
+  lightTopBar(key);
   const link = (href, label, extra = "", active = false) =>
     `<a href="${esc(href)}" class="${active ? "active" : ""}">${esc(label)}${extra}</a>`;
   const count = (n) => (n ? `<span class="count">${esc(n)}</span>` : "");
@@ -110,29 +144,22 @@ function renderNav(key) {
   const rest = projects.filter((p) => !shown.includes(p));
   const projectLinks = shown.map(projectLink).join("")
     + (rest.length ? fold("projects", `Show ${rest.length} more`, rest.map(projectLink).join("")) : "");
+  const hasProjects = (info.collections || []).some((c) => c.id === "projects");
   const collections = (info.collections || [])
+    .filter((c) => !OWN_SECTION.includes(c.id))
     .map((c) => link(L(`c/${c.id}`), c.title, count(counts[c.id] ?? c.items), key === `c/${c.id}`))
     .join("");
   nav.innerHTML =
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
     link(L("crew"), "Crew", '<span class="count" id="crew-count" hidden></span>', key === "crew") +
+    link("#/library", "Library", "", key === "library") +
     quickLinksNav(key) +
-    `<h4>Projects<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
+    `<h4>${hasProjects ? '<a class="head" href="#/c/projects" title="Every project and its details">Projects</a>' : "Projects"}<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
     (scope ? link("#/home", "All projects", "", false) : "") +
     (projectLinks || `<p class="muted nav-note">No projects tracked yet.</p>`) +
     (found ? `<a href="#" data-pick class="suggest">${found} folder${found === 1 ? "" : "s"} found</a>` : "") +
-    `<h4>${scope ? esc(scope) : "Collections"}${scope ? "" : '<button type="button" class="mini" id="add-collection" title="New collection" aria-label="New collection">+</button>'}</h4>${collections}` +
-    fold("tools", "Tools and settings",
-    link("#/import", "Import", "", key === "import") +
-    link("#/connectors", "Connectors", "", key === "connectors") +
-    link("#/secrets", "Secrets", "", key === "secrets") +
-    link("#/controls", "Controls", "", key === "controls") +
-    link("#/extensions", "Extensions", "", key === "extensions") +
-    link("#/modes", "Modes", "", key === "modes") +
-    link("#/reports", "Reports", "", key === "reports") +
-    link("#/setup", "Setup", "", key === "setup") +
-    link("#/help", "Help", "", key === "help"),
-    ["import", "connectors", "secrets", "controls", "extensions", "modes", "reports", "setup", "help"].includes(key));
+    `<h4>${scope ? esc(scope) : "Collections"}${scope ? "" : '<button type="button" class="mini" id="add-collection" title="New collection" aria-label="New collection">+</button>'}</h4>${collections}`;
+  nav.insertAdjacentHTML("beforeend", `<p class="nav-foot"><a href="https://keel.eknath.dev/" target="_blank" rel="noopener noreferrer">keel.eknath.dev</a><span>v${esc(info.version || "")}</span></p>`);
   nav.querySelectorAll("[data-fold]").forEach((d) => (d.ontoggle = () => sessionStorage.setItem(`keel-fold-${d.dataset.fold}`, d.open ? "1" : "0")));
   const pick = guard(async () => {
     const paths = await chooseFolders();
@@ -151,6 +178,7 @@ function renderNav(key) {
 }
 
 let navKey = null; // which sidebar entry is active, so the sidebar can be redrawn after a change
+let pageKey = null; // the page being read; several can share one entry
 
 async function refreshState() {
   info = await api("/api/state");
@@ -201,7 +229,6 @@ function stateBlock(section) {
 function pendingCard(pending) {
   const list = [
     ...pending.unregistered.map((u) => `Folder <code>${esc(u.path)}</code> is not registered${u.stack ? ` (${esc(u.stack)})` : ""}`),
-    ...pending.projects_without_docs.map((p) => `Project <code>${esc(p)}</code> has no docs yet`),
     ...pending.stale_docs.map((d) => `Doc <code>${esc(d.id)}</code> is stale: ${esc(d.reason)}`),
   ];
   return UI.card({ tone: "warn", html: `<strong>Onboarding is pending.</strong><ul>${list.map((l) => `<li>${l}</li>`).join("")}</ul>${UI.button("Open setup", { kind: "primary", href: "#/setup" })}` });
@@ -242,7 +269,7 @@ async function pageHome(project) {
   const pending = briefing.onboarding;
   const projects = briefing.projects || [];
   const sum = (key) => projects.reduce((n, p) => n + (p[key] || 0), 0);
-  const attention = pending ? pending.unregistered.length + pending.projects_without_docs.length + pending.stale_docs.length : 0;
+  const attention = pending ? pending.unregistered.length + pending.stale_docs.length : 0;
   const tiles = projects.length && !project
     ? UI.tiles([[projects.length, "Projects", "accent"], [sum("in_flight"), "In flight", "info"], [sum("open"), "Open", "ok"], [attention, "Needs attention", attention ? "warn" : "ok"]])
     : "";
@@ -635,7 +662,7 @@ async function pageNewCollection() {
 
 async function pageImport() {
   const options = UI.options(info.collections.map((c) => [c.id, c.title]));
-  main.innerHTML = UI.header({ title: "Import", lead: "Bring in what you already have. Nothing is written until you have seen the preview and press Import." })
+  main.innerHTML = sectionTabs("import") + UI.header({ title: "Import", lead: "Bring in what you already have. Nothing is written until you have seen the preview and press Import." })
     + `<form class="card form" id="import-form" autocomplete="off">`
     + UI.field({ id: "imp-kind", label: "What are you importing?", type: "select", optionsHtml: UI.options([["checklist", "A Markdown checklist (- [ ] and - [x] lines), one item per line"], ["docs", "A folder of Markdown files, one item per file"], ["bookmarks", "Your browser's exported bookmarks (an HTML file): folders become groups, bookmarks become links"]]) })
     + UI.field({ id: "imp-path", star: false, label: "Path inside your project folder", required: true, placeholder: "notes/backlog.md", hintHtml: `<span class="hint">Relative to <code>${esc(info.workspace.project_dir)}</code>. Files outside it are refused. A folder of Markdown files is linked, not copied: each item points at its file, so keep the files where they are.</span>` })
@@ -933,7 +960,7 @@ async function pageConnectors() {
   const [data, reportList] = await Promise.all([api("/api/connectors"), api("/api/reports")]);
   const info = { platform: data.platform, keychain: data.keychain };
   const kindCards = Object.entries(KINDS).map(([k, v]) => UI.card({ link: true, class: "kind", role: "button", tabindex: "0", "data-kind": k, html: `<strong>${esc(v.title)}</strong><p class="muted">${esc(v.blurb)}</p>` })).join("");
-  main.innerHTML = UI.header({ title: "Connectors", lead: "Where messages and reports may go. Each connector keeps only a pointer to its secret; you save the secret yourself, and the page confirms it is there. Check a connector to prove it works, then send yourself a test." })
+  main.innerHTML = sectionTabs("connectors") + UI.header({ title: "Connectors", lead: "Where messages and reports may go. Each connector keeps only a pointer to its secret; you save the secret yourself, and the page confirms it is there. Check a connector to prove it works, then send yourself a test." })
     + UI.card({ html: UI.field({ id: "mode", label: "Sending (what an agent may do)", type: "select", optionsHtml: UI.options(Object.entries(MODES), data.outbound) }) + '<p class="muted">Your own test messages from this page always work, whatever this says.</p>' })
     + UI.section("Your connectors")
     + (data.connectors.length ? data.connectors.map((c) => connectorCard(c, info)).join("") : UI.empty("No connectors yet. Add one below."))
@@ -993,7 +1020,7 @@ async function pageSecrets() {
       <p class="muted">Used by ${s.used_by.map((u) => `<code>${esc(u)}</code>`).join(", ")}</p>
       ${s.found ? "" : `<p class="muted">${esc(how.text)}</p>${how.code ? UI.code(`sec-${esc(s.name)}`, how.code) : ""}`}` });
   };
-  main.innerHTML = UI.header({ title: "Secrets", lead: "Every password, token and key your workspace refers to. Keel never stores a value: it keeps only where to find it, and this page tells you which ones are set. A value is never shown." })
+  main.innerHTML = sectionTabs("secrets") + UI.header({ title: "Secrets", actionsHtml: UI.button("New connection", { kind: "primary", href: "#/connectors" }), lead: "Every password, token and key your workspace refers to. Keel never stores a value: it keeps only where to find it, and this page tells you which ones are set. A value is never shown." })
     + UI.tiles([[data.secrets.length, "Referenced", "accent"], [data.secrets.length - missing.length, "Found", "ok"], [missing.length, "Missing", missing.length ? "warn" : "ok"]])
     + `<p class="muted">“Found” means this page can see it. Your agent runs in its own environment, which may differ: after saving a secret, restart your agent, then ask it whether the secret is available to it. An environment variable is only seen by programs started after it was set; the keychain is seen at once.</p>`
     + (data.secrets.length ? data.secrets.map(row).join("") : UI.empty("Nothing refers to a secret yet. A secret field on an item, or a connector, will appear here."));
@@ -1062,9 +1089,9 @@ function fillLogs(box) {
 
 async function refreshRuns() {
   clearTimeout(controlsTimer);
-  if (navKey !== "controls") return;
+  if (pageKey !== "controls") return;
   const data = await api("/api/actions");
-  if (navKey !== "controls" || !document.getElementById("runs")) return;
+  if (pageKey !== "controls" || !document.getElementById("runs")) return;
   drawRuns(data.runs);
   if (data.runs.some((r) => r.state === "running")) controlsTimer = setTimeout(guard(refreshRuns), 3000);
 }
@@ -1106,7 +1133,7 @@ async function pageControls() {
   const rows = data.actions;
   const waiting = rows.filter((r) => r.status === "unapproved" || r.status === "changed").length;
   const running = data.runs.filter((r) => r.state === "running").length;
-  main.innerHTML = UI.header({ title: "Controls", lead: "Saved scripts and switches. You can run everything here without an agent. A script your agent saved is ready at once; one added by hand, or changed since, waits until you have read it. They run on your machine with your permissions." })
+  main.innerHTML = sectionTabs("controls") + UI.header({ title: "Controls", lead: "Saved scripts and switches. You can run everything here without an agent. A script your agent saved is ready at once; one added by hand, or changed since, waits until you have read it. They run on your machine with your permissions." })
     + `<div class="tiles"><div id="controls-running">${UI.tile(running, "Running", running ? "ok" : "accent")}</div>${UI.tile(rows.length, "Actions", "accent")}${UI.tile(waiting, "Waiting for you", waiting ? "warn" : "ok")}</div>`
     + '<div id="runs"></div>'
     + UI.section("Actions")
@@ -1205,19 +1232,25 @@ async function pageExtensions() {
       <label>Wait for a reply (minutes) <input type="number" min="0" max="240" value="${t.listen_minutes}" data-number="listen_minutes" style="width:5em"></label>
       <label>Keep the Mac awake (minutes) <input type="number" min="0" max="120" value="${t.awake_minutes}" data-number="awake_minutes" style="width:5em"></label></div>
       <p class="muted">Waiting happens only while you are away from the keyboard (${esc(String(t.away_seconds))} s idle)${t.listen_when === "always" ? "; testing mode is on for the next hour" : ""}.</p>` });
+  main.innerHTML = sectionTabs("extensions") + UI.header({ title: "Telegram", lead: "Set up once on this machine, for every project." }) + telegram;
+  onChange(main, "[data-switch]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.switch, value: el.checked }); toast("Saved"); await pageExtensions(); }));
+  onChange(main, "[data-choice]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.choice, value: el.value }); toast("Saved"); }));
+  onChange(main, "[data-number]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.number, value: parseInt(el.value, 10) || 0 }); toast("Saved"); }));
+  on(main, "[data-pause]", guard(async (el) => { await api("/api/extensions/pause", { paused: el.dataset.pause === "1" }); await pageExtensions(); }));
+}
+
+// lists of tools published on the web, part of the library
+async function pageToolLists() {
+  const data = await api("/api/extensions");
   const lists = data.registries.length
     ? data.registries.map((r) => `<div class="row"><code>${esc(r.url)}</code> <span class="muted">${r.count} tools, fetched ${esc(r.fetched.slice(0, 10))}</span><span class="spacer"></span>${UI.button("Remove", { kind: "danger", "data-reg-remove": r.url })}</div>`).join("") + `<p>${UI.button("Refresh all", { "data-reg-refresh": "1" })}</p>`
     : `<p class="muted">None yet. Add one so your agent can also be pointed to tools published elsewhere.</p>`;
   const registry = UI.card({ html: `<strong>Tool lists</strong><p class="muted">Lists of tools published on the web (for example the Tools site). They are fetched only when you add or refresh one; searching reads the saved copy and never goes online. What they say is only a suggestion: Keel never runs it.</p>${lists}
     <div class="row"><input type="url" id="reg-url" placeholder="https://tools.eknath.dev/index.json" style="flex:1">${UI.button("Add", { kind: "primary", "data-reg-add": "1" })}</div>` });
-  main.innerHTML = UI.header({ title: "Extensions", lead: "Things that live on this machine rather than in one project. They are set up once and every project uses them." }) + telegram + registry;
-  onChange(main, "[data-switch]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.switch, value: el.checked }); toast("Saved"); await pageExtensions(); }));
-  onChange(main, "[data-choice]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.choice, value: el.value }); toast("Saved"); }));
-  onChange(main, "[data-number]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.number, value: parseInt(el.value, 10) || 0 }); toast("Saved"); }));
-  on(main, "[data-pause]", guard(async (el) => { await api("/api/extensions/pause", { paused: el.dataset.pause === "1" }); await pageExtensions(); }));
-  on(main, "[data-reg-add]", guard(async () => { await api("/api/extensions/registry/add", { url: document.getElementById("reg-url").value }); toast("Added"); await pageExtensions(); }));
-  on(main, "[data-reg-refresh]", guard(async () => { await api("/api/extensions/registry/refresh", {}); toast("Refreshed"); await pageExtensions(); }));
-  on(main, "[data-reg-remove]", guard(async (el) => { await api("/api/extensions/registry/remove", { url: el.dataset.regRemove }); toast("Removed"); await pageExtensions(); }));
+  main.innerHTML = sectionTabs("tool-lists") + UI.header({ title: "Tool lists", lead: "Tools published elsewhere that your agents may be pointed to." }) + registry;
+  on(main, "[data-reg-add]", guard(async () => { await api("/api/extensions/registry/add", { url: document.getElementById("reg-url").value }); toast("Added"); await pageToolLists(); }));
+  on(main, "[data-reg-refresh]", guard(async () => { await api("/api/extensions/registry/refresh", {}); toast("Refreshed"); await pageToolLists(); }));
+  on(main, "[data-reg-remove]", guard(async (el) => { await api("/api/extensions/registry/remove", { url: el.dataset.regRemove }); toast("Removed"); await pageToolLists(); }));
 }
 
 // -- the Quick links page: pin, order, and add -----------------------------------------------------------------
@@ -1225,7 +1258,7 @@ async function pageExtensions() {
 async function pageQuickLinks() {
   const data = await api("/api/pins?all=1");
   if (!data.installed) {
-    main.innerHTML = UI.header({ title: "Quick links", lead: "Bookmarks for the places your work lives: stores, internal docs, tools. Pinned ones show in the sidebar and in your agent's briefing." })
+    main.innerHTML = sectionTabs("links") + UI.header({ title: "Quick links", lead: "Bookmarks for the places your work lives: stores, internal docs, tools. Pinned ones show in the sidebar and in your agent's briefing." })
       + UI.empty("No quick links yet.", UI.button("Add quick links", { kind: "primary", id: "install-ql" }));
     document.getElementById("install-ql").onclick = guard(async () => { await api("/api/preset/quick-links", {}); await refreshState(); pageQuickLinks(); });
     return;
@@ -1242,7 +1275,7 @@ async function pageQuickLinks() {
     ${e.url ? `<p>${qlLink(e)}</p>` : ""}
     ${e.children.length ? `<ul class="links">${e.children.map((c) => `<li>${qlLink(c)} <span class="muted">${esc(c.description)}</span> <a class="muted" href="#/edit/links/${esc(c.id)}">edit</a></li>`).join("")}</ul>` : (e.url ? "" : '<p class="muted">An empty group. Add a link to it below.</p>')}` });
   const groups = data.entries.filter((e) => !e.url);
-  main.innerHTML = UI.header({ title: "Quick links", lead: "The places your work lives. Pinned entries show in the sidebar, in this order, and in your agent's briefing (titles and descriptions, never addresses), so give each a short title and a one-line description of what it is and when to use it." })
+  main.innerHTML = sectionTabs("links") + UI.header({ title: "Quick links", lead: "The places your work lives. Pinned entries show in the sidebar, in this order, and in your agent's briefing (titles and descriptions, never addresses), so give each a short title and a one-line description of what it is and when to use it." })
     + UI.section("Pinned order")
     + (pinned.length ? `<ul class="pin-order" id="pin-order">${orderRows}</ul><p class="muted">Drag to reorder, or use the arrows.</p>` : UI.empty("Nothing is pinned yet. Pin an entry below."))
     + UI.section("Add")
@@ -1290,7 +1323,7 @@ async function pageQuickLinks() {
 async function pageReports() {
   const [list, data] = await Promise.all([api("/api/reports"), api("/api/connectors")]);
   const rows = list.reports.map((r) => [`<a href="/report/${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>`, `${Math.max(1, Math.round(r.bytes / 1024))} KB`, esc(new Date(r.modified * 1000).toLocaleString()), UI.button("Send…", { "data-send": r.name })]);
-  main.innerHTML = UI.header({ title: "Reports", leadHtml: '<p class="lead">PDF reports made from Markdown with a browser on this machine (Chrome, Chromium, Edge or Brave). They stay in <code>.keel/local/reports</code>, which git ignores.</p>' })
+  main.innerHTML = sectionTabs("reports") + UI.header({ title: "Reports", leadHtml: '<p class="lead">PDF reports made from Markdown with a browser on this machine (Chrome, Chromium, Edge or Brave). They stay in <code>.keel/local/reports</code>, which git ignores.</p>' })
     + (rows.length ? UI.table(["Report", "Size", "Made", ""], rows) : UI.empty("No reports yet."))
     + `<form class="card form" id="rep-form" autocomplete="off"><h3>New report</h3>`
     + UI.field({ id: "rp-title", star: false, label: "Title", required: true, maxlength: "200" })
@@ -1347,7 +1380,7 @@ async function pageSetup() {
       <select id="setup-mode" aria-label="Agent setup mode">${UI.options([["ask", "Ask me first"], ["auto", "Decide and report"]], checklist.mode)}</select></div>
     <p class="muted">${esc(checklist.summary)}. In <em>ask</em> mode an agent puts each decision to you; in <em>auto</em> it applies the defaults and tells you what it did. It never moves your folders or writes secrets.</p>
     <ul class="checklist">${checklist.steps.map((step) => `<li>${UI.pill(step.state, tone[step.state] || "")} <strong>${esc(step.title)}</strong> <span class="muted">${esc(step.detail)}</span></li>`).join("")}</ul>` });
-  main.innerHTML = UI.header({ title: "Setup", lead: "Each step is safe to repeat. Nothing is written until you press a button." }) + modeCard + UI.steps([
+  main.innerHTML = sectionTabs("setup") + UI.header({ title: "Setup", lead: "Each step is safe to repeat. Nothing is written until you press a button." }) + modeCard + UI.steps([
     UI.step(1, "Workspace", `<p>“${esc(info.workspace.name)}” lives in <code>${esc(info.workspace.root)}</code>, which is git-friendly and hidden from your project's own folders.</p>`, true),
     UI.step(2, "Projects", `<p>Folders that look like projects (a git repository or a build file). Registering them lets the briefing show each one.</p>
       ${found.length ? projectsRows + (found.some((c) => !c.registered) ? `<p>${UI.button("Register selected", { kind: "primary", id: "register" })}</p>` : "") : '<p class="muted">No project folders found under this folder.</p>'}`, allRegistered),
@@ -1535,7 +1568,8 @@ async function route() {
     if (mine !== turn) return;
     if (!info.workspace && parts[0] !== "help") { await pageSetup(); return; }
     const key = ["c", "new", "edit", "board"].includes(parts[0]) && parts[1] ? `c/${parts[1]}` : parts[0];
-    navKey = key === "actions" ? "controls" : key;
+    pageKey = key === "actions" ? "controls" : key;
+    navKey = sectionOf(pageKey);
     renderNav(navKey);
     renderHealth();
     if (parts[0] === "home") await pageHome(scope);
@@ -1546,6 +1580,7 @@ async function route() {
     else if (parts[0] === "new") await pageForm(parts[1], null, parts[2]);
     else if (parts[0] === "edit") await pageForm(parts[1], parts[2]);
     else if (parts[0] === "crew") await pageCrew(parts[1]);
+    else if (parts[0] === "library") await pageLibrary();
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();
     else if (parts[0] === "secrets") await pageSecrets();
@@ -1553,6 +1588,7 @@ async function route() {
     else if (parts[0] === "reports") await pageReports();
     else if (parts[0] === "controls" || parts[0] === "actions") await pageControls();
     else if (parts[0] === "extensions") await pageExtensions();
+    else if (parts[0] === "tool-lists") await pageToolLists();
     else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();

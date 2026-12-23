@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
@@ -407,3 +408,77 @@ def test_the_steps_to_check_a_job_are_on_top_and_a_command_is_kept_only_as_shown
     assert live.post("/api/crew/preview", {"id": task, "keep": data["keep"]})[0] == 200
     assert crew.load_config(ws.root).previews["app"] == {"command": "serve --port {port}"}
     assert live.get(f"/api/crew/task?id={task}")[1]["can_try"]
+
+
+def test_the_list_says_when_a_job_was_and_how_long_the_crew_worked(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    rows = [
+        ("you", "do it", "10:00:00"),
+        ("keel", "Worker started on haiku", "10:00:10"),
+        ("keel", "Worker: done", "10:02:10"),
+        ("you", "Approved.", "11:00:00"),
+        ("keel", "QA started on haiku", "11:00:00"),
+        ("keel", "QA: done", "11:00:30"),
+    ]
+    crew_log.path(ws_of(root).root, task).write_text(
+        "".join(
+            json.dumps({"at": f"2026-12-23T{at}+05:30", "who": who, "text": text}) + "\n"
+            for who, text, at in rows
+        )
+    )
+    row = next(r for r in live.get("/api/crew")[1]["tasks"] if r["id"] == task)
+    assert (row["at"], row["seconds"]) == ("2026-12-23T10:00:00+05:30", 150)
+    assert row["team"] == ["Worker", "QA"]  # everyone who took a turn, not only the latest round's
+
+
+def test_the_owner_keeps_skills_of_their_own_and_the_composer_offers_them(
+    live: Client, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(skills, "fetch", lambda url: "from there\n")
+
+    def act(body: dict[str, str]) -> tuple[int, Any]:
+        return live.post("/api/crew/library", body)
+
+    assert act({"act": "save", "name": "writing", "text": "Be brief."})[0] == 200
+    assert act({"act": "add", "url": "https://example.com/skills/spec/skill.md"})[0] == 200
+    assert act({"act": "save", "name": "app", "text": "a project's name"})[0] == 400
+    kept = {s["name"]: s for s in live.get("/api/crew/skills")[1]["skills"]}
+    assert kept["writing"]["text"] == "Be brief.\n" and kept["writing"]["url"] == ""
+    assert kept["spec"]["url"] == "https://example.com/skills/spec/skill.md"
+    offered = live.get("/api/crew")[1]["skills"]
+    assert offered == [{"name": "spec", "kind": "skill"}, {"name": "writing", "kind": "skill"}]
+    assert act({"act": "save", "name": "pay", "text": "x", "kind": "spec"})[0] == 200
+    assert {"name": "pay", "kind": "spec"} in live.get("/api/crew")[1]["skills"]
+    assert act({"act": "remove", "name": "pay"})[0] == 200
+    live.post("/api/crew/skill", {"act": "add", "id": "worker", "url": kept["spec"]["url"]})
+    said = act({"act": "remove", "name": "spec"})
+    assert said[0] == 409 and "Worker" in said[1]["error"]  # a role still uses it
+    assert act({"act": "remove", "name": "writing"})[0] == 200
+    assert [s["name"] for s in live.get("/api/crew")[1]["skills"]] == ["spec"]
+
+
+def test_a_library_entry_can_be_renamed_and_its_role_keeps_it(
+    live: Client, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.com/skills/design/skill.md"
+    monkeypatch.setattr(skills, "fetch", lambda _url: "shop screens\n")
+    live.post("/api/crew/skill", {"act": "add", "id": "worker", "url": url})
+    status, said = live.post(
+        "/api/crew/library",
+        {
+            "act": "edit",
+            "name": "design",
+            "to": "shop-design",
+            "kind": "spec",
+            "text": "shop screens\n",
+        },
+    )
+    assert (status, said["name"]) == (200, "shop-design")
+    entry = live.get("/api/crew/skills")[1]["skills"][0]
+    assert (entry["name"], entry["kind"], entry["url"]) == ("shop-design", "spec", url)
+    assert entry["roles"] == ["Worker"]
+    worker = next(r for r in live.get("/api/crew/roles")[1]["roles"] if r["id"] == "worker")
+    assert [s["name"] for s in worker["skills"]] == ["shop-design"]

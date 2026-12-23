@@ -27,10 +27,10 @@ PAUSE = 20  # seconds between looks for an answer while watching
 
 
 FLOW_HELP = (
-    "auto: the project manager sizes the job and picks the team. research: a question, answered. quick: worker "
+    "auto: the project manager sizes the job and picks the team. research: a question, answered. write: a writer drafts it. quick: worker "
     "then QA. full: planner, worker, QA. ui: full with a designer"
 )
-FLOW_CHOICES = ["auto", "research", "quick", "full", "ui"]
+FLOW_CHOICES = ["auto", "research", "write", "quick", "full", "ui"]
 
 
 def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:

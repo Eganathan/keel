@@ -35,6 +35,11 @@ const UI = {
       ship: "M8 13V3M4 7l4-4 4 4M3 13.5h10",
       play: "M5 3l8 5-8 5Z",
       x: "M4 4l8 8M12 4l-8 8",
+      mic: "M8 1.8a2.2 2.2 0 0 0-2.2 2.2v3.8a2.2 2.2 0 0 0 4.4 0V4A2.2 2.2 0 0 0 8 1.8ZM3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M5.5 14.5h5",
+      sun: "M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM8 1v1.5M8 13.5V15M1 8h1.5M13.500 8H15M3 3l1.1 1.1M11.900 11.900 13 13M13 3l-1.1 1.1M4.1 11.900 3 13",
+      moon: "M13.500 9.500A5.800 5.800 0 0 1 6.500 2.500a5.800 5.800 0 1 0 7 7Z",
+      gear: "M8 5.800a2.200 2.200 0 1 0 0 4.400 2.200 2.200 0 0 0 0-4.400ZM6.900 1.500h2.2l.35 1.800 1.200.7 1.700-.6 1.1 1.900-1.4 1.2v1.400l1.400 1.200-1.1 1.900-1.700-.6-1.200.7-.35 1.800H6.900l-.35-1.800-1.200-.7-1.7.6-1.1-1.9 1.400-1.2V7.200L2.550 6l1.1-1.900 1.700.6 1.200-.7Z",
+      help: "M8 1.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13ZM6 6.200a2 2 0 1 1 2.800 1.8c-.5.25-.8.6-.8 1.200v.3M8 11.700v.1",
       steps: "M6 4h8M6 8h8M6 12h8M2 4h.5M2 8h.5M2 12h.5",
       reply: "M2.5 3h11v8H7l-3.5 3v-3h-1Z",
       image: "M2 3h12v10H2ZM2 11l3.5-3.500 3 3 2-2 3.500 3.500M10.500 6h.01",
@@ -198,5 +203,78 @@ function chooseFolders() {
     yes.onclick = () => dialog.close("yes");
     dialog.onclose = () => { const done = dialog.returnValue === "yes"; dialog.remove(); resolve(done ? [...picked] : null); };
     show("").then(() => dialog.showModal()).catch((e) => { dialog.remove(); toast(e.message, true); resolve(null); });
+  });
+}
+
+// Speaking instead of typing, where the browser can turn speech into text. The browser does it: on this computer
+// when it can; otherwise its maker's service may get the recording, and you are told that once
+const speechApi = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+let voiceNow = null; // one box listens at a time
+const stopVoice = () => voiceNow && voiceNow.abort();
+window.addEventListener("hashchange", stopVoice);
+
+const NO_SPEECH_ENGINE = "This browser could not turn speech into text. Chrome, Edge and Safari can; other browsers built on Chromium often cannot. Your Mac's own dictation works in any box.";
+const VOICE_ERRORS = {
+  "not-allowed": "The browser did not allow the microphone. Allow it for this page and try again.",
+  "service-not-allowed": "Speech to text is off. On a Mac, turn on Dictation in System Settings, Keyboard.",
+  "audio-capture": "No microphone was found.",
+  network: NO_SPEECH_ENGINE,
+  "language-not-supported": NO_SPEECH_ENGINE,
+};
+
+const within = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(done, ms, false))]);
+
+async function speechOnThisComputer(api, lang) {
+  if (!api.available) return false;
+  const wanted = { langs: [lang], processLocally: true };
+  const state = await api.available(wanted);
+  if (state === "available") return true;
+  return state === "downloadable" && Boolean(await api.install(wanted));
+}
+
+// a microphone button before `send`, writing into `area`; nothing where the browser cannot
+function voiceButton(area, send) {
+  if (!speechApi()) return;
+  send.insertAdjacentHTML("beforebegin", UI.button("Speak", { icon: "mic", iconOnly: true, "data-mic": true, "aria-pressed": "false", title: "Speak instead of typing; press again to stop" }));
+  const button = send.previousElementSibling;
+  send.addEventListener("click", stopVoice); // what was sent must not be written back
+  button.onclick = guard(async () => {
+    if (voiceNow) return voiceNow.stop();
+    const api = speechApi();
+    const lang = navigator.language || "en-US";
+    // some browsers never answer this question, and a button that does nothing is the worst reply
+    const here = await within(speechOnThisComputer(api, lang).catch(() => false), 2000);
+    if (!here && !localStorage.getItem("keel-voice-ok")) {
+      const yes = await confirmDialog({ title: "Speak instead of typing?", bodyHtml: "Your browser turns speech into text, and may send the recording to its maker's service to do it (Google for Chrome, Apple for Safari). Keel itself keeps and sends no audio.", confirm: "Use the microphone", kind: "primary" });
+      if (!yes) return;
+      localStorage.setItem("keel-voice-ok", "1");
+    }
+    const speech = new api();
+    Object.assign(speech, { lang, continuous: true, interimResults: true });
+    if (here) speech.processLocally = true;
+    const typed = area.value.trimEnd();
+    speech.onresult = (e) => {
+      const said = Array.from(e.results, (result) => result[0].transcript).join("").trim();
+      area.value = [typed, said].filter(Boolean).join(" ");
+      area.dispatchEvent(new Event("input"));
+    };
+    speech.onerror = (e) => {
+      if (!["aborted", "no-speech"].includes(e.error)) toast(VOICE_ERRORS[e.error] || `The microphone stopped: ${e.error}`, true);
+    };
+    // nothing heard from the engine at all: say so (long enough to answer the browser's own microphone question)
+    const silent = setTimeout(() => {
+      speech.abort();
+      toast(NO_SPEECH_ENGINE, true);
+    }, 15000);
+    speech.onstart = () => clearTimeout(silent);
+    speech.onend = () => {
+      clearTimeout(silent);
+      voiceNow = null;
+      button.setAttribute("aria-pressed", "false");
+    };
+    speech.start();
+    voiceNow = speech;
+    button.setAttribute("aria-pressed", "true");
+    area.addEventListener("keydown", () => speech.stop(), { once: true }); // typing takes over
   });
 }

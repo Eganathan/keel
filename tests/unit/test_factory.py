@@ -659,3 +659,23 @@ def test_a_role_is_handed_what_was_said_not_the_repeated_lists() -> None:
     assert (
         "committed" not in told and "no check was run" not in told and "no dependency" not in told
     )
+
+
+def test_the_worker_leaves_what_it_learned_for_the_next_job() -> None:
+    brief = roles.ROLES["worker"].brief
+    assert "AGENTS.md" in brief and "next job" in brief
+
+
+def test_a_writer_drafts_alone_and_the_same_writer_takes_the_corrections(auto: Workspace) -> None:
+    assert step(auto, Agent(brief("write"))) == "next"
+    agent = Agent(says("The draft is in posts/first.md.\nCREW: DONE drafted"))
+    assert step(auto, agent) == "done"  # no QA, no designer and no steps to run it
+    line = agent.calls[0]
+    assert "Your role: Writer." in flag(line, "-p")
+    assert "Edit" not in flag(line, "--disallowedTools")  # it writes the draft itself
+    assert "WebSearch" not in flag(line, "--allowedTools")
+    assert crew.answer(auto, "one", "shorter, please")
+    again = Agent(says("Cut it in half.\nCREW: DONE redrafted"))
+    assert step(auto, again) == "done"
+    assert flag(again.calls[0], "--resume") == "s-1"  # it remembers what it wrote
+    assert "shorter, please" in flag(again.calls[0], "-p")

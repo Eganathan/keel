@@ -88,7 +88,7 @@ Without MCP, the same from a terminal: `keel context`, `keel search <words>`, `k
 def onboarding_body() -> str:
     return """## Onboarding and refresh (Keel)
 
-When `briefing` has an `onboarding` section (folders not registered as projects, projects without docs, stale
+When `briefing` has an `onboarding` section (folders not registered as projects, stale
 docs), offer to handle it and wait for the user's go-ahead. Never change a project's source files; write only
 the Markdown documents below and, through the tools, the workspace.
 
@@ -125,7 +125,7 @@ def skill_text() -> str:
 
 ONBOARD_DESCRIPTION = (
     "Use when the user asks to onboard, set up or refresh Keel for this folder, or when the briefing reports "
-    "onboarding pending: folders not registered as projects, projects without docs, or stale docs. Registers "
+    "onboarding pending: folders not registered as projects, or stale docs. Registers "
     "the projects, writes their structure, architecture, conventions and command docs, and keeps them current."
 )
 

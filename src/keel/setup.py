@@ -232,14 +232,10 @@ def _modes(ws: Workspace) -> Step:
 def _docs(ws: Workspace) -> Step:
     title = "Project docs"
     pending = onboarding(ws, None, project_paths(ws))
-    missing, stale = pending.get("projects_without_docs", []), pending.get("stale_docs", [])
-    if not (missing or stale):
-        return Step("docs", title, "done", "Every tracked project has docs, and none is stale.")
-    parts = []
-    if missing:
-        parts.append(f"no docs yet: {', '.join(missing)}")
-    if stale:
-        parts.append(f"stale: {', '.join(d['id'] for d in stale[:5])}")
+    stale = pending.get("stale_docs", [])
+    if not stale:
+        return Step("docs", title, "done", "No doc is stale. New ones are written as work goes on.")
+    parts = [f"stale: {', '.join(d['id'] for d in stale[:5])}"]
     return Step(
         "docs",
         title,

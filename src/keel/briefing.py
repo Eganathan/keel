@@ -102,31 +102,34 @@ def _collection_section(
     return section
 
 
-def onboarding(workspace: Workspace, project: str | None, paths: dict[str, str]) -> dict[str, Any]:
-    """What is waiting to be done: folders not yet registered, projects with no docs, docs gone stale."""
+def without_docs(workspace: Workspace, project: str | None, paths: dict[str, str]) -> list[str]:
+    """Projects that have no docs yet. Not something waiting: docs are written as work teaches something."""
     base = project_dir(workspace)
-    unregistered = (
-        []
-        if project is not None
-        else [{"path": c.path, "stack": c.stack} for c in discover(workspace) if not c.registered]
-    )
     try:
         docs = workspace.list_items(DOCS, skip_invalid=True)
     except NotFoundError:  # no docs collection in this workspace
         docs = []
-    without_docs = [
+    return [
         pid
         for pid, folder in paths.items()
         if (project is None or pid == project)
         and (base / folder).is_dir()
         and not any(belongs_to(d, pid, paths) for d in docs)
     ]
+
+
+def onboarding(workspace: Workspace, project: str | None, paths: dict[str, str]) -> dict[str, Any]:
+    """What is waiting to be done: folders not yet registered and docs gone stale."""
+    unregistered = (
+        []
+        if project is not None
+        else [{"path": c.path, "stack": c.stack} for c in discover(workspace) if not c.registered]
+    )
     stale = [s.to_document() for s in stale_docs(workspace, project)]
-    if not (unregistered or without_docs or stale):
+    if not (unregistered or stale):
         return {}
     return {
         "unregistered": unregistered[:IN_FLIGHT_CAP],
-        "projects_without_docs": without_docs,
         "stale_docs": stale[:IN_FLIGHT_CAP],
         "stale_total": len(stale),
     }
