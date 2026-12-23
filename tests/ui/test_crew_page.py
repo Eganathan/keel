@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.gitkit import git_identity, make_repo
+from tests.gitkit import git_identity, make_repo, run
 from tests.ui.test_server import Client, serve
 
 from keel import crew, crew_log, skills
@@ -266,3 +266,36 @@ def test_a_jobs_screenshots_are_shown_and_nothing_else_is_read(
     src = live.get(f"/api/crew/shot?id={task}&name=after.png")[1]["src"]
     assert src == "data:image/png;base64,cG5n"
     assert live.get(f"/api/crew/shot?id={task}&name=../request.md")[0] == 404
+
+
+def test_a_finished_job_shows_its_commits_and_is_accepted(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    app = root / "app"
+    base = run(app, "rev-parse", "HEAD").strip()
+    (app / "clock.txt").write_text("tick\n")
+    run(app, "add", "clock.txt")
+    run(app, "commit", "-qm", "Add a clock")
+    crew.remember(ws.root, task, status="done", base=base)
+    assert live.post("/api/crew/accept", {"id": task})[0] == 409  # nothing is in testing yet
+    ws.move_through("todos", task, "testing")
+    got = live.get(f"/api/crew/task?id={task}")[1]["result"]
+    assert got["folder"] == "app" and [c["subject"] for c in got["commits"]] == ["Add a clock"]
+    assert got["commits"][0]["pushed"] is None  # this repository has nowhere to push to
+    assert live.post("/api/crew/accept", {"id": task})[0] == 200
+    assert live.get(f"/api/crew/task?id={task}")[1]["task"]["status"] == "closed"
+
+
+def test_a_finished_job_sent_back_stays_on_the_list(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    ws.move_through("todos", task, "in-progress")
+    crew.remember(ws.root, task, status="done")
+    [row] = live.get("/api/crew")[1]["tasks"]
+    assert row["status"] == "queued"

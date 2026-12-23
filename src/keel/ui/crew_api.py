@@ -81,7 +81,9 @@ def _row(
         status = ""  # its runner is gone
     if status == "done" and item.state not in crew.FINISHED:
         status = ""  # sent back
-    elif status in crew.RUNNABLE:
+    if (
+        status in crew.RUNNABLE
+    ):  # not `elif`: a job sent back is queued, and must not drop off the list
         status = "queued"
         reason = held.get(item.id, "")
         if reason not in {"", "next", "running"}:
@@ -137,6 +139,29 @@ def _task(ws: Workspace, task: str) -> Item:
     return item
 
 
+def _result(folder: Path, base: str, where: str) -> dict[str, Any]:
+    """What a job left behind: the commits since it started, and which of them are still only on this machine."""
+    log = run_git(folder, "log", "--format=%H%x09%h%x09%s", f"{base}..HEAD") or ""
+    ahead = run_git(folder, "rev-list", "@{upstream}..HEAD") if log else ""
+    commits = []
+    for line in log.splitlines():
+        full, short, subject = line.split("\t", 2)
+        pushed = None if ahead is None else full not in ahead.split()  # None: nowhere to push to
+        commits.append({"hash": short, "subject": subject, "pushed": pushed})
+    return {"folder": where, "commits": commits}
+
+
+def api_accept(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """The owner has checked finished work: the todo is done, and the job leaves the list of things to check."""
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    if item.state != "testing":
+        raise ConflictError(f"{item.id} is not waiting to be checked")
+    ws.move_through(crew.TODOS, item.id, "done")
+    _audit(ws, "crew_accept", item.id)
+    return {"ok": True}
+
+
 def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     ws = state.workspace()
     item = _task(ws, (query.get("id") or [""])[0])
@@ -156,8 +181,14 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     if base and row["status"] != "running" and project in project_paths(ws):
         folder = project_dir(ws) / project_paths(ws)[project]
         changed = run_git(folder, "diff", "--stat", f"{base}..HEAD") or ""
+    result = None
+    if base and row["status"] != "running" and project in project_paths(ws):
+        result = _result(
+            project_dir(ws) / project_paths(ws)[project], base, project_paths(ws)[project]
+        )
     past = crew.history(ws.root, item.id)
     return {
+        "result": result,
         "shots": [  # `at` changes when a picture is taken again under the same name
             {"name": name, "at": (crew.evidence_path(ws.root, item.id) / name).stat().st_mtime_ns}
             for name in crew.screenshots(ws.root, item.id)
@@ -393,6 +424,7 @@ POST = {
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
     "/api/crew/approve": api_approve,
+    "/api/crew/accept": api_accept,
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
     "/api/crew/role": api_role,

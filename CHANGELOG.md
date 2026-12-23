@@ -4,6 +4,8 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- A finished crew job that you send back no longer drops off the Crew list.
+- A crew job's page lists its commits, whether they are pushed and what to do next, and has Accept for finished work.
 - The Crew job page does less on each refresh, never shows a message twice and fetches each screenshot once.
 - `keel crew skills` gives a role a published `skill.md`, kept as a saved copy that changes only when you accept it. `keel shot` photographs a page on this machine; crew jobs keep and show the pictures.
 - Crew roles have full cards, your rules add to them (upgrades keep yours), a Roles page edits them and their models, and each step records what Keel checked. `crew/roles/<id>.md` now adds to a card; `<id>.replace.md` replaces it.

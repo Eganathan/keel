@@ -112,7 +112,7 @@ async function pageTask(id) {
     const changed = data.changed ? `<details class="card crew-doc" ${["approval", "done"].includes(t.status) ? "open" : ""}><summary>Files changed</summary><pre>${esc(data.changed)}</pre></details>` : "";
     const past = data.history ? `<details class="card crew-doc" ${t.status === "done" ? "open" : ""}><summary>History and checks</summary>${data.history}</details>` : "";
     const pictures = data.shots.length ? `<details class="card crew-doc" open><summary>Screenshots</summary>${data.shots.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</details>` : "";
-    const below = text + changed + pictures + past;
+    const below = outcome(t, data.result) + text + changed + pictures + past;
     if (below !== docs || now !== drawn) {
       document.getElementById("task-docs").innerHTML = (docs = below);
       showShots(t.id).catch((e) => toast(e.message, true));
@@ -130,6 +130,19 @@ async function pageTask(id) {
   const refresh = () => (looking = looking.catch(() => {}).then(look));
   draw(data);
   if (["running", "queued"].includes(data.task.status)) later(log, refresh, 1500);
+}
+
+// what the job left behind and what to do about it, in words
+function outcome(t, result) {
+  if (!result || !["done", "waiting", "approval", "closed"].includes(t.status)) return "";
+  const local = result.commits.filter((c) => c.pushed === false).length;
+  const rows = result.commits.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.subject)} ${c.pushed === null ? "" : UI.pill(c.pushed ? "Pushed" : "Not pushed", c.pushed ? "ok" : "warn")}</li>`).join("");
+  const did = result.commits.length ? `<ul>${rows}</ul>` : `<p class="muted">Nothing has been committed.</p>`;
+  const push = local ? ` The crew never pushes. When you are happy, run <code>cd ${esc(result.folder)} &amp;&amp; git push</code>.` : "";
+  const next = t.status === "done" ? `Try it, then press Accept, or ask for more below.${push}`
+    : t.status === "closed" ? push.trim()
+    : "It is waiting for you: see below.";
+  return UI.card({ class: "crew-doc", html: `<strong>Result: commits in ${esc(result.folder)}</strong>${did}${next ? `<p>${next}</p>` : ""}` });
 }
 
 const shots = new Map();
@@ -159,6 +172,7 @@ function drawTaskState(t, refresh) {
     ${say ? `<textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>` : ""}
     <div class="row">${t.asks_team ? `<label class="muted">Team <select id="task-kind">${TEAM_KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
       ${t.status === "approval" ? UI.button("Approve", { kind: "primary", id: "task-approve" }) : ""}
+      ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: "primary", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
       ${say ? UI.button("Send", { id: "task-send" }) : ""}
       ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""}
       ${t.later.length && t.status !== "closed" ? `<label class="muted">Wait for me before <select id="task-pause"><option value="">nothing</option>${t.later.map((r) => `<option value="${esc(r.id)}" ${t.pause.includes(r.id) ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select></label>` : ""}
@@ -195,6 +209,7 @@ function drawTaskState(t, refresh) {
   const area = document.getElementById("task-say");
   act("task-send", "/api/crew/say", () => area.value.trim() && { id: t.id, text: area.value }, "Sent");
   act("task-approve", "/api/crew/approve", () => ({ id: t.id, kind: (document.getElementById("task-kind") || {}).value || "" }), "Approved");
+  act("task-accept", "/api/crew/accept", () => ({ id: t.id }), "Accepted");
   const pause = document.getElementById("task-pause");
   if (pause) pause.onchange = guard(async () => {
     await api("/api/crew/pause", { id: t.id, before: pause.value ? [pause.value] : [] });
