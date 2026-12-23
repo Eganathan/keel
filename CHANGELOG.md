@@ -4,6 +4,10 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+(nothing yet)
+
+## [0.1.0a9] - 2026-12-23
+
 - Security: check and preview commands in a workspace's `crew/config.json` travel with git, so Keel now runs them only after you allow them on this machine; Ship and Try it show the command and ask.
 - Security: agent text can no longer put attributes on a link in the web page; the preview and the crew runner no longer import from the project's folder; `keel compact` no longer builds a file path from an item's words.
 - A project without docs is no longer listed as something pending (`keel docs` still shows it). The worker notes what the next job would need in the project's AGENTS.md.
@@ -14,25 +18,17 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - A shorter sidebar: Projects and Quick links appear once, Modes is a tab of the Library, Connectors, Telegram and Reports are one Connections entry, and Import is a tab of Setup. Old links still work.
 - The automatic record of a session is no longer titled with a greeting or a "yes".
 - A Library page in the sidebar: your own skills, specs and resources: add one from an address or write it, rename or change it later, then name it with `@` (`@skill:name`, `@spec:name`) when you ask, and everyone on that job gets it. The job modes are now Auto, Question, Fix, Plan and Design.
-
 - Typing `@` in the Crew box offers your projects; a leading `@project` chooses it for the job.
-
 - The Crew list says when each job was, how long the crew worked and what it cost, shows roles in the same colours as the job page, and puts the newest first.
-
 - Speak instead of typing (where the browser has a speech engine, and it says so where it does not): a microphone beside Send on the Crew pages, on this computer when the browser can. Send wakes only when something is written, and Stop everything shows only when something could be stopped.
-
 - Every crew build says how to verify it: shown on top of the job page as soon as the build ends, followed by QA, and the page it names is opened by Keel before you get it.
-
 - A question about finished crew work is answered by the project manager alone, not by the whole team.
 - A crew job's page is one timeline from start to end: a tagged row for you and for each role's turn, with its steps, reply and screenshots opening in place. Actions have icons, an approval is a tick, and added and removed lines are green and red. Commit ids copy on a click, and the changed files show their count and lines added and removed before you open them.
-
 - A follow-up no longer counts the first worker's cost a second time. Crew agents no longer load MCP servers, so they stop trying tools they are refused. The designer can be turned off; QA then photographs changed screens for you.
-
 - A crew job's page shows its roles as a flow (model, time, cost, send-backs), draws messages as Markdown, and says how long the agent has been working and when it last did something. The sidebar counts what needs you.
 - QA and the designer can send work back to the worker, twice; then you decide. The project manager closes a job it opened with a hand-over.
 - Try it serves a finished job's project on your computer. Ship checks and pushes it on your click; agents still never push.
 - Rate a job from 1 to 5 with a few words; the words are given to that project's next jobs.
-
 - The crew's worker is told to use `keel shot` to look at a page, as QA and the designer are.
 - A finished crew job that you send back no longer drops off the Crew list.
 - A crew job's page lists its commits, whether they are pushed and what to do next, and has Accept for finished work.

@@ -104,10 +104,11 @@ A5 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a5"
 A6 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a6"
 A7 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a7"
 A8 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a8"
+A9 = ROOT / "tests" / "fixtures" / "workspaces" / "0.1.0a9"
 
 
 @pytest.mark.parametrize(
-    "fixture", [A3, A4, A5, A6, A7, A8], ids=["a3", "a4", "a5", "a6", "a7", "a8"]
+    "fixture", [A3, A4, A5, A6, A7, A8, A9], ids=["a3", "a4", "a5", "a6", "a7", "a8", "a9"]
 )
 def test_a_workspace_made_by_a_frozen_release_is_current_and_healthy(
     tmp_path: Path, fixture: Path
@@ -127,7 +128,7 @@ def test_a_workspace_made_by_a_frozen_release_is_current_and_healthy(
 
 
 @pytest.mark.parametrize(
-    "fixture", [A3, A4, A5, A6, A7, A8], ids=["a3", "a4", "a5", "a6", "a7", "a8"]
+    "fixture", [A3, A4, A5, A6, A7, A8, A9], ids=["a3", "a4", "a5", "a6", "a7", "a8", "a9"]
 )
 def test_the_example_actions_in_the_fixture_are_found_and_wait_for_approval(
     tmp_path: Path, fixture: Path
