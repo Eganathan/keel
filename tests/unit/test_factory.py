@@ -401,3 +401,11 @@ def test_the_pictures_folder_is_absolute_however_the_workspace_was_named(
     agent = Agent(says("CREW: DONE ok"))
     step(Workspace.open(Path(".keel")), agent)
     assert Path(flag(agent.calls[0], "--add-dir")).is_absolute()
+
+
+def test_a_change_to_business_logic_alone_never_gets_a_designer(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    assert step(ws, committing("core.py", says("CREW: DONE built"))) == "next"
+    agent = Agent(says("CREW: DONE ok"))
+    assert step(ws, agent) == "done"
+    assert [roles.title_of(line[2]) for line in agent.calls] == ["QA"]
