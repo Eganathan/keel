@@ -423,6 +423,10 @@ class Workspace:
     def _item_path(self, collection_id: str, item_id: str) -> Path:
         return self._collection_dir(collection_id) / "items" / f"{_check_id('item', item_id)}.json"
 
+    def item_file(self, collection_id: str, item_id: str) -> Path:
+        """Where an item is kept (the id is checked)."""
+        return self._item_path(collection_id, item_id)
+
     def _read_item(self, path: Path) -> Item:
         stamp = _stamp(path)  # taken before the read, so a change in between is picked up next time
         cached = _ITEMS.get(path)

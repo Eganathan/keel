@@ -18,6 +18,7 @@ from typing import Any
 from keel import (
     __version__,
     actions_cli,
+    compact,
     crew_cli,
     docs_cli,
     extensions_cli,
@@ -792,6 +793,7 @@ def build_parser() -> argparse.ArgumentParser:
     private_cli.register(commands, [common])
     guard_cli.register(commands, [common])
     crew_cli.register(commands, [common])
+    compact.register(commands, [common])
     usage.register(commands, [common])
     registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
@@ -2188,6 +2190,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
         args, lambda: _resolve_workspace(args.workspace), datetime.date.today().isoformat()
     ),
     "crew": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
+    "compact": lambda args: compact.run(args, lambda: _resolve_workspace(args.workspace)),
     "ask": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
     "guard": lambda args: guard_cli.run(args, lambda: _workspace_folder(args.workspace)),
     "save": lambda args: private_cli.run_save(args, lambda: _resolve_workspace(args.workspace)),
