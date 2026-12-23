@@ -326,12 +326,8 @@ def test_a_job_page_shows_the_flow_and_draws_markdown(
     crew.remember(ws.root, task, step=1)
     crew_log.add(ws.root, task, "worker", "It is **done**.")
     data = live.get(f"/api/crew/task?id={task}")[1]
-    assert [(b["id"], b["state"], b["gate"]) for b in data["flow"]] == [
-        ("planner", "done", True),
-        ("worker", "now", False),
-        ("qa", "later", False),
-    ]
-    assert data["flow"][0]["turns"][0]["cost"] == 1.5
+    assert data["upcoming"] == ["QA"]
+    assert data["turns"][0]["cost"] == 1.5
     assert "<strong>done</strong>" in data["log"][-1]["html"]
     assert data["documents"][0]["name"] == "handover.md"
 

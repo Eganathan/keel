@@ -4,6 +4,11 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- A question about finished crew work is answered by the project manager alone, not by the whole team.
+- A crew job's page is a timeline of every turn, and why it happened. Attachments fold away and screenshots are thumbnails that open full screen.
+
+- A follow-up no longer counts the first worker's cost a second time. Crew agents no longer load MCP servers, so they stop trying tools they are refused. The designer can be turned off; QA then photographs changed screens for you.
+
 - A crew job's page shows its roles as a flow (model, time, cost, send-backs), draws messages as Markdown, and says how long the agent has been working and when it last did something. The sidebar counts what needs you.
 - QA and the designer can send work back to the worker, twice; then you decide. The project manager closes a job it opened with a hand-over.
 - Try it serves a finished job's project on your computer. Ship checks and pushes it on your click; agents still never push.

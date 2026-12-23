@@ -119,8 +119,10 @@ ROLES = {
             card(
                 "Find out whether the work really meets the requirements.",
                 "go through the requirements one by one; write or extend tests, including UI tests where there "
-                "is an interface; try the edge cases; fix plain bugs. To see a page, `keel shot <localhost address "
-                "or file> --name <what>`, then read the picture.",
+                "is an interface; try the edge cases; give it wrong, empty, very long and unexpected input and check "
+                "what it says; fix plain bugs. To see a page, `keel shot <localhost address or file> --name <what>`, "
+                "then read the picture. When what the user sees changed, photograph each changed screen wide and "
+                "narrow (`--width 390`), named for what it shows: the owner judges the design from your pictures.",
                 "each requirement with met or not met, what you ran, and what you fixed. If something is missing "
                 "or wrong that is more than a small fix, commit what you have and end with CREW: BACK and a short "
                 "numbered list for the worker, instead of CREW: DONE.",

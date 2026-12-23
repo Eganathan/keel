@@ -165,37 +165,15 @@ def api_accept(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
-def _flow(ws: Workspace, task: str, entry: dict[str, Any], status: str) -> list[dict[str, Any]]:
-    """The roles of a job in order, where it is now, and what each turn cost."""
-    record = crew.turns(ws.root, task)
-    steps = crew.stages(entry)
-    names = [n for n in steps if n in roles.ROLES]
-    step = int(entry.get("step", 0))
-    current = steps[min(step, len(steps) - 1)] if status not in {"done", "closed"} else ""
-    if any(t.get("role") == "manager" for t in record) and "manager" not in names:
-        names.insert(0, "manager")
-    before = set(steps[:step]) | {str(t.get("role")) for t in record}
-    boxes = []
-    for name in dict.fromkeys(names):  # code may run a role twice; it is one box
-        mine = [t for t in record if t.get("role") == name]
-        if name == current:
-            when = "now"
-        elif status in {"done", "closed"} or name in before:
-            when = "done"
-        else:
-            when = "later"
-        brief_waits = name == "manager" and entry.get("kind") in team.WAITS
-        boxes.append(
-            {
-                "id": name,
-                "title": roles.ROLES[name].title,
-                "state": when,
-                "gate": brief_waits or name == "planner",  # your yes comes after it
-                "sent_back": sum(t.get("outcome") == "back" for t in mine),
-                "turns": mine,
-            }
-        )
-    return boxes
+def _upcoming(ws: Workspace, entry: dict[str, Any], status: str) -> list[str]:
+    """The roles still to take a turn; what already happened is in the conversation."""
+    if status in {"done", "closed"}:
+        return []
+    designer = crew.load_config(ws.root).designer
+    later = crew.stages(entry)[int(entry.get("step", 0)) + 1 :]
+    return [
+        roles.ROLES[n].title for n in later if n in roles.ROLES and (designer or n != "designer")
+    ]
 
 
 def api_counts(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
@@ -306,7 +284,8 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     order = sorted(documents, key=lambda name: name != "handover.md")  # what you got, first
     return {
         "result": result,
-        "flow": _flow(ws, item.id, entry, row["status"]),
+        "turns": crew.turns(ws.root, item.id),
+        "upcoming": _upcoming(ws, entry, row["status"]),
         "preview": ship.preview_url(project),
         "rated": next(iter(reversed(crew.ratings(ws.root, item.id))), None),
         "question_html": to_html(row["question"]) if row["question"] else "",
@@ -439,6 +418,7 @@ def api_roles(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
                 "title": built_in.title,
                 "writes": built_in.writes,
                 "model": cfg.models.get(name, ""),
+                "off": name == "designer" and not cfg.designer,
                 "default_model": cfg.model or team.MODELS[name],
                 "card": built_in.brief,
                 "added": roles.additions(ws.root, name),
@@ -463,6 +443,10 @@ def api_role(state: Any, _q: Query, body: Any) -> dict[str, Any]:
             raise ValidationError(f"{key} is text")
     if "model" in body and body["model"] not in {"", *team.LADDER, "fable"}:
         raise ValidationError("the model is haiku, sonnet, opus, fable or empty")
+    if "off" in body:
+        if name != "designer" or not isinstance(body["off"], bool):
+            raise ValidationError("only the designer can be turned off, with true or false")
+        crew.save_setting(ws.root, "designer", not body["off"])
     if "added" in body:
         roles.save_additions(ws.root, name, body["added"])
     if "replaced" in body:

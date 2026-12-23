@@ -24,7 +24,7 @@ MODELS = {
     "closer": "haiku",
 }
 ENGINES = ("claude",)  # others come later; a model is named `sonnet` or `claude:sonnet`
-_KIND = re.compile(r"(?im)^[\s*_#-]*KIND\s*:[\s*_]*(research|fix|feature|ui)\b")
+_KIND = re.compile(r"(?im)^[\s*_#-]*KIND\s*:[\s*_]*(answer|research|fix|feature|ui)\b")
 _MODELS = re.compile(r"(?im)^[\s*_#-]*MODELS\s*:\s*(.+)$")
 _STYLES = (".html", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte")
 _SCREEN_CODE = (".js", ".ts", ".kt", ".swift", ".dart")

@@ -89,16 +89,16 @@ def test_a_comment_on_a_document_resumes_the_session_that_wrote_it(full: Workspa
     assert flag(agent.calls[0], "--resume") == "s-1" and "v2" in document(full, "design.md")
 
 
-def test_a_follow_up_on_finished_work_goes_back_to_the_worker(ws: Workspace) -> None:  # noqa: F811
+def test_a_follow_up_on_finished_work_is_read_by_the_project_manager(ws: Workspace) -> None:  # noqa: F811
     crew.remember(ws.root, "one", flow="quick")
     agent = Agent(says("CREW: DONE fixed"))
     step(ws, agent), step(ws, agent)
     assert crew.answer(ws, "one", "also the title")
     assert ws.get_item("todos", "one").state == "in-progress"
-    agent = Agent(says("CREW: DONE title too"))
+    agent = Agent(says("KIND: fix\nCREW: DONE the title too"))
     assert step(ws, agent) == "next"
-    assert roles.title_of(agent.calls[0][2]) == "Worker" or "also the title" in agent.calls[0][2]
-    assert flag(agent.calls[0], "--resume") == "s-1"
+    assert titles(agent) == ["Project manager"] and "also the title" in agent.calls[0][2]
+    assert "--resume" not in agent.calls[0] and entry(ws)["flow"] == "quick"
 
 
 def test_a_planner_that_gives_no_document_has_failed(full: Workspace) -> None:
@@ -482,3 +482,95 @@ def test_the_owner_is_told_when_a_job_is_ready(ws: Workspace) -> None:  # noqa: 
         ws, crew.Config(), Agent(says("CREW: DONE ok")), lambda _t, m: heard.append(m), "alpha"
     )
     assert len(heard) == 1 and "Ready for you to check" in heard[0]
+
+
+# -- cost, refused tools and an optional designer -------------------------------------------------------------------
+
+
+def paid(cost: float, session: str = "s1") -> str:
+    out = {
+        "type": "result",
+        "result": "CREW: DONE ok",
+        "total_cost_usd": cost,
+        "session_id": session,
+    }
+    return json.dumps(out)
+
+
+def test_a_continued_session_is_not_counted_twice(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    asks = json.loads(paid(1.5))
+    asks["result"] = "CREW: QUESTION which year?"
+    step(ws, Agent(json.dumps(asks)))
+    assert crew.answer(ws, "one", "2020")  # continues the worker's session
+    step(ws, Agent(paid(2.0)))  # which now reports 1.5 + 0.5
+    assert entry(ws)["total_cost"] == 2.0
+    assert [t["cost"] for t in crew.turns(ws.root, "one")] == [1.5, 0.5]
+
+
+def test_a_crew_agent_is_not_offered_tools_it_would_be_refused(ws: Workspace) -> None:  # noqa: F811
+    agent = Agent(says("CREW: DONE ok"))
+    crew.remember(ws.root, "one", flow="quick")
+    step(ws, agent)
+    assert (
+        "--strict-mcp-config" in agent.calls[0]
+        and "do not try to read or write them" in agent.calls[0][2]
+    )
+    line = crew.command(crew.Config(allowed_tools=["mcp__docs__search"]), "x", "", 0)
+    assert "--strict-mcp-config" not in line
+
+
+@pytest.mark.parametrize("flow", ["quick", "ui"])
+def test_with_the_designer_off_no_team_has_one(ws: Workspace, flow: str) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow=flow, step=1 if flow == "ui" else 0)
+    worker = committing("page.css", says("CREW: DONE styled"))
+    assert step(ws, worker, designer=False) == "next"
+    checker = Agent(says("CREW: DONE ok"))
+    assert step(ws, checker, designer=False) == "done"
+    assert titles(checker) == ["QA"]
+
+
+# -- follow-ups ----------------------------------------------------------------------------------------------------
+
+
+def finished(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    step(ws, committing("a.txt", says("CREW: DONE built")))
+    step(ws, Agent(says("CREW: DONE ok")))
+    assert entry(ws)["status"] == "done"
+
+
+def test_a_question_about_finished_work_is_one_small_turn(ws: Workspace) -> None:  # noqa: F811
+    finished(ws)
+    assert crew.answer(ws, "one", "how can I run this?")
+    manager = Agent(says("Run `hugo server`.\nKIND: answer\nCREW: DONE told how to run it"))
+    assert step(ws, manager) == "done"
+    assert titles(manager) == ["Project manager"] and flag(manager.calls[0], "--model") == "haiku"
+    assert "how can I run this?" in manager.calls[0][2] and "KIND: answer" in manager.calls[0][2]
+    assert "hugo server" in document(ws, "followup.md")
+    assert ws.get_item("todos", "one").state == "testing" and not entry(ws)["followup"]
+
+
+def test_a_small_change_asked_afterwards_calls_the_team(ws: Workspace) -> None:  # noqa: F811
+    finished(ws)
+    assert crew.answer(ws, "one", "add the year")
+    assert step(ws, Agent(says("Add the year.\nKIND: fix\nCREW: DONE one small change"))) == "next"
+    asked: list[list[str]] = []
+    built = committing("b.txt", says("CREW: DONE added"))
+
+    def worker(line: list[str], folder: Path, seconds: int, on_line: Any = None) -> str:
+        asked.append(line)
+        return str(built(line, folder, seconds))
+
+    assert step(ws, worker) == "next" and "add the year" in asked[0][2]
+    assert "--resume" not in asked[0]
+    checker = Agent(says("CREW: DONE ok"))
+    assert step(ws, checker) == "done" and titles(checker) == ["QA"]
+
+
+def test_a_follow_up_that_changes_nothing_is_not_checked(ws: Workspace) -> None:  # noqa: F811
+    finished(ws)
+    assert crew.answer(ws, "one", "how do I run it?")
+    step(ws, Agent(says("KIND: fix\nCREW: DONE look")))  # the manager took it for work
+    assert step(ws, Agent(says("CREW: DONE nothing changed"))) == "done"
+    assert entry(ws)["stages"] == ["worker"]

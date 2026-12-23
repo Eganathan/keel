@@ -15,7 +15,7 @@ const FLOW_BUTTONS = [
   ["research", "Question", "One researcher reads and searches, and answers. Nothing changes"],
   ["quick", "Small fix", "Worker, then QA"],
   ["full", "Plan first", "Planner's design waits for your yes, then worker and QA"],
-  ["ui", "Interface", "Plan first, with a designer"],
+  ["ui", "Interface", "Plan first, for what you see"],
 ];
 
 async function pageCrew(task) {
@@ -91,7 +91,7 @@ function drawTasks(all) {
 }
 
 const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
-const TEAM_KINDS = [["research", "Question (researcher)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, designer, QA)"]];
+const TEAM_KINDS = [["research", "Question (researcher)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, QA, and the designer if in the team)"]];
 
 function message(row) {
   if (row.who === "you") return `<div class="msg you">${esc(row.text)}</div>`;
@@ -104,30 +104,77 @@ function message(row) {
 const took = (seconds) => (seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`);
 const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] || 0), 0);
 
-// the job as a line of roles: where it is, what each cost, where your yes comes, what was sent back
-function flowView(flow) {
-  if (!flow) return ""; // the server is older than this page: restart keel ui
-  return `<div class="flow">${flow.map((box, i) => {
-    const cost = box.turns.length ? `$${sum(box.turns, "cost").toFixed(2)} · ${took(sum(box.turns, "seconds"))}` : "";
-    const model = box.turns.length ? box.turns[box.turns.length - 1].model : "";
-    return `<button type="button" class="node ${box.state}" data-node="${esc(box.id)}" aria-expanded="false">
-        <strong>${box.state === "done" ? "✓ " : box.state === "now" ? "● " : ""}${esc(box.title)}</strong>
-        <small>${esc([model, cost].filter(Boolean).join(" · ") || (box.state === "now" ? "working or waiting" : box.state))}</small>
-        ${box.sent_back ? `<small class="back">↩ sent back ${box.sent_back}×</small>` : ""}</button>
-      ${i < flow.length - 1 ? `<span class="arrow">${box.gate ? "<em>your yes</em> " : ""}→</span>` : ""}`;
-  }).join("")}</div><div id="flow-detail" hidden></div>`;
-}
+const short = (text) => text.replace(/\/(?:Users|home|private)\/[^\s'"]*\/(?=[^\/\s'"]+)/g, "");
 
-function wireFlow(flow) {
-  const detail = document.getElementById("flow-detail");
-  if (!flow) return;
-  on(main, "[data-node]", (button) => {
-    const box = flow.find((b) => b.id === button.dataset.node);
-    const open = button.getAttribute("aria-expanded") !== "true";
-    main.querySelectorAll("[data-node]").forEach((b) => b.setAttribute("aria-expanded", String(b === button && open)));
-    detail.hidden = !open;
-    detail.innerHTML = UI.card({ html: `<strong>${esc(box.title)}</strong>${box.turns.length ? `<ul>${box.turns.map((r) => `<li>${esc([r.model, took(r.seconds || 0), `$${(r.cost || 0).toFixed(2)}`, `${((r.tokens_in || 0) + (r.tokens_out || 0)).toLocaleString()} tokens`, r.outcome].filter(Boolean).join(" · "))}<br><span class="muted">${esc(r.note || "")}</span></li>`).join("")}</ul>` : `<p class="muted">No turn recorded yet.</p>`}` });
-  });
+// the job from top to bottom: what you wrote, then each turn in the order it happened, and why it came
+function timeline(chat, strip) {
+  let turn = null, last = null; // the turn being filled, and the last thing that happened
+  let why = "", count = 0, later = [];
+  const clip = (text) => (text.length > 90 ? `${text.slice(0, 90)}…` : text);
+  const clock = (at) => String(at || "").slice(11, 16);
+  const add = (html) => { chat.insertAdjacentHTML("beforeend", html); return chat.lastElementChild; };
+  const chips = [];
+  const drawStrip = () => {
+    const made = chips.map((c, i) => `<button type="button" class="chip ${c.state}" data-turn="${c.id}">${c.state === "now" ? "● " : ""}${esc(c.title)}</button>${i < chips.length - 1 || later.length ? '<span class="arrow">→</span>' : ""}`);
+    strip.innerHTML = made.join("") + later.map((title) => `<span class="chip later">${esc(title)}</span>`).join('<span class="arrow">→</span>');
+    strip.querySelectorAll("[data-turn]").forEach((b) => { b.onclick = () => document.getElementById(b.dataset.turn).scrollIntoView({ block: "start", behavior: "smooth" }); });
+  };
+  const start = (row, title, model) => {
+    const id = `turn-${++count}`;
+    const el = add(`<section class="turn" id="${id}">
+      <div class="turn-head"><strong>${esc(title)}</strong> <span class="muted">${esc([clock(row.at), model].filter(Boolean).join(" · "))}</span></div>
+      ${why ? `<div class="muted turn-why">${esc(why)}</div>` : ""}
+      <details class="turn-steps"><summary>0 steps</summary><div></div></details>
+      <div class="turn-said"></div><p class="turn-out"></p></section>`);
+    turn = { el, title, at: row.at, steps: 0, chip: { id, title, state: "now" } };
+    chips.push(turn.chip);
+  };
+  const step = (html) => {
+    const box = turn.el.querySelector(".turn-steps > div");
+    box.insertAdjacentHTML("beforeend", html);
+    box.scrollTop = box.scrollHeight;
+  };
+  const finish = (row, turns) => {
+    const text = row.text.startsWith(`${turn.title}: `) ? row.text.slice(turn.title.length + 2) : row.text;
+    const spent = turns.find((t) => WHO[t.role] === turn.title && Math.abs(Date.parse(t.at) - Date.parse(row.at)) < 20000);
+    const facts = [took(Math.max(0, (Date.parse(row.at) - Date.parse(turn.at)) / 1000)), spent ? `$${spent.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ");
+    turn.el.querySelector(".turn-out").innerHTML = `${esc(text)} <span class="muted">${esc(facts)}</span>`;
+    turn.el.querySelector(".turn-steps").open = false;
+    turn.chip.state = "done";
+    why = text.startsWith("sent back") ? `${turn.title} sent it back` : `After ${turn.title}`;
+    turn = null;
+  };
+  return {
+    add(rows, turns, upcoming) {
+      for (const row of rows) {
+        const began = row.who === "keel" && /^(.+?) started(?: on (\S+))?$/.exec(row.text);
+        if (began) start(row, began[1], began[2]);
+        else if (row.who === "you") {
+          const id = `turn-${++count}`;
+          add(message(row)).id = id;
+          chips.push({ id, title: "You", state: "you" });
+          why = `Because you wrote “${clip(row.text)}”`;
+          turn = null;
+        } else if (!turn) add(message(row));
+        else if (row.who === "tool") {
+          turn.steps += 1;
+          turn.el.querySelector("summary").textContent = `${turn.steps} steps`;
+          last = row;
+          step(message({ ...row, text: short(row.text) }));
+        } else if (row.who === "keel") finish(row, turns);
+        else {
+          const said = turn.el.querySelector(".turn-said"); // the latest stays in sight; earlier ones join the steps
+          if (said.innerHTML) step(said.innerHTML);
+          said.innerHTML = message(row);
+          last = row;
+        }
+      }
+      if (turn) turn.el.querySelector(".turn-steps").open = true;
+      later = upcoming;
+      drawStrip();
+    },
+    last: () => last,
+  };
 }
 
 // the sidebar's badge: looked up again only while something is working
@@ -147,31 +194,32 @@ async function crewCounts() {
 async function pageTask(id) {
   const data = await api(`/api/crew/task?id=${encodeURIComponent(id)}`);
   main.innerHTML = UI.back("#/crew", "Crew")
-    + `<div id="task-head"></div><div id="task-flow"></div><div id="task-log" class="chat"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
-  let shown = 0, drawn = "", docs = "", flowed = "", marked = "", last = null;
+    + `<div id="task-head"></div><div id="task-flow" class="flow"></div><div id="task-log" class="chat"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
+  let shown = 0, drawn = "", docs = "", marked = "";
   const log = document.getElementById("task-log");
+  const story = timeline(log, document.getElementById("task-flow"));
   const draw = (data) => {
     const t = data.task;
     const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
-    if (data.log.length) log.insertAdjacentHTML("beforeend", data.log.map(message).join(""));
+    story.add(data.log, data.turns || [], data.upcoming || []);
     shown = data.total;
-    last = data.log[data.log.length - 1] || last;
-    const flow = flowView(data.flow);
-    if (flow !== flowed) { document.getElementById("task-flow").innerHTML = (flowed = flow); wireFlow(data.flow); }
     const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, data.preview, data.result]);
-    const text = data.documents.map((d) => `<details class="card crew-doc" ${t.status === "approval" || ["answer.md", "handover.md"].includes(d.name) ? "open" : ""}><summary>${esc(d.name)}</summary>${d.html}</details>`).join("");
-    const changed = data.changed ? `<details class="card crew-doc" ${["approval", "done"].includes(t.status) ? "open" : ""}><summary>Files changed</summary><pre>${esc(data.changed)}</pre></details>` : "";
-    const past = data.history ? `<details class="card crew-doc" ${t.status === "done" ? "open" : ""}><summary>History and checks</summary>${data.history}</details>` : "";
-    const pictures = data.shots.length ? `<details class="card crew-doc" open><summary>Screenshots</summary>${data.shots.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</details>` : "";
+    const text = data.documents.map((d) => attachment(d.name, d.name, t.status === "approval" || ["answer.md", "followup.md", "handover.md"].includes(d.name), `<div class="fold-body">${d.html}</div>`)).join("");
+    const changed = data.changed ? attachment("changed", "Files changed", false, `<pre class="fold-body">${esc(data.changed)}</pre>`) : "";
+    const past = data.history ? attachment("history", "History and checks", false, `<div class="fold-body">${data.history}</div>`) : "";
+    const pictures = data.shots.length ? attachment("shots", `Screenshots (${data.shots.length})`, true, `<div class="shots fold-body">${data.shots.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}" tabindex="0" role="button" title="${esc(s.name)}: open full screen"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</div>`) : "";
     const below = outcome(t, data) + text + changed + pictures + past;
     if (below !== docs || now !== drawn) {
       document.getElementById("task-docs").innerHTML = (docs = below);
       showShots(t.id).catch((e) => toast(e.message, true));
+      document.querySelectorAll("[data-fold] > summary").forEach((summary) => {
+        summary.onclick = () => folds.set(summary.parentElement.dataset.fold, !summary.parentElement.open);
+      });
       wireResult(t, refresh);
     }
     if (now !== drawn) { drawn = now; drawTaskState(t, data, refresh); crewCounts().catch(() => {}); }
     const live = document.getElementById("task-live");
-    if (live) live.textContent = t.status === "running" ? working(t, last) : "";
+    if (live) live.textContent = t.status === "running" ? working(t, story.last()) : "";
     // redrawn only when the mark changes, so words being typed are not wiped
     const mark = JSON.stringify([["done", "closed", "waiting"].includes(t.status), data.rated]);
     if (mark !== marked) { marked = mark; drawRating(t, data.rated, refresh); }
@@ -192,7 +240,8 @@ async function pageTask(id) {
 // "is it doing anything?": who, for how long, and when it last did something
 function working(t, last) {
   const since = (ms) => took(Math.max(0, (Date.now() - ms) / 1000));
-  return [`● ${t.role} is working`, t.since ? since(t.since * 1000) : "", last && last.at ? `last step ${since(Date.parse(last.at))} ago` : ""].filter(Boolean).join(" · ");
+  const doing = last ? `: ${short(last.text).replace(/\s+/g, " ").slice(0, 80)}` : "";
+  return [`● ${t.role} is working`, t.since ? since(t.since * 1000) : "", last && last.at ? `${since(Date.parse(last.at))} ago${doing}` : ""].filter(Boolean).join(" · ");
 }
 
 function drawRating(t, rated, refresh) {
@@ -233,7 +282,7 @@ function outcome(t, data) {
     : t.status === "done" ? `Try it, then ${unpushed(result) ? "Ship" : "Accept"}, or ask for more below.${unpushed(result) ? " Accept keeps it without pushing." : ""}`
     : t.status === "closed" ? (unpushed(result) ? "Not pushed yet: Ship when you are ready." : "")
     : "It is waiting for you: see below.";
-  const trying = !finished(t) || dropped || !data.flow ? "" : data.preview
+  const trying = !finished(t) || dropped || data.upcoming === undefined ? "" : data.preview
     ? `<div class="row"><a href="${esc(data.preview)}" target="_blank" rel="noreferrer">Open the preview</a> ${UI.button("Stop preview", { id: "task-untry" })}</div>`
     : `<div class="row">${UI.button("Try it", { id: "task-try", title: "Serve this project on your computer" })}</div>`;
   return UI.card({ class: "crew-doc", html: `<strong>Result: commits in ${esc(result.folder)}</strong>${did}${next ? `<p>${next}</p>` : ""}${trying}` });
@@ -263,8 +312,42 @@ async function shipJob(t, refresh) {
   await refresh();
 }
 
+// an attachment the owner can fold away; their choice outlasts the redraws
+const folds = new Map();
+function attachment(key, title, open, body) {
+  const shown = folds.has(key) ? folds.get(key) : open;
+  return `<details class="card crew-doc" data-fold="${esc(key)}" ${shown ? "open" : ""}><summary>${esc(title)}</summary>${body}</details>`;
+}
+
+// one screenshot over the whole window, the rest a key press away
+function viewShot(figures, at) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "viewer";
+  dialog.innerHTML = `<div class="row"><strong></strong><span class="spacer"></span>${UI.button("‹", { "data-prev": true, title: "Previous (left arrow)" })}${UI.button("›", { "data-next": true, title: "Next (right arrow)" })}${UI.button("Close", { "data-close": true })}</div><div class="stage"><img alt=""></div>`;
+  const show = (i) => {
+    at = (i + figures.length) % figures.length;
+    const image = figures[at].querySelector("img");
+    if (!image) return;
+    Object.assign(dialog.querySelector("img"), { src: image.src, alt: image.alt });
+    dialog.querySelector("strong").textContent = `${image.alt} (${at + 1} of ${figures.length})`;
+  };
+  dialog.querySelector("[data-prev]").onclick = () => show(at - 1);
+  dialog.querySelector("[data-next]").onclick = () => show(at + 1);
+  dialog.querySelector("[data-close]").onclick = () => dialog.close();
+  dialog.onkeydown = (e) => { if (e.key === "ArrowLeft") show(at - 1); if (e.key === "ArrowRight") show(at + 1); };
+  dialog.onclose = () => dialog.remove();
+  document.body.appendChild(dialog);
+  show(at);
+  dialog.showModal();
+}
+
 const shots = new Map();
 async function showShots(id) {
+  const figures = [...document.querySelectorAll("[data-shot]")];
+  figures.forEach((figure, i) => {
+    figure.onclick = () => viewShot(figures, i);
+    figure.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); viewShot(figures, i); } };
+  });
   for (const box of document.querySelectorAll("[data-shot]")) {
     const path = `/api/crew/shot?id=${encodeURIComponent(id)}&name=${encodeURIComponent(box.dataset.shot)}`;
     const key = `${path}&at=${box.dataset.at}`;
@@ -291,7 +374,7 @@ function drawTaskState(t, data, refresh) {
     <div class="row">${t.asks_team ? `<label class="muted">Team <select id="task-kind">${TEAM_KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
       ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : "Approve", { kind: "primary", id: "task-approve" }) : ""}
       ${t.held_back ? UI.button("Go on as it is", { id: "task-asis", title: "Accept the work although the reviewer wanted more" }) : ""}
-      ${finished(t) && data.flow && t.state !== "dropped" && unpushed(data.result) ? UI.button("Ship", { kind: "primary", id: "task-ship", title: "Check again, then push" }) : ""}
+      ${finished(t) && data.upcoming && t.state !== "dropped" && unpushed(data.result) ? UI.button("Ship", { kind: "primary", id: "task-ship", title: "Check again, then push" }) : ""}
       ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: unpushed(data.result) ? "" : "primary", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
       ${say ? UI.button("Send", { id: "task-send" }) : ""}
       ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""}
@@ -351,7 +434,7 @@ async function pageRoles() {
   const data = await api("/api/crew/roles");
   const card = (r) => {
     const options = ["", ...data.models].map((m) => `<option value="${m}" ${m === r.model ? "selected" : ""}>${m || `Default (${esc(r.default_model)})`}</option>`).join("");
-    return UI.card({ class: "crew-role", html: `<div class="row"><strong>${esc(r.title)}</strong> ${UI.pill(r.writes ? "Changes files" : "Reads only", r.writes ? "warn" : "info")}<span class="spacer"></span><label class="muted">Model <select data-model="${esc(r.id)}">${options}</select></label></div>
+    return UI.card({ class: "crew-role", html: `<div class="row"><strong>${esc(r.title)}</strong> ${UI.pill(r.writes ? "Changes files" : "Reads only", r.writes ? "warn" : "info")}<span class="spacer"></span>${r.id === "designer" ? `<label class="muted" title="Off: no team has a designer, and you judge the look from the screenshots"><input type="checkbox" id="use-designer" ${r.off ? "" : "checked"}> In the team</label>` : ""}<label class="muted">Model <select data-model="${esc(r.id)}">${options}</select></label></div>
       <label for="add-${esc(r.id)}" class="muted">Your rules, added to the card</label>
       <textarea id="add-${esc(r.id)}" rows="3" placeholder="For example: keep screens to one page.">${esc(r.added)}</textarea>
       <div class="row"><span class="spacer"></span>${UI.button("Save rules", { "data-save": r.id })}</div>
@@ -381,5 +464,7 @@ async function pageRoles() {
     box.innerHTML = changes.map((c) => `<details open><summary>${esc(c.name)} has changed</summary><pre>${esc(c.diff)}</pre>${UI.button("Accept", { "data-accept": c.name })}</details>`).join("");
     on(box, "[data-accept]", guard(async (a) => { await skill({ act: "accept", id: role, name: a.dataset.accept }); toast("Updated"); a.closest("details").remove(); }));
   }));
+  const use = document.getElementById("use-designer");
+  if (use) use.onchange = guard(() => save({ id: "designer", off: !use.checked }, use.checked ? "The designer is back in the team" : "No designer: you judge the look"));
   main.querySelectorAll("[data-model]").forEach((s) => (s.onchange = guard(() => save({ id: s.dataset.model, model: s.value }, "Model saved"))));
 }

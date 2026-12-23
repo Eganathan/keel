@@ -70,6 +70,13 @@ RULES_CAP = 8000  # characters of one rules file in a prompt
 STOPPED = "You stopped it. Say how to carry on."
 HALTED = "You stopped everything here. Say how to carry on."
 PAUSED = "Paused before {}, as you asked. Say anything to carry on."
+FOLLOW_UP_DOCUMENT = "followup.md"
+FOLLOW_UP = """This is not a new request. The work below is finished, and the owner now wrote:
+{}
+If it only asks something (how to run it, what changed, why), answer it fully yourself, with exact commands and
+addresses that work on this computer for work that is not pushed, and end with the line `KIND: answer`. If it asks
+for changes, do not write a full brief: say shortly what to change, then `KIND: fix` (a small change), `KIND: feature`
+or `KIND: ui` (it needs a design first)."""
 HISTORY_CAP = 4000  # characters of the job's history handed to a role
 DEFAULT_TOOLS = [
     "Read",
@@ -119,6 +126,9 @@ class Config:
         default_factory=dict
     )  # role -> addresses of its skill files
     previews: dict[str, dict[str, str]] = field(default_factory=dict)  # project -> command and url
+    designer: bool = (
+        True  # off: no designer in any team; the owner judges the look from screenshots
+    )
     checks: dict[str, str] = field(
         default_factory=dict
     )  # project -> the command that proves it works
@@ -133,6 +143,7 @@ class Outcome:
     body: str = ""  # what came before the CREW line: a role's document
     broke: str = ""  # what the project's check said after this turn, when it failed
     checked: str = ""  # the check Keel ran, if any
+    moved: bool = False  # the turn made a commit
     seconds: float = 0.0
     tokens_in: int = 0  # everything read, cached or not
     tokens_out: int = 0
@@ -233,10 +244,11 @@ def documents_path(root: Path, task: str) -> Path:
 
 def documents(root: Path, task: str) -> dict[str, str]:
     found = {}
-    for card in roles.ROLES.values():
-        file = documents_path(root, task) / card.document if card.document else None
-        if file and file.is_file():
-            found[card.document] = file.read_text(encoding="utf-8")
+    names = [card.document for card in roles.ROLES.values() if card.document]
+    for name in [*names, FOLLOW_UP_DOCUMENT]:
+        file = documents_path(root, task) / name
+        if file.is_file():
+            found[name] = file.read_text(encoding="utf-8")
     return found
 
 
@@ -357,11 +369,9 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
         changes.update(backs=0, back={}, recheck="", held_back="")
         if entry.get("flow") == "research":  # another question for the same researcher
             changes.update(step=0)
-        elif entry.get(
-            "flow"
-        ):  # more to do on finished work: a worker does it, then QA looks again
-            worker = str(entry.get("worker_session", ""))
-            changes.update(flow="quick", step=0, stages=[], session=worker)
+        elif entry.get("flow"):
+            # the manager reads it first: a question needs no team
+            changes.update(flow="auto", step=0, stages=[], session="", followup=True)
     elif status == "waiting" and not _own_question(str(entry.get("question", ""))):
         _learn(root, project=project, question=entry.get("question", ""), answer=text)
     crew_log.add(root, task, "you", text)
@@ -582,6 +592,8 @@ def pick(
 RULES = """You are working alone on one task; nobody is watching the screen. Decide for yourself, using sensible
 defaults, and finish the task. Read the project's own instructions first. Run its tests. Commit your work locally,
 naming the files you add, with no AI attribution line. Never push, never create or rename a branch.
+Keel and Smriti are not open to you: Keel keeps the record itself, so do not try to read or write them,
+even where the project's instructions say to.
 Ask only if you cannot go on without something that only the owner knows or may decide.
 End your reply with exactly one of these, on its own line:
 CREW: DONE <one line saying what changed and what was run>
@@ -591,6 +603,8 @@ CREW: FAILED <why>"""
 
 DOCUMENT_RULES = """You are working alone; nobody is watching the screen. Do not change any file. Your reply is
 the document itself, in Markdown, and nothing else before it. Read the project's own instructions first.
+Keel and Smriti are not open to you: Keel keeps the record itself, so do not try to read or write them,
+even where the project's instructions say to.
 Ask only if you cannot go on without something that only the owner knows or may decide.
 End your reply with exactly one of these, on its own line:
 CREW: DONE <one line summing up the document>
@@ -625,6 +639,13 @@ def skill_texts(root: Path, urls: list[str]) -> list[str]:
     return found
 
 
+def _document(card: roles.Role, entry: dict[str, Any]) -> str:
+    """What a role that only writes leaves behind. A follow-up does not write over the first brief."""
+    if card.id == "manager" and entry.get("followup"):
+        return FOLLOW_UP_DOCUMENT
+    return card.document
+
+
 def prompt(
     workspace: Workspace,
     item: Item,
@@ -643,13 +664,15 @@ def prompt(
     if card:
         parts.append(f"{roles.heading(card)} {card.brief}")
         parts += skill_texts(workspace.root, (skill_urls or {}).get(card.id, []))
+    if card and card.id == "manager" and entry.get("followup"):
+        parts.append(FOLLOW_UP.format(entry.get("answer", "")))
     parts += [f"Task: {item.title}", item.description]
     project = str(item.fields.get("project") or "") or None
     if (memory := smriti.memory(project)) and "error" not in memory:
         parts.append("\n".join(smriti.lines(memory)))
     parts += owner_rules(workspace, rules or [])
     for name, text in documents(workspace.root, item.id).items():
-        if not card or name != card.document:
+        if not card or name != _document(card, entry):
             parts.append(f"From the job folder, {name}:\n{text}")
     if past_steps := history(workspace.root, item.id):
         parts.append(f"What has happened on this job so far:\n{past_steps[-HISTORY_CAP:]}")
@@ -666,8 +689,10 @@ def prompt(
         parts.append(f"Notes so far:\n{notes}")
     if past := learned(workspace.root, str(item.fields.get("project") or "")):
         parts.append("What the owner has decided before:\n" + "\n".join(past))
-    if entry.get("answer"):
+    if entry.get("answer") and not entry.get("followup"):
         parts.append(f"The owner answered: {entry['answer']}")
+    elif entry.get("answer") and card and card.id != "manager":
+        parts.append(f"The owner asked for this after it was finished: {entry['answer']}")
     return "\n\n".join(parts)
 
 
@@ -694,6 +719,8 @@ def command(
     if card and card.id == "researcher":
         # search, never fetch: a page it fetched could ask it to send the project's files somewhere
         tools, refused = [*tools, "WebSearch"], [*refused, "WebFetch"]
+    if not any(tool.startswith("mcp__") for tool in tools):
+        line += ["--strict-mcp-config"]  # tools it may not use would only be tried and refused
     line += ["--allowedTools", ",".join(tools)]
     if refused:
         line += ["--disallowedTools", ",".join(refused)]
@@ -824,7 +851,8 @@ def _work(
     got = replace(turn(cfg, line, folder, run, follow), seconds=time.monotonic() - started)
     if not writes and _git(folder, "status", "--porcelain") != dirty:
         return replace(got, kind="failed", text="it changed files, which this role may not")
-    if got.kind == "done" and check and _git(folder, "rev-parse", "HEAD") != before:
+    got = replace(got, moved=_git(folder, "rev-parse", "HEAD") != before)
+    if got.kind == "done" and check and got.moved:
         got = replace(got, checked=" ".join(check), broke=team.run_check(folder, check))
     return got
 
@@ -842,10 +870,23 @@ def _note(workspace: Workspace, task: str, text: str) -> None:
         )
 
 
+def _own_cost(
+    got: Outcome, billed: dict[str, float], resumed: str
+) -> tuple[Outcome, dict[str, float]]:
+    """A continued session reports everything it has cost so far: take off what was already counted."""
+    if not got.session:
+        return got, billed
+    before = float(billed.get(got.session, 0)) if got.session == resumed else 0.0
+    billed[got.session] = max(got.cost, before)
+    return (replace(got, cost=got.cost - before) if got.cost >= before else got), billed
+
+
 def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Tell) -> str:
     """Write one outcome down and say what the task is now."""
     root = workspace.root
     entry = load_state(root).get(item.id, {})
+    billed = dict(entry.get("billed") or {})
+    got, billed = _own_cost(got, billed, str(entry.get("resumed", "")))
     spent = float(entry.get("cost", 0)) + got.cost
     session = got.session or str(entry.get("session", ""))
     step = int(entry.get("step", 0))
@@ -878,7 +919,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         scrubbed = Scrubber(workspace).text(got.body)
         path = documents_path(root, item.id)
         path.mkdir(parents=True, exist_ok=True)
-        (path / card.document).write_text(scrubbed + "\n", encoding="utf-8")
+        (path / _document(card, entry)).write_text(scrubbed + "\n", encoding="utf-8")
     base = str(entry.get("base", ""))
     files = _git(folder_of, "diff", "--name-only", f"{base}..HEAD").splitlines() if base else []
     dirty = bool(writes and _git(folder_of, "status", "--porcelain"))
@@ -888,18 +929,32 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     switch = ""  # the flow a brief starts
     if kind == "done" and card and card.id == "manager":
         work, named = team.read_brief(got.body)
+        if work == "answer" and not entry.get("followup"):
+            work = "research"
         extra.update(kind=work, models=named)
-        if work not in team.WAITS:
+        if work != "answer" and work not in team.WAITS:
             switch = team.FLOW_OF[work]
+    # a follow-up that changed nothing needs nobody to check it
+    closed_early = (
+        kind == "done"
+        and entry.get("followup")
+        and (extra.get("kind") == "answer" or (card and card.id == "worker" and not got.moved))
+    )
     if stuck:
         status, ask = "waiting", stuck
     elif switch:
         status, step, session, failures = "next", 0, "", 0
         extra.update(flow=switch, stages=[])
         _note(workspace, item.id, f"{who}: {text}")
+    elif closed_early:
+        status, steps = "done", steps[: step + 1]
+        extra["stages"] = list(steps)
+        _note(workspace, item.id, f"Done, for you to check: {text}")
+        if problem := _to_testing(workspace, item.id):
+            status, ask = "waiting", problem
     elif kind == "done" and card and not card.writes and card.approval:
         status = "approval"
-        ask = f"{card.document} is ready for your approval: {text}"
+        ask = f"{_document(card, entry)} is ready for your approval: {text}"
     elif kind == "back":
         assert card is not None
         rounds = int(entry.get("backs", 0))
@@ -919,11 +974,11 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         _note(workspace, item.id, f"{who} done: {text}")
     elif kind == "done":
         if entry.get("flow") in BUILDS and not (card and card.id == "closer"):
-            steps = _last_word(steps, step, files)
+            steps = _last_word(steps, step, files, cfg.designer)
             steps = _closing(root, item.id, steps, step)
             extra["stages"] = list(steps)
         unseen = not team.touches_interface(files)  # nothing the user sees changed
-        if step + 1 < len(steps) and steps[step + 1] == "designer" and unseen:
+        if step + 1 < len(steps) and steps[step + 1] == "designer" and (unseen or not cfg.designer):
             step += 1
         if step + 1 < len(steps):
             status, step, session, failures = "next", step + 1, "", 0
@@ -958,6 +1013,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         status="" if status == "next" else status,  # a next step starts clean
         step=step,
         session=session,
+        billed=billed,
         cost=round(spent, 4),
         total_cost=round(float(entry.get("total_cost", 0)) + got.cost, 4),
         failures=failures,
@@ -965,8 +1021,14 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         answer="",
         **extra,
     )
-    crew_log.add(root, item.id, "keel", ask or (f"{who}: {text}" if text else who))
+    outcome = said if kind == "back" else text
+    crew_log.add(root, item.id, "keel", ask or (f"{who}: {outcome}" if outcome else who))
+    if added := [n for n in extra.get("stages", []) if n not in stages(entry)]:
+        names = " and ".join(roles.ROLES[n].title for n in added)
+        crew_log.add(root, item.id, "keel", f"Keel added to the team: {names}")
     if status == "done":
+        if entry.get("followup"):
+            remember(root, item.id, followup=False)
         tell(item.id, f"Keel crew: {item.title}\n\nReady for you to check in Crew.\n{text}")
     if ask:
         _note(workspace, item.id, f"Waiting for you: {ask}")
@@ -1110,11 +1172,13 @@ def _record(
         handle.write("\n".join(lines) + "\n\n")
 
 
-def _last_word(steps: tuple[str, ...], step: int, files: list[str]) -> tuple[str, ...]:
+def _last_word(
+    steps: tuple[str, ...], step: int, files: list[str], designer: bool = True
+) -> tuple[str, ...]:
     """Code adds what the team missed: a designer when the interface changed, QA when anything did."""
     if step + 1 < len(steps):
         return steps
-    if team.touches_interface(files) and "designer" not in steps:
+    if designer and team.touches_interface(files) and "designer" not in steps:
         return (*steps, "designer", "qa")
     if files and "qa" not in steps:
         return (*steps, "qa")
@@ -1196,6 +1260,7 @@ def run_round(
                 pid=os.getpid(),
                 detached=os.environ.get(DETACHED) == "1",
                 ran=model,
+                resumed=session,
                 since=time.time(),
                 base=str(entry.get("base") or _git(folder, "rev-parse", "HEAD")),
             )
