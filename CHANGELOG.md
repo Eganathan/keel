@@ -4,6 +4,8 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- Security: check and preview commands in a workspace's `crew/config.json` travel with git, so Keel now runs them only after you allow them on this machine; Ship and Try it show the command and ask.
+- Security: agent text can no longer put attributes on a link in the web page; the preview and the crew runner no longer import from the project's folder; `keel compact` no longer builds a file path from an item's words.
 - A project without docs is no longer listed as something pending (`keel docs` still shows it). The worker notes what the next job would need in the project's AGENTS.md.
 - The sidebar's foot shows the Keel version and links to its site.
 - Settings, Help and a light or dark switch are in the top bar; the sidebar holds only your work. Tool lists moved into the Library.

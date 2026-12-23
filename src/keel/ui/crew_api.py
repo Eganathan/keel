@@ -254,10 +254,16 @@ def _folder(ws: Workspace, item: Item) -> tuple[str, Path]:
     return project, project_dir(ws) / project_paths(ws)[project]
 
 
+def _to_allow(ws: Workspace, project: str) -> str:
+    """The workspace's own check for this project, while the owner has not allowed it on this machine."""
+    wanted = crew.load_config(ws.root).checks.get(project, "")
+    return "" if not wanted or crew.allowed(ws.root, "checks", project, wanted) else wanted
+
+
 def api_ship_plan(state: Any, q: Query, _b: Any) -> dict[str, Any]:
     ws = state.workspace()
     project, folder = _folder(ws, _task(ws, (q.get("id") or [""])[0]))
-    return {"project": project, **ship.plan(folder)}
+    return {"project": project, **ship.plan(folder), "allow": _to_allow(ws, project)}
 
 
 def api_ship(state: Any, _q: Query, body: Any) -> dict[str, Any]:
@@ -268,6 +274,12 @@ def api_ship(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if item.state == "dropped" or (status != "done" and item.state not in crew.CLOSED):
         raise ConflictError("only finished work that you kept is shipped")
     project, folder = _folder(ws, item)
+    if wanted := _to_allow(ws, project):
+        if not isinstance(body, dict) or body.get("allow") != wanted:
+            raise ConflictError(
+                f"crew/config.json asks Ship to run `{wanted}`, which you have not allowed on this machine"
+            )
+        crew.allow(ws.root, "checks", project, wanted)
     check = team.check_command(folder, crew.load_config(ws.root).checks.get(project, ""))
     head = str(body.get("head", "")) if isinstance(body, dict) else ""
     with crew.project_lock(ws.root, project) as free:  # no agent starts while this pushes
@@ -306,9 +318,15 @@ def api_preview(state: Any, _q: Query, body: Any) -> dict[str, Any]:
             raise ValidationError("that is not the command this job's steps name now: look again")
         previews = crew.load_config(ws.root).previews
         crew.save_setting(ws.root, "previews", {**previews, project: {"command": command}})
+        crew.allow(ws.root, "previews", project, {"command": command})  # they have just read it
         _audit(ws, "crew_keep_command", item.id)
         return {"url": ""}
     configured = crew.load_config(ws.root).previews.get(project, {})
+    command = configured.get("command", "")
+    if command and not crew.allowed(ws.root, "previews", project, configured):
+        if not isinstance(body, dict) or body.get("allow") != command:
+            return {"url": "", "allow": command}
+        crew.allow(ws.root, "previews", project, configured)
     url = ship.start_preview(project, folder, configured)
     _audit(ws, "crew_preview", item.id)
     return {"url": to_verify.joined(url, steps)}

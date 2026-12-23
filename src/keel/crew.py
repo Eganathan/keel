@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ from typing import Any
 from keel import crew_log, guard, lifecycle, roles, shot, skills, smriti, team, to_verify
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.model import Item
+from keel.projectkey import user_dir
 from keel.projects import item_folder, project_dir, project_paths
 from keel.scrub import Scrubber
 from keel.store import Workspace
@@ -155,6 +157,38 @@ class Outcome:
 # `claude -p --output-format stream-json` printed.
 Runner = Callable[..., str]
 Tell = Callable[[str, str], None]  # (task id, message)
+
+
+ALLOWED = (
+    "crew-allowed.json"  # in this machine's Keel folder, which a cloned repository cannot carry
+)
+
+
+def _mark(root: Path, kind: str, project: str, value: Any) -> str:
+    said = json.dumps([str(root.resolve()), kind, project, value], sort_keys=True)
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def _marks() -> list[str]:
+    try:
+        found = json.loads((user_dir() / ALLOWED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return found if isinstance(found, list) else []
+
+
+def allowed(root: Path, kind: str, project: str, value: Any) -> bool:
+    """Whether the owner said yes, on this machine, to a command the workspace's settings name (those travel with
+    git). `kind` is checks or previews; a changed command needs a new yes."""
+    return _mark(root, kind, project, value) in _marks()
+
+
+def allow(root: Path, kind: str, project: str, value: Any) -> None:
+    mark, marks = _mark(root, kind, project, value), _marks()
+    if mark not in marks:
+        path = user_dir() / ALLOWED
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps([*marks, mark]) + "\n", encoding="utf-8")
 
 
 def config_path(root: Path) -> Path:
@@ -1248,6 +1282,11 @@ def _record(
             lines.append(
                 f"- ✗ `{got.checked}` fails" if got.broke else f"- ✓ `{got.checked}` passes"
             )
+        elif files and entry.get("held"):
+            lines.append(
+                f"- ✗ `{entry['held']}` was not run: it is in crew/config.json and not allowed on this machine "
+                "yet. Ship asks you."
+            )
         elif files:
             lines.append(
                 "- no check was run: this turn changed nothing, or the project has no check command"
@@ -1375,8 +1414,18 @@ def run_round(
             follow = _follow(workspace, item.id, who, scrub)
             writes = card is None or card.writes
             project = str(item.fields.get("project") or "")
-            check = team.check_command(folder, cfg.checks.get(project, "")) if writes else []
-            job = (cfg, line, folder, run, follow, check, writes)
+            wanted = cfg.checks.get(project, "")
+            held = bool(wanted) and not allowed(workspace.root, "checks", project, wanted)
+            check = team.check_command(folder, wanted) if writes and not held else []
+            if writes and held:
+                remember(workspace.root, item.id, held=wanted)
+            else:
+                remember(workspace.root, item.id, held="")
+            preview = cfg.previews.get(project, {})
+            mine = cfg
+            if preview.get("command") and not allowed(workspace.root, "previews", project, preview):
+                mine = replace(cfg, previews={})
+            job = (mine, line, folder, run, follow, check, writes)
             running[pool.submit(_work, *job, str(item.fields.get("project") or ""))] = item
         for future in as_completed(running):
             item = running[future]
@@ -1394,7 +1443,18 @@ def start_runner(workspace: Workspace, project: str) -> bool:
         return False
     log = root / "local" / "crew-run.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    line = [sys.executable, "-m", "keel", "crew", "run", "--project", project, "-w", str(root)]
+    line = [
+        sys.executable,
+        "-P",
+        "-m",
+        "keel",
+        "crew",
+        "run",
+        "--project",
+        project,
+        "-w",
+        str(root),
+    ]
     with log.open("a", encoding="utf-8") as out:
         subprocess.Popen(
             line,

@@ -86,6 +86,17 @@ def test_a_preview_serves_the_project_and_stops(tmp_path: Path) -> None:
     assert ship.preview_url("p") == "" and not ship.stop_preview("p")
 
 
+def test_a_module_in_the_project_is_not_run_by_the_preview(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("hello")
+    (tmp_path / "http").mkdir()
+    (tmp_path / "http" / "__init__.py").write_text("open('ran', 'w').close()\n")
+    ship.start_preview("planted", tmp_path, {})
+    try:
+        assert not (tmp_path / "ran").exists()
+    finally:
+        ship.stop_preview("planted")
+
+
 def test_how_to_serve_comes_from_the_owner_or_the_project(tmp_path: Path) -> None:
     with pytest.raises(KeelError, match="no preview"):
         ship.preview_command(tmp_path, {}, 1)

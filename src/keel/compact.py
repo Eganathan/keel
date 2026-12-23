@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,9 @@ from keel.errors import ConflictError, NotFoundError
 from keel.model import Item
 from keel.store import Workspace
 from keel.tools import Audit
+
+_MONTH = re.compile(r"\d{4}-\d{2}")
+_SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 @dataclass(frozen=True)
@@ -29,8 +33,13 @@ class Entry:
 
     @property
     def summary(self) -> str:
+        """The summary's file name. An item's own words never shape a path."""
         month = str(self.item.state_since)[:7]
-        return f"{month}-{self.item.fields.get('project') or 'hub'}.md"
+        project = str(self.item.fields.get("project") or "")
+        return (
+            f"{month if _MONTH.fullmatch(month) else 'undated'}-"
+            f"{project if _SLUG.fullmatch(project) else 'hub'}.md"
+        )
 
 
 def _points_at(item: Item) -> set[str]:
@@ -89,7 +98,8 @@ def apply(workspace: Workspace, entries: list[Entry]) -> None:
             )
         with summary.open("a", encoding="utf-8") as handle:
             handle.write(
-                f"- {entry.ref}: {entry.item.title} ({entry.item.state} {str(entry.item.state_since)[:10]})\n"
+                f"- {entry.ref}: {' '.join(entry.item.title.split())} "
+                f"({entry.item.state} {str(entry.item.state_since)[:10]})\n"
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         workspace.item_file(entry.collection, entry.item.id).rename(target)

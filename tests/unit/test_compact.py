@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -77,3 +78,18 @@ def test_an_item_can_be_restored(ws: Workspace) -> None:
 def test_recent_and_unfinished_items_stay(ws: Workspace) -> None:
     assert compact.due(ws) == []
     assert [e.ref for e in compact.due(ws, days=0)] == ["todos/fresh", "todos/old"]
+
+
+def test_what_an_item_says_cannot_move_the_summary_or_add_lines_to_it(ws: Workspace) -> None:
+    age(ws, "old")
+    path = ws.item_file("todos", "old")
+    item = json.loads(path.read_text(encoding="utf-8"))
+    item["fields"]["project"] = "a/../../../outside"
+    item["title"] = "The old one\n- a line of its own"
+    path.write_text(json.dumps(item), encoding="utf-8")
+    ws = Workspace.open(ws.root)
+    compact.apply(ws, compact.due(ws))
+    assert not list(ws.root.parent.rglob("outside.md"))
+    (summary,) = (ws.root / "history").glob("*.md")
+    assert summary.name.endswith("-hub.md")
+    assert "\n- a line of its own" not in summary.read_text(encoding="utf-8")

@@ -643,7 +643,14 @@ function wireResult(t, data, refresh) {
     const button = document.getElementById(buttonId);
     if (button) button.onclick = guard(async () => {
       button.disabled = true;
-      try { await api("/api/crew/preview", { id: t.id, stop }); await refresh(); } finally { button.disabled = false; }
+      try {
+        const said = await api("/api/crew/preview", { id: t.id, stop });
+        if (said.allow) {
+          const yes = await confirmDialog({ title: "Run this command on your computer?", bodyHtml: `<p>It comes from the workspace's crew/config.json and has not run on this machine. Allow it only if you know what it does.</p><pre>${esc(said.allow)}</pre>`, confirm: "Allow and run", kind: "primary" });
+          if (yes) await api("/api/crew/preview", { id: t.id, allow: said.allow });
+        }
+        await refresh();
+      } finally { button.disabled = false; }
     });
   }
 }
@@ -654,10 +661,11 @@ async function shipJob(t, refresh) {
   if (plan.why) return toast(`Not ready to ship: ${plan.why}`, true);
   const list = `<ul>${plan.commits.map((c) => `<li>${commitId(c.hash)} ${esc(c.subject)}</li>`).join("")}</ul>`;
   const live = plan.publishes ? "<p><strong>This push runs a workflow, so it may go live.</strong></p>" : "";
-  const yes = await confirmDialog({ title: `Push ${plan.commits.length} commit(s) from ${plan.project} to ${plan.branch}?`, bodyHtml: `${live}<p>Every commit not yet pushed goes, not only this job's. The project's check runs first.</p>${list}`, confirm: "Ship", kind: "primary" });
+  const check = plan.allow ? `<p>That check comes from the workspace's crew/config.json and has not run on this machine. Ship allows it:</p><pre>${esc(plan.allow)}</pre>` : "";
+  const yes = await confirmDialog({ title: `Push ${plan.commits.length} commit(s) from ${plan.project} to ${plan.branch}?`, bodyHtml: `${live}<p>Every commit not yet pushed goes, not only this job's. The project's check runs first.</p>${check}${list}`, confirm: "Ship", kind: "primary" });
   if (!yes) return;
   toast("Checking, then pushing…");
-  await api("/api/crew/ship", { id: t.id, head: plan.head });
+  await api("/api/crew/ship", { id: t.id, head: plan.head, allow: plan.allow });
   toast("Shipped");
   await refresh();
 }

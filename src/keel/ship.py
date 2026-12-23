@@ -119,7 +119,8 @@ def preview_command(folder: Path, configured: dict[str, str], port: int) -> tupl
         serve += ["--port", str(port)]  # the lock file would leave the project with a change
         return serve, url
     if (folder / "index.html").is_file():
-        return [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"], url
+        # -P: a module in the project's folder is served, never imported
+        return [sys.executable, "-P", "-m", "http.server", str(port), "--bind", "127.0.0.1"], url
     raise KeelError("no preview for this project: add one under previews in crew/config.json")
 
 

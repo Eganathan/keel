@@ -233,6 +233,7 @@ Pages: first-run welcome (creates `.keel`), Home (briefing, project picker, onbo
 
 - **Writer** (flow `write`): one role that changes files, with no QA or designer after it; the owner is the reviewer. A reply goes back to the same session. It has no web search: it reads the project, and a role that both reads project files and writes them should not also send queries out.
 - **The owner's library** (`keel.skills`, `crew/skills/`): skills, specs and resources, saved from an address or written on the Library page (its own sidebar entry); an entry can be renamed, and a role given its address keeps it. `@name` or `@kind:name` in anything the owner writes on a job adds it to the prompts of everyone on it, labelled by kind (a resource is material, not instructions); a role's standing skills stay on the Roles page. One a role uses cannot be removed until the role lets it go.
+- **Commands from a workspace wait for the owner.** `checks` and `previews` in `crew/config.json` travel with git, so each runs only after the owner allows that exact command on this machine (kept in Keel's machine folder, never in the workspace). Ship and Try it show it and ask; until then a job's history says the check was not run.
 - **Voice** (`voiceButton` in `components.js`) uses the browser's own speech to text, asking for on-device first; where only the maker's service is possible the owner is told once. Keel handles no audio.
 
 The crew (`keel.crew`) is plain code that moves a tagged todo along; no model decides what happens next.

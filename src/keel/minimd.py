@@ -8,7 +8,7 @@ import html
 import re
 
 _IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s\x00]+)\)")  # no code span in an address
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _ITALIC = re.compile(
     r"(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|(?<![\w])_(?!\s)(.+?)(?<!\s)_(?![\w])"
@@ -26,7 +26,7 @@ def _inline(text: str) -> str:
     def hold(
         found: re.Match[str],
     ) -> str:  # set aside, so marks may wrap it and none are read inside it
-        code.append(f"<code>{html.escape(found[1], quote=False)}</code>")
+        code.append(f"<code>{html.escape(found[1])}</code>")
         return f"\x00{len(code) - 1}\x00"
 
     escaped = html.escape(re.sub(r"`([^`]+)`", hold, text.replace("\x00", "")))

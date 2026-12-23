@@ -16,3 +16,8 @@ def test_what_is_inside_code_stays_as_written() -> None:
     drawn = to_html("`a ** b` and `<b>` and `[x](y)`")
     assert "<code>a ** b</code>" in drawn and "<code>&lt;b&gt;</code>" in drawn
     assert "<code>[x](y)</code>" in drawn and "<strong>" not in drawn
+
+
+def test_code_in_a_links_address_cannot_leave_the_address() -> None:
+    drawn = to_html('[x](https://example.com/`" id="task-approve" style="position:fixed`)')
+    assert 'id="task-approve"' not in drawn and "<a " not in drawn

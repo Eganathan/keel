@@ -324,12 +324,51 @@ def test_the_designer_is_skipped_when_nothing_seen_changed(ws: Workspace) -> Non
 def test_keel_runs_the_check_itself_sends_it_back_once_then_asks(ws: Workspace) -> None:  # noqa: F811
     crew.remember(ws.root, "one", flow="quick")
     broken = committing("a.py", says("CREW: DONE all tests pass"))
+    for command in ("false", "true"):
+        crew.allow(ws.root, "checks", "alpha", command)
     assert step(ws, broken, checks={"alpha": "false"}) == "retry"
     assert "still" not in entry(ws)["question"] and "exit 1" in entry(ws)["question"]
     assert step(ws, broken, checks={"alpha": "false"}) == "waiting"
     assert "still fails" in entry(ws)["question"]
     assert crew.answer(ws, "one", "skip that test")
     assert step(ws, broken, checks={"alpha": "true"}) == "next"
+
+
+def test_a_check_from_the_workspace_waits_for_the_owner(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    built = committing("a.py", says("CREW: DONE built"))
+    assert (
+        step(ws, built, checks={"alpha": "false"}) == "next"
+    )  # it was not run, so it did not fail
+    assert "not allowed on this machine" in crew.history(ws.root, "one")
+
+
+def test_a_preview_command_from_the_workspace_is_not_run_after_a_build(
+    ws: Workspace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[dict[str, str]] = []
+    monkeypatch.setattr("keel.crew.to_verify.section", lambda body, folder: "OPEN: /")
+
+    def check(project: str, folder: Any, configured: dict[str, str], text: str) -> str:
+        asked.append(configured)
+        return ""
+
+    monkeypatch.setattr("keel.crew.to_verify.check", check)
+    crew.remember(ws.root, "one", flow="quick")
+    previews = {"alpha": {"command": "serve --port {port}"}}
+    step(ws, committing("a.py", says("CREW: DONE built")), previews=previews)
+    assert asked == [{}]
+
+
+def test_the_runner_does_not_import_from_the_folder_it_starts_in(
+    ws: Workspace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lines: list[list[str]] = []
+    monkeypatch.setattr("keel.crew.subprocess.Popen", lambda line, **_: lines.append(line))
+    assert crew.start_runner(ws, "alpha")
+    assert lines[0][1:4] == ["-P", "-m", "keel"]
 
 
 def test_a_job_can_be_paused_before_a_role_and_stopped_whole(ws: Workspace) -> None:  # noqa: F811
@@ -370,6 +409,7 @@ def test_every_card_says_what_it_does_hands_back_and_never_does() -> None:
 
 def test_the_history_lists_what_keel_checked(ws: Workspace) -> None:  # noqa: F811
     crew.remember(ws.root, "one", flow="quick")
+    crew.allow(ws.root, "checks", "alpha", "true")
     step(ws, committing("package.json", says("CREW: DONE built")), checks={"alpha": "true"})
     past = crew.history(ws.root, "one")
     assert "- ✓ committed" in past and "- ✓ `true` passes" in past

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -369,6 +370,32 @@ def test_ship_and_try_are_for_finished_work(live: Client, root: Path, started: l
         assert live.get(f"/api/crew/task?id={task}")[1]["preview"] == url
     finally:
         assert live.post("/api/crew/preview", {"id": task, "stop": True})[1]["stopped"]
+
+
+def test_commands_from_the_workspace_are_shown_and_allowed_before_they_run(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    crew.remember(ws.root, task, status="done")
+    serve_it = f"{sys.executable} -P -m http.server {{port}} --bind 127.0.0.1"
+    check = f"touch {root / 'ran'}"
+    crew.save_setting(ws.root, "previews", {"app": {"command": serve_it}})
+    crew.save_setting(ws.root, "checks", {"app": check})
+    for answer in ({}, {"allow": "something else"}):
+        said = live.post("/api/crew/preview", {"id": task, **answer})[1]
+        assert said == {"url": "", "allow": serve_it}
+    assert live.get(f"/api/crew/ship?id={task}")[1]["allow"] == check
+    assert "not allowed" in live.post("/api/crew/ship", {"id": task})[1]["error"]
+    assert not (root / "ran").exists()
+    try:
+        url = live.post("/api/crew/preview", {"id": task, "allow": serve_it})[1]["url"]
+        assert url.startswith("http://localhost:")
+    finally:
+        live.post("/api/crew/preview", {"id": task, "stop": True})
+    live.post("/api/crew/ship", {"id": task, "allow": check})
+    assert live.get(f"/api/crew/ship?id={task}")[1]["allow"] == ""
 
 
 def test_the_owner_rates_a_job_and_the_words_are_kept(
