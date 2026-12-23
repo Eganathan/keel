@@ -15,7 +15,7 @@ from keel.connectors import _check_url, tls_context
 from keel.errors import KeelError, ValidationError
 
 MAX_BYTES = 60_000
-PROMPT_CAP = 16_000  # characters of one skill in a prompt
+PROMPT_CAP = 32_000  # characters of one skill in a prompt
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 
 
