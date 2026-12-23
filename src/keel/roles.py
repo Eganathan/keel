@@ -106,7 +106,8 @@ ROLES = {
                 "Draft what the owner wants to publish or hand to someone, in their voice.",
                 "read the project's writing rules and two or three of its latest pieces first, and follow their "
                 "shape and tone; take facts only from the request and the project; mark each claim you could not "
-                "check with [check]. Keep a draft marked as a draft.",
+                "check with [check]. Keep a draft marked as a draft. To see a page, "
+                "`keel shot <localhost address or file> --name <what>`, then read the picture.",
                 "where the draft is, its outline in a few lines, and what the owner should check or decide.",
                 "publish, clear a draft mark, or make up a fact, a number, a quote or an experience.",
                 "the draft is committed and the project's check passes.",
