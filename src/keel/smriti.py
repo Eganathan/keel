@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from keel.connectors import tls_context
+
 SECONDS = 4
 SHOWN = 8  # entries of one kind in a briefing
 LOCAL = {"127.0.0.1", "localhost", "::1"}
@@ -42,7 +44,9 @@ def settings() -> tuple[str, str] | None:
                     values[name] = "".join(shlex.split(value, comments=True))
                 except ValueError:
                     continue
-    address, key = values["SMRITI"].rstrip("/"), values["SMRITI_KEY"]
+    # The MCP address is accepted too: the brief sits beside it.
+    address = values["SMRITI"].rstrip("/").removesuffix("/mcp")
+    key = values["SMRITI_KEY"]
     if not address or not key:
         return None
     return address, key
@@ -65,7 +69,11 @@ def memory(project: str | None) -> dict[str, Any] | None:
     query = "?" + urllib.parse.urlencode({"project": project}) if project else ""
     request = urllib.request.Request(f"{address}/brief{query}", headers={"X-API-Key": key})
     try:
-        with urllib.request.build_opener(_NoRedirect).open(request, timeout=SECONDS) as answer:
+        # The machine's own trust store: some Pythons come with no certificates.
+        opener = urllib.request.build_opener(
+            _NoRedirect, urllib.request.HTTPSHandler(context=tls_context())
+        )
+        with opener.open(request, timeout=SECONDS) as answer:
             data = json.loads(answer.read(200_000))["data"]
     except (OSError, ValueError, KeyError, TypeError):
         return {"error": "it could not be read (server off, or the key was refused)"}

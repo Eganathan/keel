@@ -4,7 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
-(nothing yet)
+- **Fix:** the Smriti brief could not be read over https when Python had no certificates of its own; it now uses the machine's trust store, like the rest of Keel. The `/mcp` address is accepted too.
 
 ## [0.1.0a8] - 2026-12-23
 

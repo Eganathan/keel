@@ -69,6 +69,12 @@ def test_the_brief_is_part_of_the_briefing(
     assert "memory" not in Toolbox(workspace, client="ui").call("briefing")
 
 
+def test_the_mcp_address_works_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMRITI", "https://example.com/api/v1/smriti/mcp/")
+    monkeypatch.setenv("SMRITI_KEY", KEY)
+    assert smriti.settings() == ("https://example.com/api/v1/smriti", KEY)
+
+
 def test_a_refused_key_or_plain_http_is_said_not_raised(
     server: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
