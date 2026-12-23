@@ -7,7 +7,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - Every crew build says how to verify it: shown on top of the job page as soon as the build ends, followed by QA, and the page it names is opened by Keel before you get it.
 
 - A question about finished crew work is answered by the project manager alone, not by the whole team.
-- A crew job's page is one timeline from start to end: a tagged row for you and for each role's turn, with its steps, reply and screenshots opening in place. Actions have icons, an approval is a tick, and added and removed lines are green and red.
+- A crew job's page is one timeline from start to end: a tagged row for you and for each role's turn, with its steps, reply and screenshots opening in place. Actions have icons, an approval is a tick, and added and removed lines are green and red. Commit ids copy on a click, and the changed files show their count and lines added and removed before you open them.
 
 - A follow-up no longer counts the first worker's cost a second time. Crew agents no longer load MCP servers, so they stop trying tools they are refused. The designer can be turned off; QA then photographs changed screens for you.
 

@@ -111,12 +111,16 @@ const ENDS = { done: "Done, for you to check", closed: "Closed", waiting: "Waiti
 // the job as one line from start to end: a row for what you wrote and for each role's turn, opened to see more
 function timeline(box) {
   let turn = null, last = null; // the turn being filled, and the last thing that happened
-  let why = "", count = 0;
-  const took_part = new Map(); // role title -> turns it has taken
+  let count = 0;
+  const took_part = new Map(); // role title -> the turns it has taken and the models it ran on
   let asked = 0, sent = 0; // what the owner wrote after the request, and work sent back
   let worked = 0, done = 0, first = "", latest = ""; // seconds in turns, turns finished, the job's first and last moment
   let spent_on = []; // the turns that were measured
-  box.innerHTML = `<div class="tl tl-start"><strong>Start</strong></div><div class="tl-tail"></div>`;
+  // every row is laid out alike: how long it took left of the line, who and what right of it. Times and money
+  // are a hover away: nobody acts on the minute a reply came
+  const head = (who, took = "", about = "") => `<div class="tl-head" title="${esc(about)}">${who}</div><div class="tl-when" title="${esc(about)}">${esc(took)}</div>`;
+  const moment = (at) => (at ? `${day(at)}, ${clock(at)}` : "");
+  box.innerHTML = `<div class="tl tl-start">${head("<strong>Start</strong>")}</div><div class="tl-tail"></div>`;
   const tail = box.querySelector(".tl-tail");
   const add = (html) => { tail.insertAdjacentHTML("beforebegin", html); return tail.previousElementSibling; };
   const clock = (at) => String(at || "").slice(11, 16);
@@ -124,15 +128,19 @@ function timeline(box) {
   const roleOf = (title) => `role-${Object.keys(WHO).find((id) => WHO[id] === title) || "other"}`;
   const start = (row, title, model) => {
     const el = add(`<div class="tl tl-turn now ${roleOf(title)}" id="turn-${++count}">
-      <div class="tl-head"><button type="button" class="tag" title="Open or close the full reply">${esc(title)}</button><span class="muted tl-meta">${esc([clock(row.at), model, why].filter(Boolean).join(" · "))}</span><span class="muted tl-facts">working…</span></div>
-      <div class="turn-out"></div>
-      <details class="turn-more turn-steps" hidden><summary></summary><div></div></details>
-      <details class="turn-more turn-said" hidden><summary>${UI.icon("reply")} Full reply</summary><div></div></details></div>`);
-    took_part.set(title, (took_part.get(title) || 0) + 1);
+      ${head(`<button type="button" class="tag" title="Open or close the full reply">${esc(title)}</button>`, "working…", `Started ${moment(row.at)}`)}
+      <div class="turn-out" title="Show all of it, or two lines"></div><div class="checks"></div>
+      <div class="tl-foot"><details class="turn-more turn-steps" hidden><summary></summary><div></div></details>
+      <details class="turn-more turn-said" hidden><summary>${UI.icon("reply")} reply</summary><div></div></details></div></div>`);
+    const member = took_part.get(title) || { turns: 0, models: new Set() };
+    member.turns += 1;
+    if (model) member.models.add(model);
+    took_part.set(title, member);
     el.querySelector("button.tag").onclick = () => {
       const said = el.querySelector(".turn-said");
       said.open = !said.open;
     };
+    el.querySelector(".turn-out").onclick = (e) => e.currentTarget.classList.toggle("all");
     el.dataset.from = Date.parse(row.at) / 1000;
     el.dataset.who = title;
     turn = { el, title, at: row.at, steps: 0 };
@@ -150,17 +158,21 @@ function timeline(box) {
     const seconds = Math.max(0, (Date.parse(row.at) - Date.parse(turn.at)) / 1000);
     worked += seconds;
     done += 1;
-    const facts = [took(seconds), spent ? `$${spent.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ");
-    const out = turn.el.querySelector(".turn-out"); // drawn by the server; its own role's name is on the tag
-    if (row.html) out.innerHTML = row.html.replace(`<p>${turn.title}: `, "<p>");
+    const out = turn.el.querySelector(".turn-out"); // the tag names the role and the buttons ask for the yes
+    const back = text.startsWith("sent back to the worker: ");
+    const lead = /^<p>(?:[^<:]{2,20}: )?(?:sent back to the worker: )?(?:[\w-]+\.md is ready for your approval: )?/;
+    if (row.html) out.innerHTML = row.html.replace(lead, "<p>");
     else out.textContent = text;
     out.classList.add("md");
-    turn.el.querySelector(".tl-facts").textContent = facts;
+    const about = `${clock(turn.at)} → ${clock(row.at)}, ${day(row.at)}${spent ? ` · $${spent.cost.toFixed(2)}` : ""}`;
+    turn.el.querySelector(".tl-when").textContent = took(seconds);
+    for (const el of turn.el.querySelectorAll(".tl-when, .tl-head")) el.title = about;
     turn.el.classList.remove("now");
     turn.el.dataset.to = Date.parse(row.at) / 1000;
-    why = text.startsWith("sent back") ? `${turn.title} sent it back` : "";
-    if (why) sent += 1;
-    if (why) turn.el.insertAdjacentHTML("afterbegin", `<span class="mark back">${UI.icon("back")}</span>`);
+    if (back) {
+      sent += 1;
+      turn.el.querySelector(".checks").insertAdjacentHTML("beforeend", `<span class="warned">${UI.icon("back")} sent back to the worker</span>`);
+    }
     turn = null;
   };
   return {
@@ -172,11 +184,11 @@ function timeline(box) {
         const began = row.who === "keel" && /^(.+?) started(?: on (\S+))?$/.exec(row.text);
         if (began) start(row, began[1], began[2]);
         else if (row.who === "you") {
-          const yes = /^Approved( another round)?\.$/.exec(row.text); // an approval is a tick on the line, not a speech
-          if (!yes) asked += 1;
-          const said = yes ? `<span class="approved">Approved${esc(yes[1] || "")}</span>` : "";
-          add(`<div class="tl tl-you ${yes ? "tl-yes" : ""}" id="turn-${++count}">${yes ? `<span class="mark">${UI.icon("check")}</span>` : ""}<div class="tl-head">${tag("You")}<span class="muted tl-meta">${esc(clock(row.at))}</span>${said}</div>${yes ? "" : message(row)}</div>`);
-          why = "";
+          const did = action(row.text); // a button you pressed is one line; what you wrote is a message
+          if (!did) asked += 1;
+          add(did
+            ? `<div class="tl tl-you tl-did" id="turn-${++count}"><span class="mark">${UI.icon(did.icon)}</span>${head(`<span class="muted">${esc(did.text)}</span>`, "", moment(row.at))}</div>`
+            : `<div class="tl tl-you" id="turn-${++count}">${head(tag("You"), "", moment(row.at))}${message(row)}</div>`);
           turn = null;
         } else if (!turn) add(`<div class="tl tl-note">${message(row)}</div>`);
         else if (row.who === "tool") {
@@ -195,35 +207,53 @@ function timeline(box) {
         }
       }
       const next = upcoming.map((title) => `<div class="tl tl-next"><strong>${esc(title)}</strong> <span class="muted">next</span></div>`).join("");
-      tail.innerHTML = `${next}<div class="tl tl-finish ${status === "running" ? "tl-next" : ""}"><strong>End</strong> <span class="muted">${esc(ENDS[status] || "")}</span>${latest && status !== "running" ? ` <span class="muted tl-meta">${esc(when(latest, first))}</span>` : ""}</div>`;
-      box.querySelector(".tl-start").innerHTML = `<strong>Start</strong>${first ? ` <span class="muted tl-meta">${esc(when(first, first))}</span>` : ""}`;
+      tail.innerHTML = `${next}<div class="tl tl-finish ${status === "running" ? "tl-next" : ""}">${head(`<strong>End</strong> <span class="muted">${esc(ENDS[status] || "")}</span>`, "", status === "running" ? "" : moment(latest))}</div>`;
+      box.querySelector(".tl-start .tl-head").title = moment(first);
     },
     last: () => last,
-    // who is on this job, how many turns each took, and how often it went round again
-    roles() {
-      const who = [...took_part].map(([title, n]) => `<span class="tag ${roleOf(title)}">${esc(title)}${n > 1 ? ` ×${n}` : ""}</span>`);
-      const tokens = spent_on.reduce((sum, t) => sum + (t.tokens_in || 0) + (t.tokens_out || 0), 0);
-      const facts = [
-        worked ? `${took(worked)} of work` : "",
-        first ? `${when(first, first)} → ${when(latest, first)} (${took(Math.max(0, (Date.parse(latest) - Date.parse(first)) / 1000))})` : "",
-        // older turns were not measured, so say how many the number covers
-        tokens ? `${many(tokens)} tokens${spent_on.length < done ? ` in ${spent_on.length} of ${done} turns` : ""}` : "",
-        asked > 1 ? `you wrote ${asked} times` : "",
-        sent ? `sent back ${sent === 1 ? "once" : `${sent} times`}` : "",
+    // said once, here: what the job has cost in money, time and tokens, then a chip for each role. The rest is a
+    // hover away
+    roles(project, cost) {
+      const count = (list) => list.reduce((sum, t) => sum + (t.tokens_in || 0) + (t.tokens_out || 0), 0);
+      // older turns were not measured, and a figure that leaves some out must say so
+      const tokens = (list, of) => (count(list) ? `${many(count(list))}${list.length < of ? "+" : ""} tokens` : "");
+      const measured = (list, of) => (list.length < of ? `tokens measured in ${list.length} of ${of} turns` : "tokens in all turns");
+      const all = first ? Math.max(0, (Date.parse(latest) - Date.parse(first)) / 1000) : 0;
+      const about = [
+        first ? `${moment(first)} → ${moment(latest)}: ${took(all)}, of which ${took(worked)} was work` : "",
+        measured(spent_on, done),
+        asked > 1 ? `${asked} requests` : "",
+        sent ? `sent back ${sent}×` : "",
       ].filter(Boolean).join(" · ");
-      return who.join("") + `<span class="spacer"></span><span class="muted tl-meta">${esc(facts)}</span>`;
+      const facts = [esc(project), cost ? `$${cost.toFixed(2)}` : "", worked ? took(worked) : "", tokens(spent_on, done)].filter(Boolean).join(" · ");
+      const team = [...took_part].map(([title, m]) => {
+        const turns = spent_on.filter((t) => WHO[t.role] === title);
+        const hover = [tokens(turns, m.turns), measured(turns, m.turns)].filter(Boolean).join(" · ");
+        const models = [...m.models].map(esc).join(", ");
+        return `<span class="crew-chip ${roleOf(title)}" title="${hover}"><b>${esc(title)}${m.turns > 1 ? ` ×${m.turns}` : ""}</b>${models ? ` · ${models}` : ""}</span>`;
+      });
+      return `<div class="job-facts" title="${esc(about)}">${facts}</div><div class="job-team">${team.join("")}</div>`;
     },
     // each turn's checks go on its row, and each document on the row of the turn that wrote it; returns the rest
     extras(records, documents) {
       const rows = [...box.querySelectorAll(".tl-turn[data-to]")];
       const of = (title) => rows.filter((el) => el.dataset.who === title);
+      const known = new Set(); // the file list is the job's so far: a new dependency is news only once
       for (const title of new Set(records.map((r) => r.who))) {
         const mine = records.filter((r) => r.who === title), els = of(title);
         els.forEach((el, i) => {
           const checks = mine[mine.length - els.length + i]?.checks; // matched from the newest back
-          if (!checks?.length || el.querySelector(".checks")) return;
-          el.querySelector(".turn-out").insertAdjacentHTML("afterend", `<div class="checks">${checks.map((c) => `<span class="${c.ok === false ? "del" : c.ok ? "add" : "muted"}">${c.ok === null ? "" : UI.icon(c.ok ? "check" : "x")} ${esc(c.text.replace(/^(screenshots|no check was run):.*/, "$1"))}</span>`).join("")}</div>`);
+          if (!checks?.length || el.dataset.checked) return;
+          el.dataset.checked = "1";
+          const wrong = checks.filter((c) => c.ok === false).map((c) => c.text.replace(/^dependency files changed, look at them/, "dependencies changed").replace(/^no screenshot .*/, "no screenshot"));
+          const passed = checks.filter((c) => c.ok).map((c) => c.text.replace(/^screenshots:.*/, "screenshots taken"));
+          if (wrong.length) el.querySelector(".checks").insertAdjacentHTML("beforeend", wrong.map((text) => `<span class="del${text.startsWith("dependencies") ? " dep" : ""}">${UI.icon("x")} ${esc(text)}</span>`).join(""));
+          else if (passed.length) el.querySelector(".tl-head > .tag").insertAdjacentHTML("afterend", `<span class="add" title="Passed: ${esc(passed.join(", "))}">${UI.icon("check")}</span>`);
         });
+      }
+      for (const flag of box.querySelectorAll(".tl-turn .checks > .dep")) {
+        flag.hidden = known.has(flag.textContent);
+        known.add(flag.textContent);
       }
       return documents.filter((d) => {
         const el = d.name === "brief.md" ? of(d.role)[0] : of(d.role).pop();
@@ -258,11 +288,58 @@ function timeline(box) {
         el.dataset.shots = key;
         const open = el.querySelector(".turn-shots")?.open;
         el.querySelector(".turn-shots")?.remove();
-        el.insertAdjacentHTML("beforeend", `<details class="turn-more turn-shots" ${open ? "open" : ""}><summary>${UI.icon("image")} ${mine.length} screenshot${mine.length > 1 ? "s" : ""}</summary>${grid(mine)}</details>`);
+        el.querySelector(".tl-foot").insertAdjacentHTML("beforeend", `<details class="turn-more turn-shots" ${open ? "open" : ""}><summary>${UI.icon("image")} ${mine.length} screenshot${mine.length > 1 ? "s" : ""}</summary>${grid(mine)}</details>`);
       }
       return [...left];
     },
   };
+}
+
+// how much changed, without opening the list: git's own last line, shortened
+function changedInShort(stat) {
+  const total = /(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/.exec(stat);
+  if (!total) return "Files changed";
+  const [, files, added = "0", removed = "0"] = total;
+  return `${files} file${files === "1" ? "" : "s"} changed <span class="add">+${added}</span> <span class="del">−${removed}</span>`;
+}
+
+// a commit id is a button that copies it, on the result card and wherever an agent mentions one
+const commitId = (hash) => `<button type="button" class="hash" title="Copy this commit id">${esc(hash)}</button>`;
+
+document.addEventListener("click", guard(async (e) => {
+  const id = e.target.closest("button.hash");
+  if (!id) return;
+  e.stopPropagation();
+  await navigator.clipboard.writeText(id.textContent);
+  toast(`Copied ${id.textContent}`);
+}), true);
+
+// only this job's own commits are turned into buttons in the agents' words, so no other word is taken for one
+function markCommits(box, hashes) {
+  const known = (word) => hashes.some((hash) => word.startsWith(hash) || hash.startsWith(word));
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const found = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.parentElement.closest("button, a, textarea, select") && /\b[0-9a-f]{7,40}\b/.test(node.textContent)) found.push(node);
+  }
+  for (const node of found) {
+    const parts = node.textContent.split(/\b([0-9a-f]{7,40})\b/);
+    if (!parts.some((part, i) => i % 2 && known(part))) continue;
+    const holder = document.createElement("span");
+    holder.innerHTML = parts.map((part, i) => (i % 2 && known(part) ? commitId(part) : esc(part))).join("");
+    node.replaceWith(...holder.childNodes);
+  }
+}
+
+// the rows Keel writes in your name when you press a button, and how each reads on the line
+function action(text) {
+  const shipped = /^Shipped (\d+) commit/.exec(text);
+  if (shipped) return { icon: "ship", text: `You shipped ${shipped[1]} commit${shipped[1] === "1" ? "" : "s"}` };
+  if (text === "Approved.") return { icon: "check", text: "You approved" };
+  if (text === "Approved another round.") return { icon: "back", text: "You asked for another round" };
+  if (text === "Go on with it as it is.") return { icon: "play", text: "You let it go on as it is" };
+  return null;
 }
 
 const grid = (list) => `<div class="shots">${list.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}" tabindex="0" role="button" title="${esc(s.name)}: open full screen"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</div>`;
@@ -294,7 +371,7 @@ async function crewCounts() {
 async function pageTask(id) {
   const data = await api(`/api/crew/task?id=${encodeURIComponent(id)}`);
   main.innerHTML = UI.back("#/crew", "Crew")
-    + `<div class="job-top"><div id="task-head"></div><div id="task-roles" class="tl-roles"></div></div><div id="task-verify"></div><div id="task-log" class="timeline"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
+    + `<div class="job-top"><div id="task-head"></div><div id="task-roles"></div></div><div id="task-verify"></div><div id="task-log" class="timeline"></div><div id="task-docs"></div><div id="task-rate"></div><div id="task-actions" class="crew-actions"></div>`;
   let shown = 0, drawn = "", docs = "", marked = "", topped = "";
   const log = document.getElementById("task-log");
   const story = timeline(log);
@@ -302,12 +379,12 @@ async function pageTask(id) {
     const t = data.task;
     const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
     story.add(data.log, data.turns || [], data.upcoming || [], t.status);
-    document.getElementById("task-roles").innerHTML = story.roles();
+    document.getElementById("task-roles").innerHTML = story.roles(t.project, t.cost);
     shown = data.total;
     const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, data.preview, data.result]);
     const left = story.extras(data.records || [], data.documents);
     const text = left.map((d) => attachment(d.name, d.name, t.status === "approval", `<div class="fold-body">${d.html}</div>`)).join("");
-    story.atEnd(data.changed ? `<details class="turn-more"><summary>${UI.icon("steps")} Files changed</summary><pre>${diffStat(data.changed)}</pre></details>` : "");
+    story.atEnd(data.changed ? `<details class="turn-more"><summary>${UI.icon("steps")} ${changedInShort(data.changed)}</summary><pre>${diffStat(data.changed)}</pre></details>` : "");
     const others = story.shots(data.shots);
     const pictures = others.length ? attachment("shots", `Other screenshots (${others.length})`, false, grid(others)) : "";
     const below = outcome(t, data) + text + pictures;
@@ -322,6 +399,7 @@ async function pageTask(id) {
     }
     if (now !== drawn) { drawn = now; drawTaskState(t, data, refresh); crewCounts().catch(() => {}); }
     watchShots(t.id);
+    markCommits(main, (data.result?.commits || []).map((c) => c.hash));
     const live = document.getElementById("task-live");
     if (live) live.textContent = t.status === "running" ? working(t, story.last()) : "";
     // redrawn only when the mark changes, so words being typed are not wiped
@@ -372,8 +450,7 @@ function drawRating(t, rated, refresh) {
   });
 }
 
-// a time of day, with its date when that is not the day the job began
-const when = (at, began) => `${at.slice(0, 10) === began.slice(0, 10) && at !== began ? "" : `${Number(at.slice(8, 10))}/${Number(at.slice(5, 7))} `}${at.slice(11, 16)}`;
+const day = (at) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 const many = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
 
@@ -389,7 +466,12 @@ const unpushed = (result) => (result ? result.commits.filter((c) => c.pushed ===
 function outcome(t, data) {
   const result = data.result;
   if (!result || !["done", "waiting", "approval", "closed"].includes(t.status)) return "";
-  const rows = result.commits.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.subject)} ${c.pushed === null ? "" : UI.pill(c.pushed ? "Pushed" : "Not pushed", c.pushed ? "ok" : "warn")}</li>`).join("");
+  // when they all share a state it is said once, in the title; otherwise on each
+  const all = result.commits.length;
+  const waiting = unpushed(result);
+  const alike = all && (waiting === 0 || waiting === all) && result.commits.every((c) => c.pushed !== null);
+  const pill = (pushed) => UI.pill(pushed ? "Pushed" : "Not pushed", pushed ? "ok" : "warn");
+  const rows = result.commits.map((c) => `<li>${commitId(c.hash)} ${esc(c.subject)} ${alike || c.pushed === null ? "" : pill(c.pushed)}</li>`).join("");
   const did = result.commits.length ? `<ul>${rows}</ul>` : `<p class="muted">Nothing has been committed.</p>`;
   const dropped = t.state === "dropped";
   const next = dropped ? (unpushed(result) ? "Discarded, but its commits are still in the project and would go with the next push." : "Discarded.")
@@ -398,7 +480,7 @@ function outcome(t, data) {
     : "It is waiting for you: see below.";
   // with steps to verify, trying is up there with them
   const trying = !finished(t) || dropped || data.upcoming === undefined || data.verify ? "" : tryButtons(data);
-  return UI.card({ class: "crew-doc", html: `<strong>Result: commits in ${esc(result.folder)}</strong>${did}${next ? `<p>${next}</p>` : ""}${trying}` });
+  return UI.card({ class: "crew-doc", html: `<strong>Result: ${all > 1 ? `${all} commits` : "commit"} in ${esc(result.folder)}</strong> ${alike ? pill(!waiting) : ""}${did}${next ? `<p>${next}</p>` : ""}${trying}` });
 }
 
 function tryButtons(data) {
@@ -436,7 +518,7 @@ function wireResult(t, data, refresh) {
 async function shipJob(t, refresh) {
   const plan = await api(`/api/crew/ship?id=${encodeURIComponent(t.id)}`);
   if (plan.why) return toast(`Not ready to ship: ${plan.why}`, true);
-  const list = `<ul>${plan.commits.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.subject)}</li>`).join("")}</ul>`;
+  const list = `<ul>${plan.commits.map((c) => `<li>${commitId(c.hash)} ${esc(c.subject)}</li>`).join("")}</ul>`;
   const live = plan.publishes ? "<p><strong>This push runs a workflow, so it may go live.</strong></p>" : "";
   const yes = await confirmDialog({ title: `Push ${plan.commits.length} commit(s) from ${plan.project} to ${plan.branch}?`, bodyHtml: `${live}<p>Every commit not yet pushed goes, not only this job's. The project's check runs first.</p>${list}`, confirm: "Ship", kind: "primary" });
   if (!yes) return;
@@ -499,7 +581,8 @@ function drawTaskState(t, data, refresh) {
   document.getElementById("task-head").innerHTML = UI.header({
     title: t.title,
     badgeHtml: crewPill(t.status),
-    leadHtml: `<p class="lead">${esc(t.project)} · $${t.cost.toFixed(2)} so far · <a href="#/c/todos/${encodeURIComponent(t.id)}">open the item</a>${t.why ? `<br><span class="bad-text">${esc(t.why)}</span>` : ""}</p>`,
+    actionsHtml: `<a href="#/c/todos/${encodeURIComponent(t.id)}">open the item</a>`,
+    leadHtml: t.why ? `<p class="lead bad-text">${esc(t.why)}</p>` : "",
   });
   const say = { approval: "Or say what to change", waiting: "Your answer", done: "Ask for more" }[t.status];
   const actions = document.getElementById("task-actions");

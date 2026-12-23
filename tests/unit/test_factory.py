@@ -643,3 +643,19 @@ def test_the_hand_over_starts_with_the_builders_own_steps(ws: Workspace) -> None
     assert step(ws, closer) == "done"
     assert document(ws, "handover.md").startswith("## To verify\n\nRUN: `make run`")
     assert "do not write steps" in closer.calls[0][2]
+
+
+def test_a_role_is_handed_what_was_said_not_the_repeated_lists() -> None:
+    past = (
+        "## Worker\nMade it.\n\nFiles changed since the start: a.py\n\n- ✓ committed\n"
+        "- ✓ screenshots: one.png\n- ✗ `pytest` fails\n\n"
+        "## QA\nFixed.\n\nFiles changed since the start: a.py, b.py\n\n- ✓ `pytest` passes\n"
+        "- no check was run: nothing\n- ✓ screenshots: one.png, two.png\n- ✓ no dependency files changed\n"
+    )
+    told = crew.for_a_role(past)
+    assert "Made it." in told and "✗ `pytest` fails" in told and "✓ `pytest` passes" in told
+    assert told.count("Files changed") == 1 and "b.py" in told
+    assert told.count("screenshots:") == 1 and "two.png" in told  # the latest list names them all
+    assert (
+        "committed" not in told and "no check was run" not in told and "no dependency" not in told
+    )

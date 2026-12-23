@@ -51,6 +51,7 @@ nav a.active::before { content: ""; position: absolute; left: -10px; top: 4px; b
 nav .count { font: 11px var(--mono); color: var(--muted); background: var(--panel); border: 1px solid var(--line); padding: 0 7px; border-radius: 999px; }
 nav a.active .count { color: var(--accent); border-color: transparent; background: transparent; }
 main { flex: 1; padding: 16px 24px 56px; max-width: 1180px; min-width: 0; outline: none; }
+main:focus-visible { outline: none; } /* focused after a page change, for keyboards and readers; not to be drawn */
 
 /* type */
 h1 { font-size: 19px; line-height: 1.2; margin: 0 0 4px; letter-spacing: -.015em; font-weight: 650; }
@@ -295,31 +296,84 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .md h1, .md h2, .md h3, .md h4 { margin: 8px 0 4px; font-size: 14px; }
 .md pre { white-space: pre; overflow-x: auto; }
 .asked { font-weight: 600; }
-.timeline { position: relative; padding-left: 28px; margin: 14px 0; }
-.timeline::before { content: ""; position: absolute; left: 9px; top: 14px; bottom: 14px; width: 2px; background: var(--line-2); }
-.tl { position: relative; padding: 6px 0; }
-.tl::before { content: ""; position: absolute; left: -24px; top: 11px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--ok); background: var(--bg); }
+/* -- a crew job: one card that stays on top, then one line from start to end ------------------------------------
+   Read in one face and two sizes: 14px for what happened, 12px for the small print. Code face for code alone. */
+.role-manager { --hue: #a78bfa; } .role-planner { --hue: #38bdf8; } .role-worker { --hue: #2dd4bf; }
+.role-qa { --hue: #f59e0b; } .role-designer { --hue: #f472b6; } .role-closer { --hue: #4ade80; } .role-researcher { --hue: #60a5fa; }
+.job-top { position: sticky; top: 60px; z-index: 2; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -10px 0 var(--bg), 0 10px 18px -14px #000; font-variant-numeric: tabular-nums; }
+.job-top .row { flex-wrap: nowrap; align-items: center; gap: 10px; }
+.job-top h1 { margin: 0; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-top a { font-size: 12px; white-space: nowrap; }
+.job-top .lead { margin: 6px 0 0; }
+.job-facts { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.job-team { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.crew-chip { --hue: var(--muted); padding: 2px 10px; border-radius: 999px; font-size: 12px; white-space: nowrap; color: var(--muted); background: color-mix(in srgb, var(--hue) 13%, transparent); }
+.crew-chip b { font-weight: 600; color: color-mix(in srgb, var(--hue) 80%, var(--ink)); }
+.crew-chip.role-manager { --hue: #a78bfa; } .crew-chip.role-planner { --hue: #38bdf8; } .crew-chip.role-worker { --hue: #2dd4bf; }
+.crew-chip.role-qa { --hue: #f59e0b; } .crew-chip.role-designer { --hue: #f472b6; } .crew-chip.role-closer { --hue: #4ade80; } .crew-chip.role-researcher { --hue: #60a5fa; }
+
+/* one column from the left, so the card, the line and the actions share their edges */
+.job-top, .timeline, #task-verify, #task-docs, #task-rate, .crew-actions { max-width: 860px; }
+/* the line's columns: how long (0 to 44px), the line (57px), then what happened (80px) */
+.timeline { position: relative; padding-left: 80px; margin-block: 18px; font-size: 14px; line-height: 1.55; }
+.timeline::before { content: ""; position: absolute; left: 56px; top: 18px; bottom: 18px; width: 2px; background: var(--line-2); }
+.tl { position: relative; padding: 10px 0; }
+:where(.tl) { --hue: var(--muted); }
+.tl::before { content: ""; position: absolute; left: -29px; top: 16px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--hue); background: var(--bg); }
+.tl-when { position: absolute; right: calc(100% + 36px); top: 12px; width: 44px; text-align: right; white-space: nowrap; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 22px; }
+.tag { padding: 1px 10px; border: 0; border-radius: 999px; font: 600 12px/1.7 var(--sans); color: color-mix(in srgb, var(--hue) 80%, var(--ink)); background: color-mix(in srgb, var(--hue) 15%, transparent); }
+button.tag { cursor: pointer; }
+button.tag:hover { background: color-mix(in srgb, var(--hue) 30%, transparent); }
 .tl-start::before, .tl-finish::before { border-radius: 2px; border-color: var(--muted); background: var(--muted); }
-.tl-you::before { border-color: var(--accent); background: var(--accent); }
-.tl-you .msg.you { align-self: auto; max-width: none; margin-top: 3px; white-space: pre-wrap; }
-.tl-note::before { left: -22px; width: 4px; height: 4px; border-color: var(--line-2); }
-.tl-note .msg { padding: 0; }
-.tl-next { opacity: .55; }
-.tl-next::before { border: 2px dashed var(--muted); background: var(--bg); border-radius: 50%; }
 .tl-turn.now::before { box-shadow: 0 0 0 4px var(--accent-soft); }
-:where(.tl, .tl-roles .tag) { --hue: var(--muted); }
-.tl-turn::before { border-color: var(--hue); }
-.tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.tag { padding: 1px 9px; border-radius: 999px; font: 600 11px var(--mono); color: color-mix(in srgb, var(--hue) 75%, var(--ink)); background: color-mix(in srgb, var(--hue) 16%, transparent); }
-.tl-you { --hue: var(--accent); }
-.tl-meta, .tl-facts { font: 11px var(--mono); }
-.tl-facts { margin-left: auto; }
-.turn-out { margin-top: 3px; font-size: 13px; overflow-wrap: anywhere; }
-.tl-turn.now .turn-out { color: var(--muted); font: 12px var(--mono); }
-.turn-more { margin-top: 2px; }
-.turn-more > summary { cursor: pointer; color: var(--muted); font: 11px var(--mono); }
+.tl-next { opacity: .55; }
+.tl-next::before { border-style: dashed; }
+.tl-note { font-size: 12px; }
+.tl-note::before { left: -27px; width: 4px; height: 4px; border-color: var(--line-2); }
+.tl-note .msg { padding: 0; }
+
+/* you are not a role: a solid tag, so it is never read as one */
+.tl-you { --hue: var(--ink); }
+.tl-you .tag { color: var(--bg); background: var(--ink); }
+.tl-you::before { background: var(--ink); }
+.tl-you .msg.you { align-self: auto; max-width: 84ch; margin-top: 8px; padding: 10px 14px; white-space: pre-wrap; }
+.tl-did { padding: 6px 0; }
+.tl-did::before { display: none; }
+.mark { position: absolute; left: -31px; top: 9px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: var(--bg); z-index: 1; }
+.mark .ico { width: 11px; height: 11px; stroke-width: 2.2; }
+
+/* a turn: two lines of what happened, what needs an eye, then what can be opened */
+.turn-out { max-width: 84ch; margin-top: 6px; overflow-wrap: anywhere; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.turn-out.all { display: block; }
+.turn-out:empty, .checks:empty { display: none; }
+.tl-turn.now .turn-out { color: var(--muted); }
+.checks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; font-size: 12px; }
+.checks > [hidden] { display: none; }
+.warned { color: var(--warn); }
+.tl-foot { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 4px; }
+.tl-foot > .turn-more[open] { flex-basis: 100%; order: 1; }
+.turn-more > summary { cursor: pointer; color: var(--muted); font-size: 12px; line-height: 2; }
+.turn-more > summary:hover { color: var(--ink); }
 .turn-said .msg { margin: 4px 0; }
 .turn-said .who { display: none; }
+.tl-extra .turn-more { margin-top: 4px; }
+.timeline .md h1, .timeline .md h2, .timeline .md h3, .timeline .md h4 { font: 650 14px var(--sans); text-transform: none; letter-spacing: 0; color: var(--ink); margin: 14px 0 4px; }
+.timeline .md h1::after, .timeline .md h2::after, .timeline .md h3::after { display: none; }
+.timeline .md code { font-size: 12.5px; }
+.timeline pre, .crew-doc pre { max-height: none; }
+
+@media (max-width: 720px) {
+  .timeline { padding-left: 26px; }
+  .timeline::before { left: 6px; }
+  .tl::before { left: -25px; }
+  .tl-note::before { left: -23px; }
+  .mark { left: -27px; }
+  .tl-when { position: static; width: auto; text-align: left; }
+  .tl-when:empty { display: none; }
+  .job-top { position: static; }
+}
+
 .rate .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 .rate input { flex: 1; min-width: 200px; }
 .fold-body { overflow-x: auto; }
@@ -333,31 +387,10 @@ dialog.viewer[open] { display: flex; flex-direction: column; gap: 8px; }
 dialog.viewer .row { display: flex; align-items: center; gap: 8px; }
 dialog.viewer .stage { flex: 1; min-height: 0; display: grid; place-items: center; }
 dialog.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.timeline pre, .crew-doc pre { max-height: none; }
 .add { color: var(--ok); } .del { color: var(--bad); }
 .crew-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ico { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; }
 button.iconed { display: inline-flex; align-items: center; gap: 6px; }
 button.iconed.only { padding-inline: 10px; }
-button.tag { border: 0; cursor: pointer; line-height: 1.7; }
-button.tag:hover { background: color-mix(in srgb, var(--hue) 30%, transparent); }
-.mark { position: absolute; left: -28px; top: 7px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: var(--bg); z-index: 1; }
-.mark .ico { width: 11px; height: 11px; stroke-width: 2.2; }
-.mark.back { background: var(--warn, #f59e0b); }
-.approved { color: var(--ok); font: 600 12px var(--mono); }
-.tl-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 2px; }
-.tl-roles .tag { line-height: 1.7; }
-.role-manager { --hue: #a78bfa; } .role-planner { --hue: #38bdf8; } .role-worker { --hue: #2dd4bf; }
-.role-qa { --hue: #f59e0b; } .role-designer { --hue: #f472b6; } .role-closer { --hue: #4ade80; } .role-researcher { --hue: #60a5fa; }
-/* you are not a role: a solid tag, so it is never read as one */
-.tl-you { --hue: var(--ink); }
-.tl-you .tag { color: var(--bg); background: var(--ink); }
-.tl-you::before { border-color: var(--ink); background: var(--ink); }
-/* a job's name and totals stay in sight, as its actions do below */
-.job-top { position: sticky; top: 52px; z-index: 2; background: var(--bg); padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
-.job-top h1 { margin: 0; font-size: 18px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job-top .row { flex-wrap: nowrap; }
-.job-top .lead { margin: 2px 0 0; }
-.job-top .tl-roles { margin: 6px 0 0; }
-.checks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 3px; font: 11px var(--mono); }
-.tl-extra .turn-more { margin-top: 4px; }
+button.hash { display: inline; padding: 1px 6px; border: 0; border-radius: 6px; background: var(--code); color: var(--ink); font: 12px var(--mono); cursor: copy; vertical-align: baseline; }
+button.hash:hover { background: var(--accent-soft); color: var(--accent); }

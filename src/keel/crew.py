@@ -284,6 +284,26 @@ def history(root: Path, task: str) -> str:
         return ""
 
 
+_NOTHING_TO_SAY = re.compile(
+    r"- (✓ (committed|document written|no dependency files changed)|no check was run.*)"
+)
+_REPEATED = ("Files changed since the start: ", "- ✓ screenshots: ")  # each names all so far
+
+
+def for_a_role(past: str) -> str:
+    """The job's history as the next role reads it: what was said and what needs attention."""
+    lines = past.splitlines()
+    older: set[int] = set()
+    for start in _REPEATED:
+        older.update([i for i, line in enumerate(lines) if line.startswith(start)][:-1])
+    kept = [
+        line
+        for i, line in enumerate(lines)
+        if i not in older and not _NOTHING_TO_SAY.fullmatch(line)
+    ]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept))
+
+
 def role_of(root: Path, entry: dict[str, Any]) -> roles.Role | None:
     """The role whose turn it is, or None for a plain task."""
     steps = stages(entry)
@@ -685,7 +705,8 @@ def prompt(
         if not card or name != _document(card, entry):
             parts.append(f"From the job folder, {name}:\n{text}")
     if past_steps := history(workspace.root, item.id):
-        parts.append(f"What has happened on this job so far:\n{past_steps[-HISTORY_CAP:]}")
+        told = for_a_role(past_steps)[-HISTORY_CAP:]
+        parts.append(f"What has happened on this job so far:\n{told}")
     if card and card.id == "worker" and (back := entry.get("back")):
         by = roles.ROLES[back["by"]].title
         parts.append(f"{by} sent this back to you. Fix exactly this:\n{back['list']}")
@@ -1087,7 +1108,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     if ask:
         _note(workspace, item.id, f"Waiting for you: {ask}")
         how = "Reply OK to approve, or say what to change." if status == "approval" else ""
-        tried = history(root, item.id)[-600:] if status == "waiting" else ""
+        tried = for_a_role(history(root, item.id))[-600:] if status == "waiting" else ""
         tried = f"\n\nSo far:\n{tried}" if tried else ""
         tell(
             item.id,
