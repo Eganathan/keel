@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **pai variables**: an `env:NAME` secret, and the Smriti settings, that are not in the environment are now read from [pai](https://github.com/Eganathan/pai)'s file (`~/.config/pai/env`, or `PAI_FILE`). Keel only looks values up; the processes it starts do not inherit them.
 - **Fix:** the Smriti brief could not be read over https when Python had no certificates of its own; it now uses the machine's trust store, like the rest of Keel. The `/mcp` address is accepted too.
 
 ## [0.1.0a8] - 2026-12-23

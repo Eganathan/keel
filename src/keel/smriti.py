@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from keel import pai
 from keel.connectors import tls_context
 
 SECONDS = 4
@@ -30,7 +31,8 @@ KINDS = (
 
 def settings() -> tuple[str, str] | None:
     """(address, key), or None when this machine is not connected."""
-    values = {name: os.environ.get(name, "") for name in ("SMRITI", "SMRITI_KEY")}
+    found_in = pai.environment()
+    values = {name: found_in.get(name, "") for name in ("SMRITI", "SMRITI_KEY")}
     if not all(values.values()):
         path = Path(os.environ.get("SMRITI_ENV") or Path.home() / ".smriti.env")
         try:

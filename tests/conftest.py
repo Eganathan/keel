@@ -35,6 +35,12 @@ def own_keel_home(
 
 
 @pytest.fixture(autouse=True)
+def no_pai(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the owner's real variables."""
+    monkeypatch.setenv("PAI_FILE", str(tmp_path_factory.mktemp("pai") / "env"))
+
+
+@pytest.fixture(autouse=True)
 def no_smriti(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reads the owner's real memory."""
     for name in ("SMRITI", "SMRITI_KEY"):

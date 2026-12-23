@@ -10,7 +10,6 @@ traffic with its own certificate (common at companies) works once that certifica
 from __future__ import annotations
 
 import json
-import os
 import smtplib
 import ssl
 import urllib.error
@@ -24,6 +23,7 @@ from urllib.parse import urlparse
 
 import truststore
 
+from keel import pai
 from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
@@ -90,7 +90,7 @@ def secret_ready(connector: dict[str, Any], environ: Mapping[str, str] | None = 
     ref = SecretRef.parse(str(reference))
     if ref.scheme == "keychain":
         return keychain_has(ref.name)
-    return bool((os.environ if environ is None else environ).get(ref.name))
+    return bool((pai.environment() if environ is None else environ).get(ref.name))
 
 
 def targets(connector: dict[str, Any]) -> list[str]:

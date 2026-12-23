@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import shutil
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -19,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import actions, logbook, private
+from keel import actions, logbook, pai, private
 from keel.assets import asset_problems
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
@@ -303,7 +302,7 @@ def diagnose(
 
     `which` and `home` say where to look for the `keel` command and the user's Claude config; tests pass their own."""
     path = Path(root)
-    run = _Run(path, os.environ if environ is None else environ)
+    run = _Run(path, pai.environment() if environ is None else environ)
     config_path = path / Workspace.CONFIG
     if not config_path.is_file():
         run.report.findings.append(

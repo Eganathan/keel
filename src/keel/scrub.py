@@ -7,12 +7,12 @@ scrubber also removes (a) the current value of every environment variable the wo
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from keel import pai
 from keel.connectors import load_connectors, secret_variable
 from keel.errors import KeelError
 from keel.secrets import SecretRef
@@ -48,7 +48,7 @@ def _connector_env_names(root: Path) -> set[str]:
 class Scrubber:
     def __init__(self, workspace: Workspace, environ: Mapping[str, str] | None = None) -> None:
         self._workspace = workspace
-        self._environ = os.environ if environ is None else environ
+        self._environ = pai.environment() if environ is None else environ
         self._values: list[str] = []
         self._learned: set[str] = set()  # secrets read at the moment of use, e.g. from the keychain
         self.refresh()

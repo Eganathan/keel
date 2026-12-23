@@ -8,9 +8,9 @@ first. An agent's tools run in their own process, so "found" here says what this
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
+from keel import pai
 from keel.connectors import load_connectors
 from keel.errors import KeelError
 from keel.secrets import SecretRef, keychain_has
@@ -41,7 +41,7 @@ def _uses(workspace: Workspace) -> dict[tuple[str, str], list[str]]:
 def secrets(workspace: Workspace) -> list[dict[str, Any]]:
     found = []
     for (scheme, name), used_by in _uses(workspace).items():
-        available = bool(os.environ.get(name)) if scheme == "env" else keychain_has(name)
+        available = bool(pai.environment().get(name)) if scheme == "env" else keychain_has(name)
         found.append(
             {"scheme": scheme, "name": name, "found": available, "used_by": sorted(used_by)}
         )

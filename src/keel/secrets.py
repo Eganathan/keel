@@ -6,7 +6,6 @@ callers that talk to a model. Everything that shows an item shows MASK in place 
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
@@ -14,6 +13,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from keel import pai
 from keel.errors import SecretError, ValidationError
 
 MASK = "••••"
@@ -99,7 +99,7 @@ def _keychain_get(ref: SecretRef) -> str:
 def resolve(ref: SecretRef, environ: Mapping[str, str] | None = None) -> str:
     """Return the secret's value: from the environment for `env:`, from the OS keychain for `keychain:`."""
     if ref.scheme == "env":
-        source = os.environ if environ is None else environ
+        source = pai.environment() if environ is None else environ
         value = source.get(ref.name)
         if value is None:
             raise SecretError(f"environment variable {ref.name} is not set")
