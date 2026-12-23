@@ -49,6 +49,12 @@ def no_smriti(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_actor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A crew agent runs the tests with KEEL_ACTOR set, which changes who holds claims and silences pings."""
+    monkeypatch.delenv("KEEL_ACTOR", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def own_claude_config(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
