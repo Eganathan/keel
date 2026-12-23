@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import socket
 import struct
 import sys
@@ -1244,3 +1245,15 @@ def test_a_description_is_drawn_as_markdown_and_never_as_html(live: Client) -> N
     assert "<img" not in drawn["html"] and "href" not in drawn["html"]
     assert live.post("/api/render", {"markdown": 5})[0] == 400
     assert live.post("/api/render", {"markdown": "x"}, api_header=False)[0] == 403
+
+
+def test_the_page_scripts_share_one_scope_so_no_name_is_declared_twice() -> None:
+    """A second top-level `const` of the same name stops a whole script from loading, and no unit test sees it."""
+    static = Path(ui_server.__file__).parent / "static"
+    declared: dict[str, str] = {}
+    for script in sorted(static.glob("*.js")):
+        for name in re.findall(
+            r"(?m)^(?:const|let|async function|function|class) (\w+)", script.read_text()
+        ):
+            assert name not in declared, f"{name} is in both {declared.get(name)} and {script.name}"
+            declared[name] = script.name

@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_log, notify, team
+from keel import crew, crew_log, notify, roles, skills, team
 from keel.errors import KeelError
 from keel.projectkey import user_dir
 from keel.projects import check_project
@@ -69,6 +69,14 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     reply = sub.add_parser("answer", parents=parents, help="answer a waiting task")
     reply.add_argument("id")
     reply.add_argument("text", nargs="+")
+    skill = sub.add_parser(
+        "skills",
+        parents=parents,
+        help="skill files your roles follow: list, add, check for newer ones, accept",
+        description="add <role> <address of a skill.md> | remove <role> <address> | check | accept <name>",
+    )
+    skill.add_argument("act", nargs="?", choices=["add", "remove", "check", "accept"])
+    skill.add_argument("args", nargs="*")
     approve = sub.add_parser("approve", parents=parents, help="approve a role's document")
     approve.add_argument("id")
     approve.add_argument(
@@ -151,6 +159,44 @@ def _only_one(root: Path) -> Any:
         lock.unlink(missing_ok=True)
 
 
+def _skills(ws: Workspace, cfg: crew.Config, act: str | None, words: list[str]) -> int:
+    every = {role: list(urls) for role, urls in cfg.skills.items()}
+    if act in {"add", "remove"}:
+        if len(words) != 2 or words[0] not in roles.ROLES:
+            raise KeelError(f"keel crew skills {act} <{'|'.join(roles.ROLES)}> <address>")
+        role, url = words
+        urls = [u for u in every.get(role, []) if u != url]
+        if act == "add":
+            skills.keep(ws.root, url)
+            urls.append(url)
+        every[role] = urls
+        crew.save_setting(ws.root, "skills", every)
+        print(f"{role}: {', '.join(skills.name_of(u) for u in urls) or 'no skills'}")
+        return 0
+    if act == "check":
+        for url in sorted({u for urls in every.values() for u in urls}):
+            diff = skills.check(ws.root, url)
+            name = skills.name_of(url)
+            print(
+                f"{name}: changed; `keel crew skills accept {name}`\n{diff}"
+                if diff
+                else f"{name}: same"
+            )
+        return 0
+    if act == "accept":
+        if not words or not skills.accept(ws.root, words[0]):
+            raise KeelError("nothing waiting under that name; run `keel crew skills check` first")
+        print(f"{words[0]}: updated.")
+        return 0
+    for role, urls in every.items():
+        print(f"{role}: {', '.join(skills.name_of(u) for u in urls)}")
+    if not every:
+        print(
+            "No skills. Add one: keel crew skills add qa https://example.com/skills/testing/skill.md"
+        )
+    return 0
+
+
 def add_task(ws: Workspace, name: str, job: str, flow: str = "", client: str = "cli") -> str:
     """One todo for the project, queued for the crew; its id."""
     project = name.removeprefix("@")
@@ -213,6 +259,8 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
                 )
         return _tag(ws, args.ids, which == "add")
     cfg = crew.load_config(ws.root)
+    if which == "skills":
+        return _skills(ws, cfg, args.act, args.args)
     if which == "status":
         return _status(ws, cfg)
     if which == "approve":

@@ -12,7 +12,7 @@ import pytest
 from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 from tests.unit.test_crew import quiet, says, status, ws  # noqa: F401
 
-from keel import crew, crew_log, roles
+from keel import crew, crew_log, roles, shot, skills
 from keel.errors import ValidationError
 from keel.store import Workspace
 
@@ -364,3 +364,40 @@ def test_one_setting_is_changed_and_the_rest_are_kept(ws: Workspace) -> None:  #
     crew.save_setting(ws.root, "models", {"qa": "haiku"})
     cfg = crew.load_config(ws.root)
     assert cfg.budget_usd == 10 and cfg.models == {"qa": "haiku"}
+
+
+def test_a_role_gets_its_saved_skills_and_a_place_for_its_pictures(
+    ws: Workspace,  # noqa: F811
+) -> None:
+    crew.remember(ws.root, "one", flow="quick")
+    path = skills.path_of(ws.root, "testing")
+    path.parent.mkdir(parents=True)
+    path.write_text("Test the edges.\n")
+    url = "https://example.com/skills/testing/skill.md"
+    agent = Agent(says("CREW: DONE ok"))
+    step(ws, agent, skills={"worker": [url], "qa": ["https://example.com/skills/unsaved/skill.md"]})
+    line = agent.calls[0]
+    assert "Test the edges." in line[2]
+    evidence = crew.evidence_path(ws.root, "one")
+    assert flag(line, "--add-dir") == str(evidence) and evidence.is_dir()
+    assert json.loads(flag(line, "--settings"))["env"] == {shot.EVIDENCE: str(evidence)}
+    assert "Bash(keel shot:*)" in flag(line, "--allowedTools")
+    step(ws, agent, skills={"worker": [url]})
+    assert "Test the edges." not in agent.calls[1][2]  # QA has its own
+
+
+def test_a_changed_interface_without_a_picture_is_said(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    step(ws, committing("web/page.css", says("CREW: DONE styled")))
+    assert "✗ no screenshot" in crew.history(ws.root, "one")
+
+
+def test_the_pictures_folder_is_absolute_however_the_workspace_was_named(
+    ws: Workspace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    crew.remember(ws.root, "one", flow="quick")
+    monkeypatch.chdir(ws.root.parent)
+    agent = Agent(says("CREW: DONE ok"))
+    step(Workspace.open(Path(".keel")), agent)
+    assert Path(flag(agent.calls[0], "--add-dir")).is_absolute()

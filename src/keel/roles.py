@@ -102,7 +102,8 @@ ROLES = {
             card(
                 "Find out whether the work really meets the requirements.",
                 "go through the requirements one by one; write or extend tests, including UI tests where there "
-                "is an interface; try the edge cases; fix plain bugs.",
+                "is an interface; try the edge cases; fix plain bugs. To see a page, `keel shot <localhost address "
+                "or file> --name <what>`, then read the picture.",
                 "each requirement with met or not met, what you ran, and what you fixed. If a requirement is "
                 "not met and you cannot fix it, end with CREW: FAILED.",
                 "weaken or delete a test to make it pass, or call something tested that you did not run.",
@@ -115,7 +116,8 @@ ROLES = {
             card(
                 "Look at what the user sees and make it clear, lean and consistent.",
                 "compare with the project's existing screens and components; check narrow and wide screens, "
-                "light and dark, empty and error states, and the keyboard.",
+                "light and dark, empty and error states, and the keyboard. Look at it: `keel shot <localhost "
+                "address or file> --name after` (add `--width 390` for a phone), then read the picture.",
                 "what you changed and why. If there is no user interface, change nothing and say so.",
                 "change behaviour, or introduce a new style or component where the project has one.",
                 "everything is committed and the project's check passes.",

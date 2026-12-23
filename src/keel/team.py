@@ -88,6 +88,8 @@ def check_command(folder: Path, configured: str) -> list[str]:
     """What proves the project still works: the owner's command for it, else one read from the project."""
     if configured:
         return shlex.split(configured)
+    if any((folder / f"hugo.{kind}").is_file() for kind in ("toml", "yaml", "json")):
+        return ["hugo", "--renderToMemory", "--quiet"]
     if (folder / "go.mod").is_file():
         return ["go", "test", "./..."]
     if (folder / "pyproject.toml").is_file() and (folder / "tests").is_dir():

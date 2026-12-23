@@ -87,7 +87,7 @@ function drawTasks(all) {
 }
 
 const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", worker: "Worker", qa: "QA", designer: "Designer" };
-const KINDS = [["research", "Question (researcher)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, designer, QA)"]];
+const TEAM_KINDS = [["research", "Question (researcher)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, designer, QA)"]];
 
 function message(row) {
   if (row.who === "you") return `<div class="msg you">${esc(row.text)}</div>`;
@@ -111,8 +111,12 @@ async function pageTask(id) {
     const text = data.documents.map((d) => `<details class="card crew-doc" ${t.status === "approval" || d.name === "answer.md" ? "open" : ""}><summary>${esc(d.name)}</summary>${d.html}</details>`).join("");
     const changed = data.changed ? `<details class="card crew-doc" ${["approval", "done"].includes(t.status) ? "open" : ""}><summary>Files changed</summary><pre>${esc(data.changed)}</pre></details>` : "";
     const past = data.history ? `<details class="card crew-doc" ${t.status === "done" ? "open" : ""}><summary>History and checks</summary>${data.history}</details>` : "";
-    const below = text + changed + past;
-    if (below !== docs || now !== drawn) document.getElementById("task-docs").innerHTML = (docs = below);
+    const pictures = data.shots.length ? `<details class="card crew-doc" open><summary>Screenshots</summary>${data.shots.map((n) => `<figure data-shot="${esc(n)}"><figcaption class="muted">${esc(n)}</figcaption></figure>`).join("")}</details>` : "";
+    const below = text + changed + pictures + past;
+    if (below !== docs || now !== drawn) {
+      document.getElementById("task-docs").innerHTML = (docs = below);
+      showShots(t.id).catch((e) => toast(e.message, true));
+    }
     if (now !== drawn) { drawn = now; drawTaskState(t, refresh); }
     if (atEnd && data.log.length) window.scrollTo(0, document.body.scrollHeight);
   };
@@ -123,6 +127,18 @@ async function pageTask(id) {
   };
   draw(data);
   if (["running", "queued"].includes(data.task.status)) later(log, refresh, 1500);
+}
+
+const shots = new Map();
+async function showShots(id) {
+  for (const box of document.querySelectorAll("[data-shot]")) {
+    const path = `/api/crew/shot?id=${encodeURIComponent(id)}&name=${encodeURIComponent(box.dataset.shot)}`;
+    if (!shots.has(path)) shots.set(path, (await api(path)).src);
+    const image = new Image();
+    image.src = shots.get(path);
+    image.alt = box.dataset.shot;
+    box.append(image);
+  }
 }
 
 function drawTaskState(t, refresh) {
@@ -136,7 +152,7 @@ function drawTaskState(t, refresh) {
   // every way to act on a job is here: approve or start it on the left, stop, discard and delete on the right
   actions.innerHTML = `${say && t.question ? `<strong>${esc(t.question)}</strong>` : ""}
     ${say ? `<textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>` : ""}
-    <div class="row">${t.asks_team ? `<label class="muted">Team <select id="task-kind">${KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
+    <div class="row">${t.asks_team ? `<label class="muted">Team <select id="task-kind">${TEAM_KINDS.map(([id, label]) => `<option value="${id}" ${id === t.kind ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}
       ${t.status === "approval" ? UI.button("Approve", { kind: "primary", id: "task-approve" }) : ""}
       ${say ? UI.button("Send", { id: "task-send" }) : ""}
       ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", id: "task-run" }) : ""}
@@ -194,6 +210,9 @@ async function pageRoles() {
       <textarea id="add-${esc(r.id)}" rows="3" placeholder="For example: keep screens to one page.">${esc(r.added)}</textarea>
       <div class="row"><span class="spacer"></span>${UI.button("Save rules", { "data-save": r.id })}</div>
       ${r.upstream_changed ? `<p class="bad-text">Keel's card changed since you wrote yours. Compare them, then save yours again.</p>` : ""}
+      <div class="row"><span class="muted">Skills</span>${r.skills.map((s) => `${UI.pill(s.name)}${UI.button("Remove", { "data-unskill": r.id, "data-url": s.url })}`).join("") || '<span class="muted">none</span>'}<span class="spacer"></span>${r.skills.length ? UI.button("Check for updates", { "data-check": r.id }) : ""}</div>
+      <div class="row"><input type="text" id="skill-${esc(r.id)}" placeholder="https://…/skills/name/skill.md" aria-label="Skill address for ${esc(r.title)}">${UI.button("Add skill", { "data-addskill": r.id })}</div>
+      <div id="changes-${esc(r.id)}"></div>
       <details><summary>Keel's card${r.replaced ? " (replaced by yours)" : ""}</summary><pre>${esc(r.card)}</pre></details>
       <details ${r.upstream_changed ? "open" : ""}><summary>Replace the card</summary>
         <textarea id="own-${esc(r.id)}" rows="8" aria-label="Your own card for ${esc(r.title)}">${esc(r.replaced || r.card)}</textarea>
@@ -205,5 +224,16 @@ async function pageRoles() {
   on(main, "[data-save]", guard((b) => save({ id: b.dataset.save, added: value(`add-${b.dataset.save}`) }, "Saved")));
   on(main, "[data-own]", guard(async (b) => { await save({ id: b.dataset.own, replaced: value(`own-${b.dataset.own}`) }, "Saved your card"); await pageRoles(); }));
   on(main, "[data-drop]", guard(async (b) => { await save({ id: b.dataset.drop, replaced: "" }, "Back to Keel's card"); await pageRoles(); }));
+  const skill = (body) => api("/api/crew/skill", body);
+  on(main, "[data-addskill]", guard(async (b) => { await skill({ act: "add", id: b.dataset.addskill, url: value(`skill-${b.dataset.addskill}`) }); toast("Skill saved"); await pageRoles(); }));
+  on(main, "[data-unskill]", guard(async (b) => { await skill({ act: "remove", id: b.dataset.unskill, url: b.dataset.url }); await pageRoles(); }));
+  on(main, "[data-check]", guard(async (b) => {
+    const role = b.dataset.check;
+    const { changes } = await skill({ act: "check", id: role });
+    if (!changes.length) return toast("Your copies are current");
+    const box = document.getElementById(`changes-${role}`);
+    box.innerHTML = changes.map((c) => `<details open><summary>${esc(c.name)} has changed</summary><pre>${esc(c.diff)}</pre>${UI.button("Accept", { "data-accept": c.name })}</details>`).join("");
+    on(box, "[data-accept]", guard(async (a) => { await skill({ act: "accept", id: role, name: a.dataset.accept }); toast("Updated"); a.closest("details").remove(); }));
+  }));
   main.querySelectorAll("[data-model]").forEach((s) => (s.onchange = guard(() => save({ id: s.dataset.model, model: s.value }, "Model saved"))));
 }

@@ -33,7 +33,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew_log, guard, lifecycle, roles, smriti, team
+from keel import crew_log, guard, lifecycle, roles, shot, skills, smriti, team
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.model import Item
 from keel.projects import item_folder, project_dir, project_paths
@@ -85,6 +85,7 @@ DEFAULT_TOOLS = [
     "Bash(npm run:*)",
     "Bash(uv run:*)",
     "Bash(hugo:*)",
+    "Bash(keel shot:*)",
 ]
 READ_ONLY_TOOLS = [
     "Read",
@@ -111,6 +112,9 @@ class Config:
         default_factory=list
     )  # files with the owner's way of working, read into each prompt
     models: dict[str, str] = field(default_factory=dict)  # role -> model, over the defaults
+    skills: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # role -> addresses of its skill files
     checks: dict[str, str] = field(
         default_factory=dict
     )  # project -> the command that proves it works
@@ -233,6 +237,14 @@ def stages(entry: dict[str, Any]) -> tuple[str, ...]:
     """The roles of this job, in order; code may have added some."""
     own = entry.get("stages")
     return tuple(own) if own else FLOWS.get(str(entry.get("flow", "")), ("",))
+
+
+def evidence_path(root: Path, task: str) -> Path:
+    return documents_path(root, task) / "evidence"
+
+
+def screenshots(root: Path, task: str) -> list[str]:
+    return sorted(p.name for p in evidence_path(root, task).glob("*.png"))
 
 
 def history_path(root: Path, task: str) -> Path:
@@ -545,8 +557,27 @@ def owner_rules(workspace: Workspace, names: list[str]) -> list[str]:
     return found
 
 
+def skill_texts(root: Path, urls: list[str]) -> list[str]:
+    """The saved copies, never the published ones: nothing is fetched while an agent works."""
+    found = []
+    for url in urls:
+        try:
+            name = skills.name_of(url)
+        except KeelError:
+            continue
+        if text := skills.saved(root, name):
+            found.append(
+                f"A skill your owner wants you to use, {name}:\n{text[: skills.PROMPT_CAP]}"
+            )
+    return found
+
+
 def prompt(
-    workspace: Workspace, item: Item, entry: dict[str, Any], rules: list[str] | None = None
+    workspace: Workspace,
+    item: Item,
+    entry: dict[str, Any],
+    rules: list[str] | None = None,
+    skill_urls: dict[str, list[str]] | None = None,
 ) -> str:
     card = role_of(workspace.root, entry)
     ask = DOCUMENT_RULES if card and not card.writes else RULES
@@ -558,6 +589,7 @@ def prompt(
     parts = [ask]
     if card:
         parts.append(f"{roles.heading(card)} {card.brief}")
+        parts += skill_texts(workspace.root, (skill_urls or {}).get(card.id, []))
     parts += [f"Task: {item.title}", item.description]
     project = str(item.fields.get("project") or "") or None
     if (memory := smriti.memory(project)) and "error" not in memory:
@@ -584,9 +616,14 @@ def command(
     spent: float,
     card: roles.Role | None = None,
     model: str = "",
+    evidence: Path | None = None,
 ) -> list[str]:
     hook = {"type": "command", "command": guard.CLAUDE_COMMAND, "timeout": 10}
-    settings = {"hooks": {"PreToolUse": [{"matcher": guard.CLAUDE_MATCHER, "hooks": [hook]}]}}
+    settings: dict[str, Any] = {
+        "hooks": {"PreToolUse": [{"matcher": guard.CLAUDE_MATCHER, "hooks": [hook]}]}
+    }
+    if evidence:
+        settings["env"] = {shot.EVIDENCE: str(evidence)}
     reads = card is not None and not card.writes
     line = ["claude", "-p", text, "--output-format", "stream-json", "--verbose"]
     line += ["--permission-mode", "default" if reads else cfg.permission_mode]
@@ -599,6 +636,10 @@ def command(
     if refused:
         line += ["--disallowedTools", ",".join(refused)]
     line += ["--settings", json.dumps(settings)]
+    if (
+        evidence
+    ):  # so it can look at its own pictures; the guard keeps it from writing under .keel/crew
+        line += ["--add-dir", str(evidence)]
     if model or cfg.model:
         line += ["--model", model or cfg.model]
     if cfg.budget_usd >= 0:
@@ -862,10 +903,10 @@ def _record(
     """One step in the job's history. Keel writes it from the outcome, so no agent can rewrite what happened."""
     who = card.title if card else "Agent"
     model = f" ({entry['ran']})" if entry.get("ran") else ""
-    lines = [f"## {who}{model}", Scrubber(workspace).text(text)]
+    lines = [f"## {who}{model}", Scrubber(workspace).text(text), ""]
     if card is None or card.writes:
         if files:
-            lines.append(f"Files changed since the start: {', '.join(files[:30])}")
+            lines += [f"Files changed since the start: {', '.join(files[:30])}", ""]
         lines.append("- ✗ uncommitted changes" if dirty else "- ✓ committed")
         if got.checked:
             lines.append(
@@ -874,6 +915,13 @@ def _record(
         elif files:
             lines.append(
                 "- no check was run: this turn changed nothing, or the project has no check command"
+            )
+        if team.touches_interface(files):
+            seen = screenshots(workspace.root, task)
+            lines.append(
+                f"- ✓ screenshots: {', '.join(seen)}"
+                if seen
+                else "- ✗ no screenshot was taken of the changed interface"
             )
         added = team.dependency_files(files)
         lines.append(
@@ -941,14 +989,20 @@ def run_round(
             entry = load_state(workspace.root).get(item.id, {})
             folder = item_folder(workspace, item)
             card = role_of(workspace.root, entry)
-            text = prompt(workspace, item, entry, cfg.rules)
+            text = prompt(workspace, item, entry, cfg.rules, cfg.skills)
             model = cfg.model
             if card:
                 named = dict(entry.get("models") or {})
                 failures = int(entry.get("failures", 0))
                 model = team.model_for(cfg.models, cfg.model, named, card.id, failures)
             session = str(entry.get("session", ""))
-            line = command(cfg, text, session, float(entry.get("cost", 0)), card, model)
+            evidence = None
+            if card is None or card.writes:
+                # absolute: the agent works in the project's folder, not in ours
+                evidence = evidence_path(workspace.root, item.id).resolve()
+                evidence.mkdir(parents=True, exist_ok=True)
+            spent = float(entry.get("cost", 0))
+            line = command(cfg, text, session, spent, card, model, evidence)
             try:
                 item, _suggested = lifecycle.start(
                     workspace,

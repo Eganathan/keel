@@ -12,7 +12,7 @@ import pytest
 from tests.gitkit import git_identity, make_repo
 from tests.ui.test_server import Client, serve
 
-from keel import crew, crew_log
+from keel import crew, crew_log, skills
 from keel.presets import install_tracker
 from keel.store import Workspace
 
@@ -234,3 +234,34 @@ def test_the_owner_reads_and_changes_what_a_role_is_told(live: Client, root: Pat
     assert live.post("/api/crew/role", {"id": "worker", "model": ""})[0] == 200
     assert live.post("/api/crew/role", {"id": "boss", "added": "x"})[0] == 400
     assert live.post("/api/crew/role", {"id": "qa", "model": "gemini"})[0] == 400
+
+
+def test_skills_are_given_checked_and_accepted_from_the_page(
+    live: Client, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = {"text": "one\n"}
+    monkeypatch.setattr(skills, "fetch", lambda url: published["text"])
+    body = {"act": "add", "id": "qa", "url": "https://example.com/skills/testing/skill.md"}
+    assert live.post("/api/crew/skill", body)[0] == 200
+    cards = {c["id"]: c for c in live.get("/api/crew/roles")[1]["roles"]}
+    assert [s["name"] for s in cards["qa"]["skills"]] == ["testing"]
+    published["text"] = "two\n"
+    changes = live.post("/api/crew/skill", {"act": "check", "id": "qa"})[1]["changes"]
+    assert changes[0]["name"] == "testing" and "+two" in changes[0]["diff"]
+    assert live.post("/api/crew/skill", {"act": "accept", "id": "qa", "name": "testing"})[0] == 200
+    assert live.post("/api/crew/skill", {**body, "act": "remove"})[0] == 200
+    assert live.post("/api/crew/skill", {**body, "id": "boss"})[0] == 400
+
+
+def test_a_jobs_screenshots_are_shown_and_nothing_else_is_read(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    folder = crew.evidence_path(ws_of(root).root, task)
+    folder.mkdir(parents=True)
+    (folder / "after.png").write_bytes(b"png")
+    assert live.get(f"/api/crew/task?id={task}")[1]["shots"] == ["after.png"]
+    src = live.get(f"/api/crew/shot?id={task}&name=after.png")[1]["src"]
+    assert src == "data:image/png;base64,cG5n"
+    assert live.get(f"/api/crew/shot?id={task}&name=../request.md")[0] == 404

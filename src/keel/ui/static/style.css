@@ -285,3 +285,7 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .about > :first-child { margin-top: 0; }
 .about > :last-child { margin-bottom: 0; }
 .moves { margin-top: 10px; }
+.crew-doc figure { margin: 0 0 12px; }
+.crew-doc img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.crew-role textarea, .crew-role input { width: 100%; }
+.crew-role input { flex: 1; width: auto; }

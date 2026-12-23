@@ -3,11 +3,12 @@ browser, and each is written to the audit log. No agent starts except by one of 
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles, team
-from keel.errors import ConflictError, ValidationError
+from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles, skills, team
+from keel.errors import ConflictError, NotFoundError, ValidationError
 from keel.gitinfo import is_repository, run_git, warm
 from keel.minimd import to_html
 from keel.model import Item
@@ -151,6 +152,7 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
         changed = run_git(folder, "diff", "--stat", f"{base}..HEAD") or ""
     past = crew.history(ws.root, item.id)
     return {
+        "shots": crew.screenshots(ws.root, item.id),
         "history": to_html(past) if past else "",
         "changed": changed,
         "task": row or _row(ws, item, crew.load_state(ws.root), {}),
@@ -284,6 +286,9 @@ def api_roles(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
                 "added": roles.additions(ws.root, name),
                 "replaced": own,
                 "upstream_changed": moved,
+                "skills": [
+                    {"url": url, "name": skills.name_of(url)} for url in cfg.skills.get(name, [])
+                ],
             }
         )
     return {"roles": found, "models": [*team.LADDER, "fable"]}
@@ -313,6 +318,52 @@ def api_role(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
+def api_shot(state: Any, q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, (q.get("id") or [""])[0])
+    name = (q.get("name") or [""])[0]
+    if name not in crew.screenshots(ws.root, item.id):
+        raise NotFoundError("there is no such screenshot")
+    data = (crew.evidence_path(ws.root, item.id) / name).read_bytes()
+    return {"src": f"data:image/png;base64,{base64.b64encode(data).decode()}"}
+
+
+def _skill_urls(ws: Workspace, role: str) -> list[str]:
+    if role not in roles.ROLES:
+        raise ValidationError(f"there is no role called {role}")
+    return list(crew.load_config(ws.root).skills.get(role, []))
+
+
+def api_skill(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Give a role a skill, take one away, look for a newer one, or accept what was shown."""
+    ws = state.workspace()
+    act, role = _text(body, "act"), _text(body, "id")
+    urls = _skill_urls(ws, role)
+    every = dict(crew.load_config(ws.root).skills)
+    result: dict[str, Any] = {"ok": True}
+    if act == "add":
+        url = _text(body, "url")
+        skills.keep(ws.root, url)
+        every[role] = [*[u for u in urls if u != url], url]
+        crew.save_setting(ws.root, "skills", every)
+    elif act == "remove":
+        every[role] = [u for u in urls if u != _text(body, "url")]
+        crew.save_setting(ws.root, "skills", every)
+    elif act == "check":
+        result["changes"] = [
+            {"name": skills.name_of(url), "diff": diff}
+            for url in urls
+            if (diff := skills.check(ws.root, url))
+        ]
+    elif act == "accept":
+        if not skills.accept(ws.root, _text(body, "name")):
+            raise ConflictError("there is nothing waiting to be accepted")
+    else:
+        raise ValidationError("act is add, remove, check or accept")
+    _audit(ws, f"crew_skill_{act}", role)
+    return result
+
+
 def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project = _text(body, "project")
@@ -323,7 +374,12 @@ def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"lines": lines}
 
 
-GET = {"/api/crew": api_crew, "/api/crew/task": api_task, "/api/crew/roles": api_roles}
+GET = {
+    "/api/crew": api_crew,
+    "/api/crew/task": api_task,
+    "/api/crew/roles": api_roles,
+    "/api/crew/shot": api_shot,
+}
 POST = {
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
@@ -331,6 +387,7 @@ POST = {
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
     "/api/crew/role": api_role,
+    "/api/crew/skill": api_skill,
     "/api/crew/pause": api_pause,
     "/api/crew/halt": api_halt,
     "/api/crew/discard": api_discard,
