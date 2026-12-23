@@ -107,6 +107,17 @@ def test_the_title_falls_back_to_the_first_sentence_of_the_last_reply(
     assert result is not None and titles(ws, "todos") == ["Added a CLI wrapper."]
 
 
+def test_the_title_is_never_a_greeting_or_a_nod(ws: Workspace, project: Path) -> None:
+    said = ["hi how are you ?", "resume here", "yes", "Fix the login page", "also the logout page"]
+    found = event(project)
+    Path(str(found["transcript_path"])).write_text(
+        "".join(json.dumps({"type": "user", "message": {"content": text}}) + "\n" for text in said),
+        encoding="utf-8",
+    )
+    record_stop(ws, project, found, changed=changed("app.py"))
+    assert titles(ws, "todos") == ["Fix the login page"]
+
+
 def test_capture_can_be_switched_off_in_the_workspace_and_by_the_environment(
     ws: Workspace, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

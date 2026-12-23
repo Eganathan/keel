@@ -69,8 +69,18 @@ def _last_keel_write(workspace: Workspace) -> float:
     return _newest(list((workspace.root / "collections").glob("*/items/*.json")))
 
 
+_SMALL_TALK = re.compile(
+    r"(hi|hello|hey|yes|no|ok|okay|sure|thanks?|thank you|continue|resume|go ahead|proceed)\b", re.I
+)
+
+
+def _is_work(said: str) -> bool:
+    """False for a greeting or a nod: a short message that starts like one says nothing about the work."""
+    return len(said.split()) > 7 or (len(said.split()) > 1 and not _SMALL_TALK.match(said))
+
+
 def _first_prompt(transcript: str) -> str:
-    """The first thing the person typed in this session, or ''. Read from the transcript Claude Code keeps."""
+    """The first thing the person typed that names some work, or ''. Read from the transcript Claude Code keeps."""
     try:
         for line in Path(transcript).read_text(encoding="utf-8").splitlines():
             entry = json.loads(line)
@@ -80,7 +90,7 @@ def _first_prompt(transcript: str) -> str:
             if isinstance(content, list):
                 content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
             content = " ".join(str(content).split())
-            if content and not content.startswith("<"):
+            if content and not content.startswith("<") and _is_work(content):
                 return content
     except (OSError, ValueError, KeyError, TypeError):
         pass
