@@ -222,3 +222,15 @@ def test_a_job_can_be_paused_before_a_role_and_a_project_stopped_whole(
     rows = live.get("/api/crew")[1]["tasks"]
     assert {r["status"] for r in rows} == {"waiting"} and {r["id"] for r in rows} == {first, second}
     assert live.post("/api/crew/halt", {"project": "nope"})[0] in {400, 404}
+
+
+def test_the_owner_reads_and_changes_what_a_role_is_told(live: Client, root: Path) -> None:
+    cards = {c["id"]: c for c in live.get("/api/crew/roles")[1]["roles"]}
+    assert cards["planner"]["default_model"] == "opus" and not cards["planner"]["writes"]
+    body = {"id": "worker", "added": "reuse components", "model": "opus"}
+    assert live.post("/api/crew/role", body)[0] == 200
+    cards = {c["id"]: c for c in live.get("/api/crew/roles")[1]["roles"]}
+    assert (cards["worker"]["added"], cards["worker"]["model"]) == ("reuse components", "opus")
+    assert live.post("/api/crew/role", {"id": "worker", "model": ""})[0] == 200
+    assert live.post("/api/crew/role", {"id": "boss", "added": "x"})[0] == 400
+    assert live.post("/api/crew/role", {"id": "qa", "model": "gemini"})[0] == 400

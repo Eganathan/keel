@@ -137,6 +137,16 @@ def config_path(root: Path) -> Path:
     return root / "crew" / "config.json"
 
 
+def save_setting(root: Path, name: str, value: Any) -> None:
+    """Change one setting and leave the rest of the file as the owner wrote it."""
+    load_config(root)  # a file that cannot be read is not written over
+    path = config_path(root)
+    raw = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    raw[name] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+
+
 def load_config(root: Path) -> Config:
     try:
         raw = json.loads(config_path(root).read_text(encoding="utf-8"))
@@ -759,7 +769,9 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         (path / card.document).write_text(scrubbed + "\n", encoding="utf-8")
     base = str(entry.get("base", ""))
     files = _git(folder_of, "diff", "--name-only", f"{base}..HEAD").splitlines() if base else []
-    _record(workspace, item.id, card, entry, text if kind == "done" else f"{kind}: {text}", files)
+    dirty = bool(writes and _git(folder_of, "status", "--porcelain"))
+    said = text if kind == "done" else f"{kind}: {text}"
+    _record(workspace, item.id, card, entry, said, files, got, dirty)
     switch = ""  # the flow a brief starts
     if kind == "done" and card and card.id == "manager":
         work, named = team.read_brief(got.body)
@@ -795,7 +807,9 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
                 status, ask = "waiting", PAUSED.format(roles.ROLES[steps[step]].title)
         else:
             status = "done"
-            _note(workspace, item.id, f"Done, for you to check: {text}")
+            look = ", ".join(team.dependency_files(files))
+            look = f" Look at the dependency files it changed: {look}." if look else ""
+            _note(workspace, item.id, f"Done, for you to check: {text}{look}")
             try:
                 workspace.move_through(TODOS, item.id, "testing")
             except KeelError as error:  # a rule of the workflow: say so instead of running it again
@@ -842,15 +856,33 @@ def _record(
     entry: dict[str, Any],
     text: str,
     files: list[str],
+    got: Outcome,
+    dirty: bool,
 ) -> None:
     """One step in the job's history. Keel writes it from the outcome, so no agent can rewrite what happened."""
     who = card.title if card else "Agent"
     model = f" ({entry['ran']})" if entry.get("ran") else ""
     lines = [f"## {who}{model}", Scrubber(workspace).text(text)]
-    if files and (card is None or card.writes):
-        lines.append(f"Files changed since the start: {', '.join(files[:30])}")
-        if added := team.dependency_files(files):
-            lines.append(f"Dependency files changed, look at them: {', '.join(added)}")
+    if card is None or card.writes:
+        if files:
+            lines.append(f"Files changed since the start: {', '.join(files[:30])}")
+        lines.append("- ✗ uncommitted changes" if dirty else "- ✓ committed")
+        if got.checked:
+            lines.append(
+                f"- ✗ `{got.checked}` fails" if got.broke else f"- ✓ `{got.checked}` passes"
+            )
+        elif files:
+            lines.append(
+                "- no check was run: this turn changed nothing, or the project has no check command"
+            )
+        added = team.dependency_files(files)
+        lines.append(
+            f"- ✗ dependency files changed, look at them: {', '.join(added)}"
+            if added
+            else "- ✓ no dependency files changed"
+        )
+    else:
+        lines.append("- ✓ document written" if got.body else "- ✗ no document")
     path = history_path(workspace.root, task)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:

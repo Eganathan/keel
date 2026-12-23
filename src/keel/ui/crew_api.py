@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles
+from keel import crew, crew_cli, crew_log, guard, guard_cli, notify, roles, team
 from keel.errors import ConflictError, ValidationError
 from keel.gitinfo import is_repository, run_git, warm
 from keel.minimd import to_html
@@ -149,7 +149,9 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     if base and project in project_paths(ws):
         folder = project_dir(ws) / project_paths(ws)[project]
         changed = run_git(folder, "diff", "--stat", f"{base}..HEAD") or ""
+    past = crew.history(ws.root, item.id)
     return {
+        "history": to_html(past) if past else "",
         "changed": changed,
         "task": row or _row(ws, item, crew.load_state(ws.root), {}),
         "log": log,
@@ -265,6 +267,52 @@ def api_halt(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"held": held}
 
 
+def api_roles(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    cfg = crew.load_config(ws.root)
+    found = []
+    for name, built_in in roles.ROLES.items():
+        own, moved = roles.replacement(ws.root, name)
+        found.append(
+            {
+                "id": name,
+                "title": built_in.title,
+                "writes": built_in.writes,
+                "model": cfg.models.get(name, ""),
+                "default_model": cfg.model or team.MODELS[name],
+                "card": built_in.brief,
+                "added": roles.additions(ws.root, name),
+                "replaced": own,
+                "upstream_changed": moved,
+            }
+        )
+    return {"roles": found, "models": [*team.LADDER, "fable"]}
+
+
+def api_role(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Change what one role is told, or which model it runs on."""
+    ws = state.workspace()
+    name = _text(body, "id")
+    if name not in roles.ROLES:
+        raise ValidationError(f"there is no role called {name}")
+    for key in ("added", "replaced", "model"):
+        if key in body and not isinstance(body[key], str):
+            raise ValidationError(f"{key} is text")
+    if "model" in body and body["model"] not in {"", *team.LADDER, "fable"}:
+        raise ValidationError("the model is haiku, sonnet, opus, fable or empty")
+    if "added" in body:
+        roles.save_additions(ws.root, name, body["added"])
+    if "replaced" in body:
+        roles.save_replacement(ws.root, name, body["replaced"])
+    if "model" in body:
+        models = {k: v for k, v in crew.load_config(ws.root).models.items() if k != name}
+        if body["model"]:
+            models[name] = body["model"]
+        crew.save_setting(ws.root, "models", models)
+    _audit(ws, "crew_role", name)
+    return {"ok": True}
+
+
 def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project = _text(body, "project")
@@ -275,13 +323,14 @@ def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"lines": lines}
 
 
-GET = {"/api/crew": api_crew, "/api/crew/task": api_task}
+GET = {"/api/crew": api_crew, "/api/crew/task": api_task, "/api/crew/roles": api_roles}
 POST = {
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
     "/api/crew/approve": api_approve,
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
+    "/api/crew/role": api_role,
     "/api/crew/pause": api_pause,
     "/api/crew/halt": api_halt,
     "/api/crew/discard": api_discard,

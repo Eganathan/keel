@@ -20,13 +20,14 @@ const FLOW_BUTTONS = [
 
 async function pageCrew(task) {
   clearTimeout(crewTimer);
+  if (task === "~roles") return pageRoles();
   if (task) return pageTask(task);
   const data = await api("/api/crew");
   const ready = data.projects.filter((p) => p.ready);
   const last = localStorage.getItem("keel-crew-project");
   const flow = localStorage.getItem("keel-crew-flow") || "auto";
   const options = data.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === (scope || last || (ready[0] || {}).id) ? "selected" : ""}>${esc(p.id)}${p.ready ? "" : " (no guard yet)"}</option>`).join("");
-  main.innerHTML = UI.header({ title: "Crew", lead: `Agents work here on your computer. They commit, they never push.${data.budget >= 0 ? ` Budget $${data.budget} between your replies.` : " No budget is set."}` })
+  main.innerHTML = UI.header({ title: "Crew", lead: `Agents work here on your computer. They commit, they never push.${data.budget >= 0 ? ` Budget $${data.budget} between your replies.` : " No budget is set."}`, actionsHtml: UI.button("Roles", { href: `${L("crew")}/~roles` }) })
     + (scope ? `<p class="muted">Jobs of ${esc(scope)} only. <a href="#/crew">All projects</a></p>` : "")
     + (data.projects.length ? UI.card({ class: "composer", html:
         `<div class="row"><select id="crew-project" aria-label="Project">${options}</select>
@@ -109,7 +110,9 @@ async function pageTask(id) {
     const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost]);
     const text = data.documents.map((d) => `<details class="card crew-doc" ${t.status === "approval" || d.name === "answer.md" ? "open" : ""}><summary>${esc(d.name)}</summary>${d.html}</details>`).join("");
     const changed = data.changed ? `<details class="card crew-doc" ${["approval", "done"].includes(t.status) ? "open" : ""}><summary>Files changed</summary><pre>${esc(data.changed)}</pre></details>` : "";
-    if (text + changed !== docs || now !== drawn) document.getElementById("task-docs").innerHTML = (docs = text + changed);
+    const past = data.history ? `<details class="card crew-doc" ${t.status === "done" ? "open" : ""}><summary>History and checks</summary>${data.history}</details>` : "";
+    const below = text + changed + past;
+    if (below !== docs || now !== drawn) document.getElementById("task-docs").innerHTML = (docs = below);
     if (now !== drawn) { drawn = now; drawTaskState(t, refresh); }
     if (atEnd && data.log.length) window.scrollTo(0, document.body.scrollHeight);
   };
@@ -179,4 +182,28 @@ function drawTaskState(t, refresh) {
   act("task-run", "/api/crew/run", () => ({ id: t.id }), "Started");
   act("task-stop", "/api/crew/stop", () => ({ id: t.id }), "Stopped");
   if (area) sendOnEnter(area, document.getElementById("task-send"));
+}
+
+// what each role is told, which model it runs on, and the owner's additions
+async function pageRoles() {
+  const data = await api("/api/crew/roles");
+  const card = (r) => {
+    const options = ["", ...data.models].map((m) => `<option value="${m}" ${m === r.model ? "selected" : ""}>${m || `Default (${esc(r.default_model)})`}</option>`).join("");
+    return UI.card({ class: "crew-role", html: `<div class="row"><strong>${esc(r.title)}</strong> ${UI.pill(r.writes ? "Changes files" : "Reads only", r.writes ? "warn" : "info")}<span class="spacer"></span><label class="muted">Model <select data-model="${esc(r.id)}">${options}</select></label></div>
+      <label for="add-${esc(r.id)}" class="muted">Your rules, added to the card</label>
+      <textarea id="add-${esc(r.id)}" rows="3" placeholder="For example: keep screens to one page.">${esc(r.added)}</textarea>
+      <div class="row"><span class="spacer"></span>${UI.button("Save rules", { "data-save": r.id })}</div>
+      ${r.upstream_changed ? `<p class="bad-text">Keel's card changed since you wrote yours. Compare them, then save yours again.</p>` : ""}
+      <details><summary>Keel's card${r.replaced ? " (replaced by yours)" : ""}</summary><pre>${esc(r.card)}</pre></details>
+      <details ${r.upstream_changed ? "open" : ""}><summary>Replace the card</summary>
+        <textarea id="own-${esc(r.id)}" rows="8" aria-label="Your own card for ${esc(r.title)}">${esc(r.replaced || r.card)}</textarea>
+        <div class="row"><span class="spacer"></span>${r.replaced ? UI.button("Use Keel's card", { "data-drop": r.id }) : ""}${UI.button("Save my card", { "data-own": r.id })}</div></details>` });
+  };
+  main.innerHTML = UI.back(L("crew"), "Crew") + UI.header({ title: "Roles", lead: "What each role is told. Your rules are kept when Keel is upgraded." }) + data.roles.map(card).join("");
+  const save = async (body, done) => { await api("/api/crew/role", body); toast(done); };
+  const value = (id) => document.getElementById(id).value;
+  on(main, "[data-save]", guard((b) => save({ id: b.dataset.save, added: value(`add-${b.dataset.save}`) }, "Saved")));
+  on(main, "[data-own]", guard(async (b) => { await save({ id: b.dataset.own, replaced: value(`own-${b.dataset.own}`) }, "Saved your card"); await pageRoles(); }));
+  on(main, "[data-drop]", guard(async (b) => { await save({ id: b.dataset.drop, replaced: "" }, "Back to Keel's card"); await pageRoles(); }));
+  main.querySelectorAll("[data-model]").forEach((s) => (s.onchange = guard(() => save({ id: s.dataset.model, model: s.value }, "Model saved"))));
 }

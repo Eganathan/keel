@@ -1,11 +1,19 @@
 """The role cards of the crew. A card is what an agent is told it is for, and whether it may change files.
 
-The owner changes a card by writing `crew/roles/<id>.md` in the workspace: its text replaces the built-in one."""
+A card has three layers. Keel's own card is the general practice. The owner adds rules on top of it in
+`crew/roles/<id>.md`, which upgrades never touch. An owner who wants a different card altogether writes
+`crew/roles/<id>.replace.md`, which remembers which of Keel's cards it replaced, so a later change is noticed."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
+
+from keel.stamp import content_sha
+
+ADDED = "The owner's rules for this role. Where they differ from the above, they win:"
+_SEEN = re.compile(r"\n*<!-- keel-card sha ([0-9a-f]{12}) -->\s*$")
 
 
 @dataclass(frozen=True)
@@ -21,79 +29,161 @@ class Role:
         return not self.document
 
 
+def card(purpose: str, steps: str, hand_back: str, never: str, done: str) -> str:
+    return (
+        f"{purpose}\nSteps: {steps}\nHand back: {hand_back}\nNever: {never}\n"
+        f"Done when (Keel checks these itself): {done}"
+    )
+
+
 ROLES = {
     role.id: role
     for role in (
         Role(
-            "planner",
-            "Planner",
-            "Turn the request and brief into a short requirements document and design for this project. Read the "
-            "code and the project's conventions first. Sections: Goal; Requirements (each one testable); Out of "
-            "scope; Design (files, interfaces, data); Flow (a plain-text diagram in a code block of how the data "
-            "moves); Tasks (small, in order, each with how it is checked); Risks and open questions. As short as "
-            "the task allows.",
-            "design.md",
-        ),
-        Role(
             "manager",
             "Project manager",
-            "You are the front door: read the request and enough of the project to size the work. Do not design "
-            "or build. Write a short brief with these sections: The request (the owner's exact words); What is "
-            "needed (fuller, each point testable); Assumptions; Open questions; Stages. Then two lines:\n"
-            "KIND: one of research (a question to answer, nothing changes), fix (a small change), feature "
-            "(needs a design), ui (a feature the user sees).\n"
-            "MODELS: only if this job is harder than usual, such as `planner=opus worker=opus`, and say why.",
+            card(
+                "You are the front door: size the request and say who is needed. You do not design or build.",
+                "read the request, then only as much of the project as sizing needs (its AGENTS.md or README "
+                "first). Note what is unclear.",
+                "a short brief with these sections: The request (the owner's exact words); What is needed "
+                "(fuller, each point testable); Assumptions; Open questions; Stages. Then these lines:\n"
+                "KIND: one of research (a question to answer, nothing changes), fix (a small change), feature "
+                "(needs a design), ui (a feature the user sees).\n"
+                "MODELS: only if this job is harder than usual, such as `planner=opus worker=opus`, and say why.",
+                "guess silently, widen the request, or propose a bigger team than the job needs.",
+                "the brief is written and nothing in the project changed.",
+            ),
             "brief.md",
+        ),
+        Role(
+            "planner",
+            "Planner",
+            card(
+                "Turn the request and brief into requirements and a design the owner can approve quickly.",
+                "read the project's conventions and the code the change touches; reuse what is already there.",
+                "a design with these sections: Goal; Requirements (each one testable); Out of scope; Design "
+                "(files, interfaces, data); Flow (a plain-text diagram in a code block of how the user moves "
+                "and the data flows); Tasks (small, in order, each with how it is checked); Risks and open "
+                "questions. As short as the task allows.",
+                "add scope, or a new dependency or layer without saying why the current ones will not do.",
+                "the design is written and nothing in the project changed.",
+            ),
+            "design.md",
         ),
         Role(
             "researcher",
             "Researcher",
-            "Answer the question. Read the project where it bears on it, and search the web when the answer is "
-            "not in the project. Say what you checked, what you are guessing, and give your recommendation first. "
-            "Never put anything from the project's files into a web search.",
+            card(
+                "Answer the question.",
+                "read the project where it bears on it; search the web when the answer is not there.",
+                "your recommendation first, then what you checked and what you are guessing, with links.",
+                "put anything from the project's files into a web search, or present a guess as a fact.",
+                "the answer is written and nothing in the project changed.",
+            ),
             "answer.md",
             approval=False,
         ),
         Role(
             "worker",
             "Worker",
-            "Build what was asked, and what the approved documents say, in small commits. Do not widen the scope. "
-            "Run the project's checks.",
+            card(
+                "Build what was asked, and what the approved documents say.",
+                "read the project's AGENTS.md and the code around the change; follow its patterns and reuse its "
+                "components; write the tests with the change; run the checks; commit small steps.",
+                "what you changed, how you know it works, and anything left undone.",
+                "widen the scope, add a dependency the design did not name, push, or make a branch.",
+                "everything is committed and the project's check passes.",
+            ),
         ),
         Role(
             "qa",
             "QA",
-            "Check the work against the requirements: write or extend unit tests and, where there is a user "
-            "interface, UI tests; run them; fix plain bugs you find and say what you fixed. If a requirement is not "
-            "met and you cannot fix it, end with CREW: FAILED.",
+            card(
+                "Find out whether the work really meets the requirements.",
+                "go through the requirements one by one; write or extend tests, including UI tests where there "
+                "is an interface; try the edge cases; fix plain bugs.",
+                "each requirement with met or not met, what you ran, and what you fixed. If a requirement is "
+                "not met and you cannot fix it, end with CREW: FAILED.",
+                "weaken or delete a test to make it pass, or call something tested that you did not run.",
+                "everything is committed and the project's check passes.",
+            ),
         ),
         Role(
             "designer",
             "Designer",
-            "Look at what the user sees: make it clear, lean and consistent with the project's existing design. "
-            "Change only presentation, run the checks and commit. If there is no user interface, change nothing and "
-            "say so.",
+            card(
+                "Look at what the user sees and make it clear, lean and consistent.",
+                "compare with the project's existing screens and components; check narrow and wide screens, "
+                "light and dark, empty and error states, and the keyboard.",
+                "what you changed and why. If there is no user interface, change nothing and say so.",
+                "change behaviour, or introduce a new style or component where the project has one.",
+                "everything is committed and the project's check passes.",
+            ),
         ),
     )
 }
 
 
-def role(root: Path, name: str) -> Role:
-    card = ROLES[name]
+def _read(path: Path) -> str:
     try:
-        own = (root / "crew" / "roles" / f"{name}.md").read_text(encoding="utf-8").strip()
+        return path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
-        return card
-    return replace(card, brief=own) if own else card
+        return ""
 
 
-def heading(card: Role) -> str:
-    return f"Your role: {card.title}."
+def path_of(root: Path, name: str, part: str = "") -> Path:
+    """The owner's file for a card: their additions, or with `part="replace"` their own card."""
+    return root / "crew" / "roles" / f"{ROLES[name].id}{'.' + part if part else ''}.md"
+
+
+def additions(root: Path, name: str) -> str:
+    return _read(path_of(root, name))
+
+
+def replacement(root: Path, name: str) -> tuple[str, bool]:
+    """The owner's own card ("" when they have none), and whether Keel's has changed since they wrote it."""
+    text = _read(path_of(root, name, "replace"))
+    seen = _SEEN.search(text)
+    body = _SEEN.sub("", text).strip()
+    return body, bool(body and seen and seen[1] != content_sha(ROLES[name].brief))
+
+
+def _write(path: Path, text: str) -> None:
+    if not text:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def save_additions(root: Path, name: str, text: str) -> None:
+    _write(path_of(root, name), text.strip())
+
+
+def save_replacement(root: Path, name: str, text: str) -> None:
+    """Empty text goes back to Keel's card. The mark says which of Keel's cards this one was written against."""
+    text = _SEEN.sub("", text).strip()
+    if text:
+        text = f"{text}\n\n<!-- keel-card sha {content_sha(ROLES[name].brief)} -->"
+    _write(path_of(root, name, "replace"), text)
+
+
+def role(root: Path, name: str) -> Role:
+    built_in = ROLES[name]
+    brief = replacement(root, name)[0] or built_in.brief
+    if own := additions(root, name):
+        brief = f"{brief}\n\n{ADDED}\n{own}"
+    return replace(built_in, brief=brief)
+
+
+def heading(of: Role) -> str:
+    return f"Your role: {of.title}."
 
 
 def title_of(prompt: str) -> str:
     """The role a prompt was written for ("" for a plain task)."""
-    for card in ROLES.values():
-        if heading(card) in prompt:
-            return card.title
+    for each in ROLES.values():
+        if heading(each) in prompt:
+            return each.title
     return ""

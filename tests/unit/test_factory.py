@@ -4,6 +4,7 @@ stands in for `claude -p`; the workspace, git and the guard are real."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -320,3 +321,46 @@ def test_a_job_can_be_paused_before_a_role_and_stopped_whole(ws: Workspace) -> N
     assert crew.answer(ws, "one", "go") and not crew.learned(ws.root, "alpha")
     assert crew.halt(ws, "alpha") == 2 and entry(ws)["status"] == "waiting"
     assert step(ws, Agent(says("CREW: DONE no"))) is None
+
+
+def test_the_owners_rules_are_added_to_a_card_and_a_replaced_card_notices_upgrades(
+    ws: Workspace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built_in = roles.ROLES["worker"].brief
+    roles.save_additions(ws.root, "worker", "reuse our components")
+    brief = roles.role(ws.root, "worker").brief
+    assert brief.startswith(built_in) and brief.endswith("reuse our components")
+
+    roles.save_replacement(ws.root, "worker", "Only build.")
+    assert (
+        roles.role(ws.root, "worker").brief == f"Only build.\n\n{roles.ADDED}\nreuse our components"
+    )
+    assert roles.replacement(ws.root, "worker") == ("Only build.", False)
+    monkeypatch.setitem(roles.ROLES, "worker", replace(roles.ROLES["worker"], brief="newer"))
+    assert roles.replacement(ws.root, "worker")[1]
+    roles.save_replacement(ws.root, "worker", "")
+    roles.save_additions(ws.root, "worker", " ")
+    assert roles.role(ws.root, "worker").brief == "newer"
+
+
+def test_every_card_says_what_it_does_hands_back_and_never_does() -> None:
+    for card in roles.ROLES.values():
+        for part in ("Steps:", "Hand back:", "Never:", "Done when"):
+            assert part in card.brief, f"{card.id} lacks {part}"
+
+
+def test_the_history_lists_what_keel_checked(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    step(ws, committing("package.json", says("CREW: DONE built")), checks={"alpha": "true"})
+    past = crew.history(ws.root, "one")
+    assert "- ✓ committed" in past and "- ✓ `true` passes" in past
+    assert "✗ dependency files changed, look at them: package.json" in past
+
+
+def test_one_setting_is_changed_and_the_rest_are_kept(ws: Workspace) -> None:  # noqa: F811
+    crew.config_path(ws.root).parent.mkdir(parents=True, exist_ok=True)
+    crew.config_path(ws.root).write_text('{"budget_usd": 10}')
+    crew.save_setting(ws.root, "models", {"qa": "haiku"})
+    cfg = crew.load_config(ws.root)
+    assert cfg.budget_usd == 10 and cfg.models == {"qa": "haiku"}
