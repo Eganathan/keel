@@ -68,7 +68,8 @@ def _row(
 ) -> dict[str, Any]:
     entry = state.get(item.id, {})
     flow = str(entry.get("flow", ""))
-    steps = [roles.ROLES[n].title if n else "Agent" for n in crew.FLOWS.get(flow, ("",))]
+    names = crew.stages(entry)
+    steps = [roles.ROLES[n].title if n in roles.ROLES else "Agent" for n in names]
     step = min(int(entry.get("step", 0)), len(steps) - 1)
     project = str(item.fields.get("project") or "")
     status = str(entry.get("status", ""))
@@ -96,6 +97,11 @@ def _row(
         "why": why,
         "question": str(entry.get("question", "")),
         "cost": float(entry.get("total_cost", 0)),
+        "kind": str(entry.get("kind", "")),
+        # at a brief, the owner may give the job to a different team
+        "asks_team": status == "approval" and flow == "auto",
+        "pause": [p for p in entry.get("pause", []) if p in roles.ROLES],
+        "later": [{"id": n, "title": roles.ROLES[n].title} for n in names[step + 1 :]],
         "state": item.state,
     }
 
@@ -137,7 +143,14 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     start = int(since) if since.isdigit() else 0
     row = next((r for r in _rows(ws) if r["id"] == item.id), None)
     log = crew_log.read(ws.root, item.id, start)
+    base = str(crew.load_state(ws.root).get(item.id, {}).get("base", ""))
+    project = str(item.fields.get("project") or "")
+    changed = ""
+    if base and project in project_paths(ws):
+        folder = project_dir(ws) / project_paths(ws)[project]
+        changed = run_git(folder, "diff", "--stat", f"{base}..HEAD") or ""
     return {
+        "changed": changed,
         "task": row or _row(ws, item, crew.load_state(ws.root), {}),
         "log": log,
         "total": start + len(log),
@@ -172,7 +185,7 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     project, job = _text(body, "project"), _text(body, "prompt")
     flow = str(body.get("flow") or "")
     if flow not in crew.FLOWS:
-        raise ValidationError("flow is quick, full or empty")
+        raise ValidationError("flow is auto, research, quick, full, ui or empty")
     check_project(ws, project)
     task = crew_cli.add_task(ws, project, job, flow, client="ui")
     _audit(ws, "crew_new", task)
@@ -191,7 +204,8 @@ def api_say(state: Any, _q: Query, body: Any) -> dict[str, Any]:
 def api_approve(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     item = _task(ws, _text(body, "id"))
-    if not crew.approve(ws, item.id):
+    kind = str(body.get("kind") or "")
+    if not crew.approve(ws, item.id, kind):
         raise ConflictError("there is nothing to approve")
     _audit(ws, "crew_approve", item.id)
     return _start(ws, item)
@@ -231,6 +245,26 @@ def api_remove(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
+def api_pause(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    before = body.get("before")
+    if not isinstance(before, list) or not all(name in roles.ROLES for name in before):
+        raise ValidationError("before is a list of roles")
+    crew.remember(ws.root, item.id, pause=before)
+    _audit(ws, "crew_pause", item.id)
+    return {"ok": True}
+
+
+def api_halt(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    project = _text(body, "project")
+    check_project(ws, project)
+    held = crew.halt(ws, project)
+    _audit(ws, "crew_halt", project)
+    return {"held": held}
+
+
 def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project = _text(body, "project")
@@ -248,6 +282,8 @@ POST = {
     "/api/crew/approve": api_approve,
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
+    "/api/crew/pause": api_pause,
+    "/api/crew/halt": api_halt,
     "/api/crew/discard": api_discard,
     "/api/crew/delete": api_remove,
     "/api/crew/guard": api_guard,

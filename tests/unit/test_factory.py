@@ -12,6 +12,7 @@ from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 from tests.unit.test_crew import quiet, says, status, ws  # noqa: F401
 
 from keel import crew, crew_log, roles
+from keel.errors import ValidationError
 from keel.store import Workspace
 
 
@@ -49,9 +50,7 @@ def full(ws: Workspace) -> Workspace:  # noqa: F811
     return ws
 
 
-def test_a_full_task_stops_for_approval_twice_then_is_built_tested_and_designed(
-    full: Workspace,
-) -> None:
+def test_a_full_task_waits_for_its_design_then_is_built_and_tested(full: Workspace) -> None:
     agent = Agent(says("## Design\nthe plan of it\nCREW: DONE design ready"))
     assert step(full, agent) == "approval"
     assert "the plan of it" in document(full, "design.md")
@@ -60,23 +59,17 @@ def test_a_full_task_stops_for_approval_twice_then_is_built_tested_and_designed(
         "Edit" in flag(first, "--disallowedTools") and flag(first, "--permission-mode") == "default"
     )
     assert step(full, agent) is None  # nothing moves without the owner
-
-    assert crew.approve(full, "one")
-    agent = Agent(says("## Tasks\n1. do it\nCREW: DONE plan ready"))
-    assert step(full, agent) == "approval"
-    assert "the plan of it" in agent.calls[0][2] and "--resume" not in agent.calls[0]
     assert crew.approve(full, "one") and not crew.approve(full, "one")
 
     agent = Agent(says("CREW: DONE built"))
-    for _ in range(3):  # worker, QA, designer
-        assert step(full, agent) == "next"
-    assert step(full, agent) == "done"  # QA once more after the designer
-    assert [roles.title_of(line[2]) for line in agent.calls] == [
-        "Worker", "QA", "Designer", "QA"
-    ]  # fmt: skip
-    assert "do it" in agent.calls[0][2] and flag(agent.calls[0], "--disallowedTools") == ""
+    assert step(full, agent) == "next"
+    assert step(full, agent) == "done"
+    assert [roles.title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
+    assert "the plan of it" in agent.calls[0][2] and "--resume" not in agent.calls[0]
+    assert flag(agent.calls[0], "--disallowedTools") == ""
+    assert "## Planner" in agent.calls[0][2]  # what happened before is handed on
     assert full.get_item("todos", "one").state == "testing"
-    assert entry(full)["total_cost"] == pytest.approx(3.0)
+    assert entry(full)["total_cost"] == pytest.approx(1.5)
 
 
 def test_a_small_task_goes_straight_to_the_worker_then_qa(ws: Workspace) -> None:  # noqa: F811
@@ -202,3 +195,128 @@ def test_the_owners_corrections_are_kept_not_only_answers(ws: Workspace) -> None
     past = "\n".join(crew.learned(ws.root, "alpha") + crew.learned(ws.root, "beta"))
     assert "keep it on one screen" in past and "the button is too small" in past
     assert "design.md is ready" not in past  # the role's own words are not the owner's
+
+
+# -- the project manager at the front ------------------------------------------------------------------------------
+
+
+def brief(kind: str, extra: str = "") -> str:
+    return says(f"## What is needed\nit\n\nKIND: {kind}\n{extra}\nCREW: DONE sized")
+
+
+@pytest.fixture
+def auto(ws: Workspace) -> Workspace:  # noqa: F811
+    crew.remember(ws.root, "one", flow="auto")
+    return ws
+
+
+def committing(folder_file: str, printed: str) -> Any:
+    """A worker that really changes the project."""
+
+    def agent(line: list[str], folder: Path, seconds: int, on_line: Any = None) -> str:
+        path = folder / folder_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(path.read_text() + "x\n" if path.exists() else "x\n")
+        run(folder, "add", folder_file)
+        run(folder, "commit", "-qm", "work")
+        return printed
+
+    return agent
+
+
+def test_a_small_fix_is_sized_and_started_at_once(auto: Workspace) -> None:
+    agent = Agent(brief("fix"))
+    assert step(auto, agent) == "next"
+    assert flag(agent.calls[0], "--model") == "haiku" and "KIND:" in agent.calls[0][2]
+    assert "Edit" in flag(agent.calls[0], "--disallowedTools")
+    assert "What is needed" in document(auto, "brief.md")
+    assert entry(auto)["flow"] == "quick"
+    agent = Agent(says("CREW: DONE fixed"))
+    assert step(auto, agent) == "next" and step(auto, agent) == "done"
+    assert [roles.title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
+    assert [flag(line, "--model") for line in agent.calls] == ["sonnet", "sonnet"]
+
+
+def test_a_feature_waits_at_the_brief_and_the_owner_can_change_the_team(auto: Workspace) -> None:
+    assert step(auto, Agent(brief("feature"))) == "approval"
+    assert entry(auto)["kind"] == "feature" and step(auto, Agent(brief("fix"))) is None
+    with pytest.raises(ValidationError):
+        crew.approve(auto, "one", "sideways")
+    assert crew.approve(auto, "one", "fix") and entry(auto)["flow"] == "quick"
+    assert "that was fix work, not feature" in "\n".join(crew.learned(auto.root, "alpha"))
+
+
+def test_a_brief_that_cannot_be_read_takes_the_careful_path(auto: Workspace) -> None:
+    assert step(auto, Agent(says("no kind here\nCREW: DONE sized"))) == "approval"
+    assert entry(auto)["kind"] == "feature"
+
+
+def test_a_question_is_answered_without_approval_and_may_search_but_not_fetch(
+    auto: Workspace,
+) -> None:
+    (auto.root.parent / "alpha" / "scratch.txt").write_text("the owner's own unfinished work\n")
+    crew.remember(auto.root, "one", flow="research")
+    agent = Agent(says("I recommend keeping it.\nCREW: DONE answered"))
+    assert step(auto, agent) == "done"
+    line = agent.calls[0]
+    assert "WebSearch" in flag(line, "--allowedTools")
+    assert "WebFetch" in flag(line, "--disallowedTools") and "Edit" in flag(
+        line, "--disallowedTools"
+    )
+    assert "keeping it" in document(auto, "answer.md")
+    assert auto.get_item("todos", "one").state == "testing"
+
+
+def test_a_manager_may_raise_a_model_but_never_to_the_dearest(auto: Workspace) -> None:
+    step(auto, Agent(brief("fix", "MODELS: worker=opus, qa=fable")))
+    agent = Agent(says("CREW: DONE ok"))
+    step(auto, agent)
+    step(auto, agent)
+    assert [flag(line, "--model") for line in agent.calls] == ["opus", "sonnet"]
+
+
+def test_a_role_that_fails_twice_gets_the_next_model_up_once(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    agent = Agent(says("CREW: FAILED no"))
+    seen = [step(ws, agent) for _ in range(3)]
+    assert seen == ["retry", "retry", "waiting"]
+    assert [flag(line, "--model") for line in agent.calls] == ["sonnet", "sonnet", "opus"]
+
+
+def test_an_interface_change_brings_in_the_designer_whatever_the_team_said(
+    ws: Workspace,  # noqa: F811
+) -> None:
+    crew.remember(ws.root, "one", flow="quick")
+    assert step(ws, committing("web/page.css", says("CREW: DONE styled"))) == "next"
+    agent = Agent(says("CREW: DONE ok"))
+    assert [step(ws, agent) for _ in range(3)] == ["next", "next", "done"]
+    assert [roles.title_of(line[2]) for line in agent.calls] == ["QA", "Designer", "QA"]
+    assert "web/page.css" in crew.history(ws.root, "one")
+
+
+def test_the_designer_is_skipped_when_nothing_seen_changed(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="ui", step=1)
+    assert step(ws, committing("core.py", says("CREW: DONE built"))) == "next"
+    agent = Agent(says("CREW: DONE ok"))
+    assert step(ws, agent) == "done"
+    assert [roles.title_of(line[2]) for line in agent.calls] == ["QA"]
+
+
+def test_keel_runs_the_check_itself_sends_it_back_once_then_asks(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick")
+    broken = committing("a.py", says("CREW: DONE all tests pass"))
+    assert step(ws, broken, checks={"alpha": "false"}) == "retry"
+    assert "still" not in entry(ws)["question"] and "exit 1" in entry(ws)["question"]
+    assert step(ws, broken, checks={"alpha": "false"}) == "waiting"
+    assert "still fails" in entry(ws)["question"]
+    assert crew.answer(ws, "one", "skip that test")
+    assert step(ws, broken, checks={"alpha": "true"}) == "next"
+
+
+def test_a_job_can_be_paused_before_a_role_and_stopped_whole(ws: Workspace) -> None:  # noqa: F811
+    crew.remember(ws.root, "one", flow="quick", pause=["qa"])
+    assert step(ws, Agent(says("CREW: DONE built"))) == "waiting"
+    assert "Paused before QA" in entry(ws)["question"]
+    assert crew.answer(ws, "one", "go") and not crew.learned(ws.root, "alpha")
+    assert crew.halt(ws, "alpha") == 2 and entry(ws)["status"] == "waiting"
+    assert step(ws, Agent(says("CREW: DONE no"))) is None

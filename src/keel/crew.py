@@ -33,8 +33,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew_log, guard, lifecycle, roles, smriti
-from keel.errors import ConflictError, KeelError
+from keel import crew_log, guard, lifecycle, roles, smriti, team
+from keel.errors import ConflictError, KeelError, ValidationError
 from keel.model import Item
 from keel.projects import item_folder, project_dir, project_paths
 from keel.scrub import Scrubber
@@ -55,12 +55,19 @@ FINISHED = {"testing", "done", "dropped", "archived"}
 CLOSED = {"done", "dropped", "archived"}  # the owner is through with it
 FLOWS = {
     "": ("",),  # one agent does the whole task
+    "auto": ("manager",),  # the project manager sizes it, then it becomes one of the four below
+    "research": ("researcher",),
     "quick": ("worker", "qa"),
-    "full": ("planner", "manager", "worker", "qa", "designer", "qa"),
+    "full": ("planner", "worker", "qa"),
+    "ui": ("planner", "worker", "designer", "qa"),
 }
+BUILDS = {"quick", "full", "ui"}  # the flows code may add a designer or QA to
 YES = {"ok", "okay", "yes", "approve", "approved", "go", "go on", "proceed"}
 RULES_CAP = 8000  # characters of one rules file in a prompt
 STOPPED = "You stopped it. Say how to carry on."
+HALTED = "You stopped everything here. Say how to carry on."
+PAUSED = "Paused before {}, as you asked. Say anything to carry on."
+HISTORY_CAP = 4000  # characters of the job's history handed to a role
 DEFAULT_TOOLS = [
     "Read",
     "Edit",
@@ -103,6 +110,10 @@ class Config:
     rules: list[str] = field(
         default_factory=list
     )  # files with the owner's way of working, read into each prompt
+    models: dict[str, str] = field(default_factory=dict)  # role -> model, over the defaults
+    checks: dict[str, str] = field(
+        default_factory=dict
+    )  # project -> the command that proves it works
 
 
 @dataclass
@@ -112,6 +123,8 @@ class Outcome:
     session: str = ""
     cost: float = 0.0
     body: str = ""  # what came before the CREW line: a role's document
+    broke: str = ""  # what the project's check said after this turn, when it failed
+    checked: str = ""  # the check Keel ran, if any
 
 
 # An agent turn: (command, folder, timeout in seconds, what to do with each line as it comes) -> everything
@@ -206,9 +219,26 @@ def documents(root: Path, task: str) -> dict[str, str]:
     return found
 
 
+def stages(entry: dict[str, Any]) -> tuple[str, ...]:
+    """The roles of this job, in order; code may have added some."""
+    own = entry.get("stages")
+    return tuple(own) if own else FLOWS.get(str(entry.get("flow", "")), ("",))
+
+
+def history_path(root: Path, task: str) -> Path:
+    return documents_path(root, task) / "history.md"
+
+
+def history(root: Path, task: str) -> str:
+    try:
+        return history_path(root, task).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def role_of(root: Path, entry: dict[str, Any]) -> roles.Role | None:
     """The role whose turn it is, or None for a plain task."""
-    steps = FLOWS.get(str(entry.get("flow", "")), ("",))
+    steps = stages(entry)
     name = steps[min(int(entry.get("step", 0)), len(steps) - 1)]
     return roles.role(root, name) if name else None
 
@@ -244,6 +274,29 @@ def _learn(root: Path, **row: str) -> None:
         handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def _own_question(question: str) -> bool:
+    """A question Keel puts itself: the reply to it says nothing about how the owner likes things."""
+    return question in {STOPPED, HALTED} or question.startswith(PAUSED.split("{")[0])
+
+
+def halt(workspace: Workspace, project: str) -> int:
+    """Stop everything for one project: end its agent and hold its queued jobs until the owner says."""
+    state = load_state(workspace.root)
+    held = 0
+    for item in tasks(workspace):
+        if str(item.fields.get("project") or "") != project or item.state in FINISHED:
+            continue
+        status = str(state.get(item.id, {}).get("status", ""))
+        if status == "running" and busy(workspace.root, project):
+            _quiet(workspace, item.id)
+        elif status not in RUNNABLE:
+            continue
+        remember(workspace.root, item.id, status="waiting", question=HALTED)
+        crew_log.add(workspace.root, item.id, "keel", HALTED)
+        held += 1
+    return held
+
+
 def _project(workspace: Workspace, task: str) -> str:
     return str(workspace.get_item(TODOS, task).fields.get("project") or "")
 
@@ -267,31 +320,51 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
             return False
         workspace.move_through(TODOS, task, "in-progress")
         _learn(root, project=project, about="finished work", answer=text)
-        if entry.get("flow"):  # more to do on finished work: a worker does it, then QA looks again
-            changes.update(flow="quick", step=0, session=str(entry.get("worker_session", "")))
-    elif status == "waiting" and entry.get("question") != STOPPED:
+        if entry.get("flow") == "research":  # another question for the same researcher
+            changes.update(step=0)
+        elif entry.get(
+            "flow"
+        ):  # more to do on finished work: a worker does it, then QA looks again
+            worker = str(entry.get("worker_session", ""))
+            changes.update(flow="quick", step=0, stages=[], session=worker)
+    elif status == "waiting" and not _own_question(str(entry.get("question", ""))):
         _learn(root, project=project, question=entry.get("question", ""), answer=text)
     crew_log.add(root, task, "you", text)
     remember(root, task, **changes)
     return True
 
 
-def approve(workspace: Workspace, task: str) -> bool:
-    """The owner's yes to a document: the next role takes over."""
+def approve(workspace: Workspace, task: str, kind: str = "") -> bool:
+    """The owner's yes to a document: the next role takes over. To a brief, `kind` can change the team."""
     entry = load_state(workspace.root).get(task, {})
     if entry.get("status") != "approval":
         return False
+    changes: dict[str, Any] = {"step": int(entry.get("step", 0)) + 1}
+    if entry.get("flow") == "auto":
+        suggested = str(entry.get("kind") or "feature")
+        chosen = kind or suggested
+        if chosen not in team.FLOW_OF:
+            raise ValidationError("the kind of work is research, fix, feature or ui")
+        changes = {"flow": team.FLOW_OF[chosen], "kind": chosen, "step": 0, "stages": []}
+        if chosen != suggested:
+            project = _project(workspace, task)
+            _learn(
+                workspace.root,
+                project=project,
+                about="the team for a job",
+                answer=f"that was {chosen} work, not {suggested}",
+            )
     crew_log.add(workspace.root, task, "you", "Approved.")
     remember(
         workspace.root,
         task,
         status="",
-        step=int(entry.get("step", 0)) + 1,
         session="",
         answer="",
         question="",
         failures=0,
         cost=0,
+        **changes,
     )
     return True
 
@@ -385,7 +458,9 @@ def blocker(workspace: Workspace, item: Item, resuming: bool) -> str:
         path = hooks / name
         if not path.is_file() or guard.MARK not in path.read_text(errors="replace"):
             return f"the guard is not installed there (keel guard install {folder})"
-    if not resuming and _git(folder, "status", "--porcelain"):
+    card = role_of(workspace.root, load_state(workspace.root).get(item.id, {}))
+    reads = card is not None and not card.writes
+    if not resuming and not reads and _git(folder, "status", "--porcelain"):
         return f"{folder.name} has uncommitted changes, which an agent would mix into its own"
     return ""
 
@@ -401,7 +476,7 @@ def pick(
 
     def order(item: Item) -> tuple[bool, str, str]:  # finish what was started before starting more
         entry = state.get(item.id, {})
-        started = bool(entry.get("step") or entry.get("session"))
+        started = bool(entry.get("step") or entry.get("session") or entry.get("kind"))
         return (not started, str(item.fields.get("priority") or "P9"), item.id)
 
     for item in sorted(tasks(workspace), key=order):
@@ -480,7 +555,9 @@ def prompt(
     parts += owner_rules(workspace, rules or [])
     for name, text in documents(workspace.root, item.id).items():
         if not card or name != card.document:
-            parts.append(f"Approved by the owner, {name}:\n{text}")
+            parts.append(f"From the job folder, {name}:\n{text}")
+    if past_steps := history(workspace.root, item.id):
+        parts.append(f"What has happened on this job so far:\n{past_steps[-HISTORY_CAP:]}")
     if notes := str(item.fields.get("notes") or ""):
         parts.append(f"Notes so far:\n{notes}")
     if past := learned(workspace.root, str(item.fields.get("project") or "")):
@@ -491,19 +568,29 @@ def prompt(
 
 
 def command(
-    cfg: Config, text: str, session: str, spent: float, card: roles.Role | None = None
+    cfg: Config,
+    text: str,
+    session: str,
+    spent: float,
+    card: roles.Role | None = None,
+    model: str = "",
 ) -> list[str]:
     hook = {"type": "command", "command": guard.CLAUDE_COMMAND, "timeout": 10}
     settings = {"hooks": {"PreToolUse": [{"matcher": guard.CLAUDE_MATCHER, "hooks": [hook]}]}}
     reads = card is not None and not card.writes
     line = ["claude", "-p", text, "--output-format", "stream-json", "--verbose"]
     line += ["--permission-mode", "default" if reads else cfg.permission_mode]
-    line += ["--allowedTools", ",".join(READ_ONLY_TOOLS if reads else cfg.allowed_tools)]
-    if reads:
-        line += ["--disallowedTools", "Edit,Write,NotebookEdit"]
+    tools = READ_ONLY_TOOLS if reads else cfg.allowed_tools
+    refused = ["Edit", "Write", "NotebookEdit"] if reads else []
+    if card and card.id == "researcher":
+        # search, never fetch: a page it fetched could ask it to send the project's files somewhere
+        tools, refused = [*tools, "WebSearch"], [*refused, "WebFetch"]
+    line += ["--allowedTools", ",".join(tools)]
+    if refused:
+        line += ["--disallowedTools", ",".join(refused)]
     line += ["--settings", json.dumps(settings)]
-    if cfg.model:
-        line += ["--model", cfg.model]
+    if model or cfg.model:
+        line += ["--model", model or cfg.model]
     if cfg.budget_usd >= 0:
         line += ["--max-budget-usd", f"{max(cfg.budget_usd - spent, 0.01):.2f}"]
     if session:
@@ -602,6 +689,26 @@ def turn(
 # -- recording what happened ----------------------------------------------------------------------------------------
 
 
+def _work(
+    cfg: Config,
+    line: list[str],
+    folder: Path,
+    run: Runner,
+    follow: Callable[[str], None],
+    check: list[str],
+    writes: bool,
+) -> Outcome:
+    """One turn and, when it changed the project, the project's own check, run by Keel."""
+    before = _git(folder, "rev-parse", "HEAD")
+    dirty = "" if writes else _git(folder, "status", "--porcelain")
+    got = turn(cfg, line, folder, run, follow)
+    if not writes and _git(folder, "status", "--porcelain") != dirty:
+        return replace(got, kind="failed", text="it changed files, which this role may not")
+    if got.kind == "done" and check and _git(folder, "rev-parse", "HEAD") != before:
+        got = replace(got, checked=" ".join(check), broke=team.run_check(folder, check))
+    return got
+
+
 def _note(workspace: Workspace, task: str, text: str) -> None:
     # a note that cannot be written must not lose the outcome
     with contextlib.suppress(KeelError):
@@ -622,11 +729,18 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     spent = float(entry.get("cost", 0)) + got.cost
     session = got.session or str(entry.get("session", ""))
     step = int(entry.get("step", 0))
-    steps = FLOWS.get(str(entry.get("flow", "")), ("",))
+    steps = stages(entry)
     card = role_of(root, entry)
+    folder_of = item_folder(workspace, item)
+    writes = card is None or card.writes
     kind, text = got.kind, got.text
-    if kind == "done" and _git(item_folder(workspace, item), "status", "--porcelain"):
+    if kind == "done" and writes and _git(folder_of, "status", "--porcelain"):
         kind, text = "failed", "it said done but left uncommitted changes"
+    stuck = ""
+    if kind == "done" and got.broke:
+        if int(entry.get("sent_back", 0)):
+            stuck = f"`{got.checked}` still fails: {got.broke} What should it do?"
+        kind, text = "failed", f"`{got.checked}` fails after this change: {got.broke}"
     if kind == "done" and card and not card.writes and not got.body:
         kind, text = "failed", "it gave no document"
     failures = int(entry.get("failures", 0)) + (kind == "failed")
@@ -636,29 +750,56 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     if card and card.id == "worker":
         extra["worker_session"] = session
     over = 0 <= cfg.budget_usd <= spent
+    if got.broke:
+        extra["sent_back"] = 1
     if kind == "done" and card and not card.writes:
+        scrubbed = Scrubber(workspace).text(got.body)
+        path = documents_path(root, item.id)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / card.document).write_text(scrubbed + "\n", encoding="utf-8")
+    base = str(entry.get("base", ""))
+    files = _git(folder_of, "diff", "--name-only", f"{base}..HEAD").splitlines() if base else []
+    _record(workspace, item.id, card, entry, text if kind == "done" else f"{kind}: {text}", files)
+    switch = ""  # the flow a brief starts
+    if kind == "done" and card and card.id == "manager":
+        work, named = team.read_brief(got.body)
+        extra.update(kind=work, models=named)
+        if work not in team.WAITS:
+            switch = team.FLOW_OF[work]
+    if stuck:
+        status, ask = "waiting", stuck
+    elif switch:
+        status, step, session, failures = "next", 0, "", 0
+        extra.update(flow=switch, stages=[])
+        _note(workspace, item.id, f"{who}: {text}")
+    elif kind == "done" and card and not card.writes and card.approval:
         status = "approval"
-        folder = documents_path(root, item.id)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / card.document).write_text(
-            Scrubber(workspace).text(got.body) + "\n", encoding="utf-8"
-        )
         ask = f"{card.document} is ready for your approval: {text}"
-    elif kind == "done" and step + 1 < len(steps):
-        status, step, session, failures = "next", step + 1, "", 0
-        _note(workspace, item.id, f"{who} done: {text}")
-        if over:
-            status, ask = (
-                "waiting",
-                f"The budget of ${cfg.budget_usd:.2f} is spent after {who}. Go on?",
-            )
     elif kind == "done":
-        status = "done"
-        _note(workspace, item.id, f"Done, for you to check: {text}")
-        try:
-            workspace.move_through(TODOS, item.id, "testing")
-        except KeelError as error:  # a rule of the workflow: say so instead of running it again
-            status, ask = "waiting", f"The work is committed but it cannot go to testing: {error}"
+        if entry.get("flow") in BUILDS:
+            steps = _last_word(steps, step, files)
+            extra["stages"] = list(steps)
+        unseen = not team.touches_interface(files)  # nothing the user sees changed
+        if step + 1 < len(steps) and steps[step + 1] == "designer" and unseen:
+            step += 1
+        if step + 1 < len(steps):
+            status, step, session, failures = "next", step + 1, "", 0
+            extra["sent_back"] = 0
+            _note(workspace, item.id, f"{who} done: {text}")
+            if over:
+                status, ask = (
+                    "waiting",
+                    f"The budget of ${cfg.budget_usd:.2f} is spent after {who}. Go on?",
+                )
+            elif steps[step] in entry.get("pause", []):
+                status, ask = "waiting", PAUSED.format(roles.ROLES[steps[step]].title)
+        else:
+            status = "done"
+            _note(workspace, item.id, f"Done, for you to check: {text}")
+            try:
+                workspace.move_through(TODOS, item.id, "testing")
+            except KeelError as error:  # a rule of the workflow: say so instead of running it again
+                status, ask = "waiting", f"The work is done but it cannot go to testing: {error}"
     elif kind == "question":
         status, ask = "waiting", text
     elif over:
@@ -671,7 +812,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     remember(
         root,
         item.id,
-        status="" if status == "next" else status,
+        status="" if status == "next" else status,  # a next step starts clean
         step=step,
         session=session,
         cost=round(spent, 4),
@@ -685,11 +826,46 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     if ask:
         _note(workspace, item.id, f"Waiting for you: {ask}")
         how = "Reply OK to approve, or say what to change." if status == "approval" else ""
+        tried = history(root, item.id)[-600:] if status == "waiting" else ""
+        tried = f"\n\nSo far:\n{tried}" if tried else ""
         tell(
             item.id,
-            f"Keel crew: {item.title}\n\n{ask}\n\n{how or 'Reply to this message to answer.'}",
+            f"Keel crew: {item.title}\n\n{ask}{tried}\n\n{how or 'Reply to this message to answer.'}",
         )
     return status
+
+
+def _record(
+    workspace: Workspace,
+    task: str,
+    card: roles.Role | None,
+    entry: dict[str, Any],
+    text: str,
+    files: list[str],
+) -> None:
+    """One step in the job's history. Keel writes it from the outcome, so no agent can rewrite what happened."""
+    who = card.title if card else "Agent"
+    model = f" ({entry['ran']})" if entry.get("ran") else ""
+    lines = [f"## {who}{model}", Scrubber(workspace).text(text)]
+    if files and (card is None or card.writes):
+        lines.append(f"Files changed since the start: {', '.join(files[:30])}")
+        if added := team.dependency_files(files):
+            lines.append(f"Dependency files changed, look at them: {', '.join(added)}")
+    path = history_path(workspace.root, task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n\n")
+
+
+def _last_word(steps: tuple[str, ...], step: int, files: list[str]) -> tuple[str, ...]:
+    """Code adds what the team missed: a designer when the interface changed, QA when anything did."""
+    if step + 1 < len(steps):
+        return steps
+    if team.touches_interface(files) and "designer" not in steps:
+        return (*steps, "designer", "qa")
+    if files and "qa" not in steps:
+        return (*steps, "qa")
+    return steps
 
 
 def _follow(workspace: Workspace, task: str, who: str, scrub: Scrubber) -> Callable[[str], None]:
@@ -734,9 +910,13 @@ def run_round(
             folder = item_folder(workspace, item)
             card = role_of(workspace.root, entry)
             text = prompt(workspace, item, entry, cfg.rules)
-            line = command(
-                cfg, text, str(entry.get("session", "")), float(entry.get("cost", 0)), card
-            )
+            model = cfg.model
+            if card:
+                named = dict(entry.get("models") or {})
+                failures = int(entry.get("failures", 0))
+                model = team.model_for(cfg.models, cfg.model, named, card.id, failures)
+            session = str(entry.get("session", ""))
+            line = command(cfg, text, session, float(entry.get("cost", 0)), card, model)
             try:
                 item, _suggested = lifecycle.start(
                     workspace,
@@ -756,13 +936,19 @@ def run_round(
                 status="running",
                 pid=os.getpid(),
                 detached=os.environ.get(DETACHED) == "1",
+                ran=model,
+                base=str(entry.get("base") or _git(folder, "rev-parse", "HEAD")),
             )
             who = card.id if card else "worker"
+            started = f"{card.title if card else 'Agent'} started"
             crew_log.add(
-                workspace.root, item.id, "keel", f"{card.title if card else 'Agent'} started"
+                workspace.root, item.id, "keel", started + (f" on {model}" if model else "")
             )
             follow = _follow(workspace, item.id, who, scrub)
-            running[pool.submit(turn, cfg, line, folder, run, follow)] = item
+            writes = card is None or card.writes
+            project = str(item.fields.get("project") or "")
+            check = team.check_command(folder, cfg.checks.get(project, "")) if writes else []
+            running[pool.submit(_work, cfg, line, folder, run, follow, check, writes)] = item
         for future in as_completed(running):
             item = running[future]
             fresh = workspace.get_item(TODOS, item.id)

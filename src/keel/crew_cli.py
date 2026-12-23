@@ -15,10 +15,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_log, notify
+from keel import crew, crew_log, notify, team
 from keel.errors import KeelError
 from keel.projectkey import user_dir
 from keel.projects import check_project
+from keel.scrub import Scrubber
 from keel.store import Workspace
 from keel.tools import Toolbox
 
@@ -26,8 +27,10 @@ PAUSE = 20  # seconds between looks for an answer while watching
 
 
 FLOW_HELP = (
-    "quick: worker then QA. full: planner, manager, worker, QA, designer, with your approval first"
+    "auto: the project manager sizes the job and picks the team. research: a question, answered. quick: worker "
+    "then QA. full: planner, worker, QA. ui: full with a designer"
 )
+FLOW_CHOICES = ["auto", "research", "quick", "full", "ui"]
 
 
 def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
@@ -48,11 +51,11 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     ask.add_argument("project", help="@name of a project in this workspace")
     ask.add_argument("job", nargs="+")
     ask.add_argument("--run", action="store_true", help="run the crew now")
-    ask.add_argument("--flow", choices=["quick", "full"], help=FLOW_HELP)
+    ask.add_argument("--flow", choices=FLOW_CHOICES, help=FLOW_HELP)
     sub = top.add_subparsers(dest="crew_command", required=True)
     add = sub.add_parser("add", parents=parents, help="put todos in the crew's queue")
     add.add_argument("ids", nargs="+")
-    add.add_argument("--flow", choices=["quick", "full"], help=FLOW_HELP)
+    add.add_argument("--flow", choices=FLOW_CHOICES, help=FLOW_HELP)
     remove = sub.add_parser("remove", parents=parents, help="take todos out of the queue")
     remove.add_argument("ids", nargs="+")
     run = sub.add_parser(
@@ -68,6 +71,9 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     reply.add_argument("text", nargs="+")
     approve = sub.add_parser("approve", parents=parents, help="approve a role's document")
     approve.add_argument("id")
+    approve.add_argument(
+        "--kind", choices=list(team.FLOW_OF), help="change the team a brief suggests"
+    )
 
 
 def _key(task: str) -> str:
@@ -169,6 +175,10 @@ def add_task(ws: Workspace, name: str, job: str, flow: str = "", client: str = "
     )
     if flow:
         crew.remember(ws.root, task, flow=flow)
+    folder = crew.documents_path(ws.root, task)
+    folder.mkdir(parents=True, exist_ok=True)
+    words = Scrubber(ws).text(job)
+    (folder / "request.md").write_text(words + "\n", encoding="utf-8")  # the owner's exact words
     crew_log.add(ws.root, task, "you", job)
     return task
 
@@ -198,13 +208,15 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     if which in {"add", "remove"}:
         if which == "add" and args.flow:
             for task in args.ids:
-                crew.remember(ws.root, task, flow=args.flow, step=0, session="", status="")
+                crew.remember(
+                    ws.root, task, flow=args.flow, stages=[], step=0, session="", status=""
+                )
         return _tag(ws, args.ids, which == "add")
     cfg = crew.load_config(ws.root)
     if which == "status":
         return _status(ws, cfg)
     if which == "approve":
-        if not crew.approve(ws, args.id):
+        if not crew.approve(ws, args.id, args.kind or ""):
             print(f"keel crew: {args.id} is not waiting for approval.", file=sys.stderr)
             return 1
         print(f"{args.id}: approved; the next `keel crew run` carries on.")

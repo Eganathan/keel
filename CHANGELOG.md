@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- `keel crew` has a front door: the project manager sizes a job, writes a brief and picks the team (`--flow auto`, the Crew page's default). New: a researcher for questions, a model per role, a job folder with a history, the project's check run by Keel, waiting before a role and stopping everything in a project. The `full` flow is now planner, worker, QA.
 - The crew keeps your corrections to its documents and your requests on finished work, not only your answers, and Smriti lines carry their date.
 - An item's description is drawn as Markdown on its page (headings, lists, code), and lists show only its first line.
 - **The crew works as a team.** A task can follow a flow: planner, project manager, worker, QA, designer and QA again, waiting for your approval of the design and of the plan, or just worker then QA for a small fix. Role cards can be replaced in `crew/roles/`, and `rules` in `crew/config.json` hands every agent your way of working.

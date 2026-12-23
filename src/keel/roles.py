@@ -13,9 +13,8 @@ class Role:
     id: str
     title: str
     brief: str
-    document: str = (
-        ""  # a role with a document only reads; its reply is the document the owner approves
-    )
+    document: str = ""  # a role with a document only reads; its reply is that document
+    approval: bool = True  # whether the owner says yes to the document before the work goes on
 
     @property
     def writes(self) -> bool:
@@ -28,19 +27,32 @@ ROLES = {
         Role(
             "planner",
             "Planner",
-            "Turn the request into a short requirements document and design for this project. Read the code first. "
-            "Sections: Goal; Requirements (each one testable); Out of scope; Design (files, interfaces, data); "
-            "Risks and open questions. As short as the task allows.",
+            "Turn the request and brief into a short requirements document and design for this project. Read the "
+            "code and the project's conventions first. Sections: Goal; Requirements (each one testable); Out of "
+            "scope; Design (files, interfaces, data); Flow (a plain-text diagram in a code block of how the data "
+            "moves); Tasks (small, in order, each with how it is checked); Risks and open questions. As short as "
+            "the task allows.",
             "design.md",
         ),
         Role(
             "manager",
             "Project manager",
-            "Check the approved design against this project's conventions and the owner's working preferences, "
-            "correct it where it disagrees, and turn it into a plan. Sections: Tasks (small, in order, each with how "
-            "it is checked); Flow (a plain-text diagram in a code block of how the data moves); Changes to the "
-            "design, if any.",
-            "plan.md",
+            "You are the front door: read the request and enough of the project to size the work. Do not design "
+            "or build. Write a short brief with these sections: The request (the owner's exact words); What is "
+            "needed (fuller, each point testable); Assumptions; Open questions; Stages. Then two lines:\n"
+            "KIND: one of research (a question to answer, nothing changes), fix (a small change), feature "
+            "(needs a design), ui (a feature the user sees).\n"
+            "MODELS: only if this job is harder than usual, such as `planner=opus worker=opus`, and say why.",
+            "brief.md",
+        ),
+        Role(
+            "researcher",
+            "Researcher",
+            "Answer the question. Read the project where it bears on it, and search the web when the answer is "
+            "not in the project. Say what you checked, what you are guessing, and give your recommendation first. "
+            "Never put anything from the project's files into a web search.",
+            "answer.md",
+            approval=False,
         ),
         Role(
             "worker",

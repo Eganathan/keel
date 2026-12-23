@@ -85,11 +85,11 @@ def test_a_job_is_queued_with_its_flow_and_followed(
         "queued",
         "Planner",
     )
-    assert row["steps"] == ["Planner", "Project manager", "Worker", "QA", "Designer", "QA"]
+    assert row["steps"] == ["Planner", "Worker", "QA"]
 
     ws = ws_of(root)
     crew_log.add(ws.root, task, "planner", "reading the code")
-    crew.documents_path(ws.root, task).mkdir(parents=True)
+    crew.documents_path(ws.root, task).mkdir(parents=True, exist_ok=True)
     (crew.documents_path(ws.root, task) / "design.md").write_text("## Goal\n<b>x</b>\n")
     crew.remember(ws.root, task, status="approval", question="design.md is ready", session="s")
     seen = live.get(f"/api/crew/task?id={task}")[1]
@@ -157,7 +157,7 @@ def test_a_job_can_be_discarded_and_stays_readable(live: Client, root: Path) -> 
 def test_a_job_can_be_deleted_with_all_it_wrote(live: Client, root: Path) -> None:
     task = new(live)[1]["id"]
     ws = ws_of(root)
-    crew.documents_path(ws.root, task).mkdir(parents=True)
+    crew.documents_path(ws.root, task).mkdir(parents=True, exist_ok=True)
     (crew.documents_path(ws.root, task) / "design.md").write_text("x\n")
     crew.remember(ws.root, task, status="approval")
     assert live.post("/api/crew/delete", {"id": task})[0] == 200
@@ -193,3 +193,32 @@ def test_a_finished_job_can_be_discarded(live: Client, root: Path) -> None:
     status, result = live.post("/api/crew/discard", {"id": task})
     assert status == 200, result
     assert ws_of(root).get_item(crew.TODOS, task).state == "dropped"
+
+
+def test_the_project_manager_decides_and_the_owner_may_change_the_team(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live, flow="auto")[1]["id"]
+    ws = ws_of(root)
+    assert (crew.documents_path(ws.root, task) / "request.md").read_text() == "add a clock\n"
+    crew.remember(ws.root, task, status="approval", kind="feature", session="s")
+    row = live.get(f"/api/crew/task?id={task}")[1]["task"]
+    assert (row["role"], row["kind"], row["asks_team"]) == ("Project manager", "feature", True)
+    assert live.post("/api/crew/approve", {"id": task, "kind": "nonsense"})[0] == 400
+    assert live.post("/api/crew/approve", {"id": task, "kind": "fix"})[0] == 200
+    assert crew.load_state(ws.root)[task]["flow"] == "quick"
+
+
+def test_a_job_can_be_paused_before_a_role_and_a_project_stopped_whole(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    first, second = new(live)[1]["id"], new(live, prompt="add a date")[1]["id"]
+    assert live.post("/api/crew/pause", {"id": first, "before": ["qa"]})[0] == 200
+    assert live.get(f"/api/crew/task?id={first}")[1]["task"]["pause"] == ["qa"]
+    assert live.post("/api/crew/pause", {"id": first, "before": ["boss"]})[0] == 400
+    assert live.post("/api/crew/halt", {"project": "app"})[1]["held"] == 2
+    rows = live.get("/api/crew")[1]["tasks"]
+    assert {r["status"] for r in rows} == {"waiting"} and {r["id"] for r in rows} == {first, second}
+    assert live.post("/api/crew/halt", {"project": "nope"})[0] in {400, 404}
