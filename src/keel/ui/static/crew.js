@@ -111,7 +111,7 @@ async function pageTask(id) {
     const text = data.documents.map((d) => `<details class="card crew-doc" ${t.status === "approval" || d.name === "answer.md" ? "open" : ""}><summary>${esc(d.name)}</summary>${d.html}</details>`).join("");
     const changed = data.changed ? `<details class="card crew-doc" ${["approval", "done"].includes(t.status) ? "open" : ""}><summary>Files changed</summary><pre>${esc(data.changed)}</pre></details>` : "";
     const past = data.history ? `<details class="card crew-doc" ${t.status === "done" ? "open" : ""}><summary>History and checks</summary>${data.history}</details>` : "";
-    const pictures = data.shots.length ? `<details class="card crew-doc" open><summary>Screenshots</summary>${data.shots.map((n) => `<figure data-shot="${esc(n)}"><figcaption class="muted">${esc(n)}</figcaption></figure>`).join("")}</details>` : "";
+    const pictures = data.shots.length ? `<details class="card crew-doc" open><summary>Screenshots</summary>${data.shots.map((s) => `<figure data-shot="${esc(s.name)}" data-at="${esc(s.at)}"><figcaption class="muted">${esc(s.name)}</figcaption></figure>`).join("")}</details>` : "";
     const below = text + changed + pictures + past;
     if (below !== docs || now !== drawn) {
       document.getElementById("task-docs").innerHTML = (docs = below);
@@ -120,11 +120,14 @@ async function pageTask(id) {
     if (now !== drawn) { drawn = now; drawTaskState(t, refresh); }
     if (atEnd && data.log.length) window.scrollTo(0, document.body.scrollHeight);
   };
-  const refresh = async () => {
+  const look = async () => {
     const fresh = await api(`/api/crew/task?id=${encodeURIComponent(id)}&since=${shown}`);
     draw(fresh);
     if (["running", "queued"].includes(fresh.task.status)) later(log, refresh, 1500);
   };
+  // one look at a time: two at once would both ask for the same messages and show them twice
+  let looking = Promise.resolve();
+  const refresh = () => (looking = looking.catch(() => {}).then(look));
   draw(data);
   if (["running", "queued"].includes(data.task.status)) later(log, refresh, 1500);
 }
@@ -133,9 +136,11 @@ const shots = new Map();
 async function showShots(id) {
   for (const box of document.querySelectorAll("[data-shot]")) {
     const path = `/api/crew/shot?id=${encodeURIComponent(id)}&name=${encodeURIComponent(box.dataset.shot)}`;
-    if (!shots.has(path)) shots.set(path, (await api(path)).src);
+    const key = `${path}&at=${box.dataset.at}`;
+    // the request itself is remembered, so two draws never fetch one picture twice
+    if (!shots.has(key)) shots.set(key, api(path).then((got) => got.src, (error) => { shots.delete(key); throw error; }));
     const image = new Image();
-    image.src = shots.get(path);
+    image.src = await shots.get(key);
     image.alt = box.dataset.shot;
     box.append(image);
   }

@@ -142,20 +142,29 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     item = _task(ws, (query.get("id") or [""])[0])
     since = (query.get("since") or ["0"])[0]
     start = int(since) if since.isdigit() else 0
-    row = next((r for r in _rows(ws) if r["id"] == item.id), None)
-    log = crew_log.read(ws.root, item.id, start)
-    base = str(crew.load_state(ws.root).get(item.id, {}).get("base", ""))
+    # this job only: the page asks every second or so while an agent works
+    state_now = crew.load_state(ws.root)
     project = str(item.fields.get("project") or "")
+    held: dict[str, str] = {}
+    if str(state_now.get(item.id, {}).get("status", "")) in crew.RUNNABLE:
+        held = crew.pick(ws, 1, project)[1]
+    row = _row(ws, item, state_now, held)
+    log = crew_log.read(ws.root, item.id, start)
+    base = str(state_now.get(item.id, {}).get("base", ""))
     changed = ""
-    if base and project in project_paths(ws):
+    # not while it works: the files are still moving, and each look would be another git run
+    if base and row["status"] != "running" and project in project_paths(ws):
         folder = project_dir(ws) / project_paths(ws)[project]
         changed = run_git(folder, "diff", "--stat", f"{base}..HEAD") or ""
     past = crew.history(ws.root, item.id)
     return {
-        "shots": crew.screenshots(ws.root, item.id),
+        "shots": [  # `at` changes when a picture is taken again under the same name
+            {"name": name, "at": (crew.evidence_path(ws.root, item.id) / name).stat().st_mtime_ns}
+            for name in crew.screenshots(ws.root, item.id)
+        ],
         "history": to_html(past) if past else "",
         "changed": changed,
-        "task": row or _row(ws, item, crew.load_state(ws.root), {}),
+        "task": row,
         "log": log,
         "total": start + len(log),
         "documents": [

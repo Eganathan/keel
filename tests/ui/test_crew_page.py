@@ -261,7 +261,8 @@ def test_a_jobs_screenshots_are_shown_and_nothing_else_is_read(
     folder = crew.evidence_path(ws_of(root).root, task)
     folder.mkdir(parents=True)
     (folder / "after.png").write_bytes(b"png")
-    assert live.get(f"/api/crew/task?id={task}")[1]["shots"] == ["after.png"]
+    shots = live.get(f"/api/crew/task?id={task}")[1]["shots"]
+    assert [s["name"] for s in shots] == ["after.png"] and shots[0]["at"] > 0
     src = live.get(f"/api/crew/shot?id={task}&name=after.png")[1]["src"]
     assert src == "data:image/png;base64,cG5n"
     assert live.get(f"/api/crew/shot?id={task}&name=../request.md")[0] == 404
