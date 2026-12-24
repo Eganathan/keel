@@ -12,6 +12,7 @@ from tests.gitkit import git_identity  # noqa: F401  (a fixture)
 from tests.unit.test_crew import ws  # noqa: F401  (a fixture)
 
 from keel import backlog, crew, crew_cli, crew_log
+from keel.cli import main
 from keel.errors import KeelError
 from keel.model import Item
 from keel.store import Workspace
@@ -129,6 +130,20 @@ def test_a_finished_item_is_reopened_only_when_the_owner_says_so(ws: Workspace) 
     crew_cli.add_task(ws, "alpha", "@backlog:alpha-old", "quick", reopen=True)
     assert ws.get_item("todos", "alpha-old").state == "open"
     assert crew.load_state(ws.root)["alpha-old"] == {"flow": "quick"}
+
+
+def test_the_terminal_names_the_move_that_reopens(
+    ws: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    item(ws, "alpha-old", "Old work")
+    for state in ("in-progress", "testing"):
+        ws.move_through("todos", "alpha-old", state)
+    ask = ["ask", "@alpha", "@backlog:alpha-old", "-w", str(ws.root.parent)]
+    assert main(ask) != 0
+    assert "keel move todos alpha-old in-progress" in capsys.readouterr().err
+    assert main(["move", "todos", "alpha-old", "in-progress", "-w", str(ws.root.parent)]) == 0
+    assert main(ask) == 0
+    assert "crew" in ws.get_item("todos", "alpha-old").tags
 
 
 def test_deleting_the_job_keeps_the_backlog_item(ws: Workspace) -> None:

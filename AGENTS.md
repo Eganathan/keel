@@ -14,6 +14,8 @@ bash scripts/check_secrets.sh
 
 All of them must pass before a change is done. The full test run takes about 11 minutes: run it in the background.
 
+To see a web page change: a throwaway script that builds a temporary workspace, serves it with `keel.ui.server.build_server` and runs `keel shot` on the `?t=<token>#/…` address. `docs/guide.md` has a generated copy on the site: `uv run python site/scripts/docs.py`.
+
 Unattended mode is `unattended.py` (sessions, watcher) and `crew_phone.py` (crew buttons); tests fake its battery and lid. No power setting is changed until the owner has run `docs/lid-test.md`.
 
 ## Rules

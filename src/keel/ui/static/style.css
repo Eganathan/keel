@@ -196,7 +196,8 @@ tbody input[type=checkbox] { margin: 0; }
 .col h3 { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); border: 0; padding: 0; }
 .kcard { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; box-shadow: var(--shadow); cursor: grab; }
 .kcard.dragging { opacity: .45; }
-.kcard a { font-weight: 550; }
+.kcard a:not(.button) { font-weight: 550; }
+.kcard .row { margin: 8px 0 0; }
 .kcard select.kmove { margin-top: 8px; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; font-size: 12px; }
 .col .more { width: 100%; margin-top: 4px; font-size: 12px; }
 .desc { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }

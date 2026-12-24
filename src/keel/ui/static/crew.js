@@ -31,32 +31,48 @@ const FLOW_BUTTONS = [
   ["ui", "Design", "Plan first, for something you will look at"],
 ];
 
-async function pageCrew(task) {
+// Start crew on a backlog item: name it at the end of whatever is being written, once
+function draftNaming(code) {
+  const draft = sessionStorage.getItem("keel-crew-draft") || "";
+  if (new RegExp(`(^|\\s)@backlog:${code}(?![\\w-])`, "i").test(draft)) return;
+  sessionStorage.setItem("keel-crew-draft", `${draft}${draft && !/\s$/.test(draft) ? " " : ""}@backlog:${code} `);
+}
+
+async function pageCrew(task, code) {
   clearTimeout(crewTimer);
   if (task === "~roles") return pageRoles();
-  if (task) return pageTask(task);
+  const from = task === "~backlog" && /^[a-z0-9-]+$/.test(code || "") ? code : "";
+  if (from) {
+    draftNaming(from);
+    history.replaceState(null, "", L("crew")); // a reload does not add it again
+  } else if (task && task !== "~backlog") return pageTask(task);
   const data = await api("/api/crew");
+  const itsProject = (data.backlog.find((i) => i.name === from) || {}).project;
   const ready = data.projects.filter((p) => p.ready);
   const last = localStorage.getItem("keel-crew-project");
   const flow = localStorage.getItem("keel-crew-flow") || "auto";
-  const options = data.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === (scope || last || (ready[0] || {}).id) ? "selected" : ""}>${esc(p.id)}${p.ready ? "" : " (no guard yet)"}</option>`).join("");
+  const chosen = data.projects.some((p) => p.id === itsProject) ? itsProject : scope || last || (ready[0] || {}).id;
+  const options = data.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? "selected" : ""}>${esc(p.id)}${p.ready ? "" : " (no guard yet)"}</option>`).join("");
   main.innerHTML = UI.header({ title: "Crew", lead: `Agents work here on your computer. They commit, they never push.${data.budget >= 0 ? ` Budget $${data.budget} between your replies.` : " No budget is set."}`, actionsHtml: UI.button("Roles", { href: `${L("crew")}/~roles` }) })
     + (scope ? `<p class="muted">Jobs of ${esc(scope)} only. <a href="#/crew">All projects</a></p>` : "")
     + (data.projects.length ? UI.card({ class: "composer", html:
         `<div class="row"><select id="crew-project" aria-label="Project">${options}</select>
           <span class="seg" role="group" aria-label="How to work">${FLOW_BUTTONS.map(([id, label, what]) => `<button type="button" data-flow="${id}" title="${esc(what)}">${label}</button>`).join("")}</span>
           <span class="spacer"></span>${UI.button("Stop everything", { kind: "danger-outline", id: "crew-halt", title: "Stop this project's agent and hold its queued jobs" })}${UI.button("Guard this project", { id: "crew-guard", title: "Git hooks that stop an agent pushing, branching or adding AI attribution" })}</div>
-        <textarea id="crew-prompt" placeholder="What should be done?  @ for a project, skill or spec, ⌘ Enter sends" aria-label="The job"></textarea>
+        <textarea id="crew-prompt" placeholder="What should be done?  @ for a project, skill, spec or backlog item, ⌘ Enter sends" aria-label="The job"></textarea>
         <div class="row"><span class="spacer"></span>${UI.button("Send", { icon: "send", iconOnly: true, id: "crew-send", title: "Send (⌘ Enter)" })}</div>` }) : UI.empty("Track a project that is a git repository first."))
     + `<div id="crew-list"></div>`;
   stopVoice();
   if (data.projects.length) wireComposer(data, flow);
+  const area = document.getElementById("crew-prompt");
+  if (from && area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); }
   drawTasks(data.tasks);
 }
 
-// typing @ offers projects and your library (@spec: narrows to one kind); what you pick stays in what you wrote
+// typing @ offers projects, your library and backlog items (@spec: narrows to one kind; after @backlog: a word of
+// the title finds an item too); what you pick stays in what you wrote
 function mention(area, options, pick = () => {}) {
-  area.insertAdjacentHTML("afterend", `<div class="mentions" role="listbox" aria-label="Projects and library" hidden></div>`);
+  area.insertAdjacentHTML("afterend", `<div class="mentions" role="listbox" aria-label="Projects, library and backlog" hidden></div>`);
   const menu = area.nextElementSibling;
   let found = [], at = 0;
   const typed = () => /(^|\s)@([\w.:-]*)$/.exec(area.value.slice(0, area.selectionStart));
@@ -74,14 +90,16 @@ function mention(area, options, pick = () => {}) {
     area.dispatchEvent(new Event("input"));
   };
   const show = () => {
-    menu.innerHTML = found.map((o, i) => `<button type="button" role="option" aria-selected="${i === at}" data-at="${i}"><span class="muted">@${o.kind}:</span>${esc(o.name)}</button>`).join("");
+    menu.innerHTML = found.map((o, i) => `<button type="button" role="option" aria-selected="${i === at}" data-at="${i}"><span class="muted">@${o.kind}:</span>${esc(o.name)}${o.title ? ` <span class="muted">${esc(o.title)}</span>` : ""}</button>`).join("");
     menu.hidden = !found.length;
     for (const button of menu.children) button.onmousedown = (e) => { e.preventDefault(); take(found[Number(button.dataset.at)]); };
   };
   area.addEventListener("input", () => {
     const match = typed();
     const want = match ? match[2].toLowerCase() : "";
-    found = match ? options.filter((o) => `${o.kind}:${o.name}`.toLowerCase().includes(want)).slice(0, 10) : [];
+    const word = want.startsWith("backlog:") ? want.slice("backlog:".length) : "";
+    const fits = (o) => `${o.kind}:${o.name}`.toLowerCase().includes(want) || (word && o.kind === "backlog" && o.title.toLowerCase().includes(word));
+    found = match ? options.filter(fits).slice(0, 10) : [];
     at = 0;
     show();
   });
@@ -152,9 +170,10 @@ function wireComposer(data, flow) {
   weigh();
   voiceButton(area, send);
   const names = data.projects.map((p) => p.id);
-  mention(area, [...names.map((name) => ({ name, kind: "project" })), ...(data.skills || [])], ({ name, kind }) => {
-    if (kind !== "project") return;
-    project.value = name;
+  mention(area, [...names.map((name) => ({ name, kind: "project" })), ...(data.skills || []), ...data.backlog], (picked) => {
+    const theirs = picked.kind === "project" ? picked.name : picked.kind === "backlog" ? picked.project : "";
+    if (!names.includes(theirs)) return;
+    project.value = theirs;
     project.onchange();
   });
   const showGuard = () => (protect.hidden = (data.projects.find((p) => p.id === project.value) || {}).ready !== false);
@@ -184,7 +203,13 @@ function wireComposer(data, flow) {
     if (!area.value.trim()) return;
     send.disabled = true;
     try {
-      const result = await api("/api/crew/new", { project: project.value, prompt: area.value, flow });
+      const job = { project: project.value, prompt: area.value, flow };
+      let result = await api("/api/crew/new", job);
+      if (result.confirm) { // a finished item: nothing was written, and what is typed stays unless you say yes
+        const yes = await confirmDialog({ title: "Reopen it and start?", bodyHtml: esc(result.confirm), confirm: "Reopen and start", kind: "primary" });
+        if (!yes) return;
+        result = await api("/api/crew/new", { ...job, reopen: true });
+      }
       localStorage.setItem("keel-crew-project", project.value);
       sessionStorage.removeItem("keel-crew-draft");
       told(result, "Sent");
@@ -757,8 +782,10 @@ function drawTaskState(t, data, refresh) {
       location.hash = L("crew");
     });
   };
-  takeAway("task-discard", "/api/crew/discard", { title: "Drop this job?", bodyHtml: `Its agent is stopped and the job is closed. The conversation stays under Earlier. ${stays}`, confirm: "Drop job" }, "Dropped");
-  takeAway("task-delete", "/api/crew/delete", { title: "Delete this job?", bodyHtml: `The job, its conversation and its documents are removed for good. ${stays}`, confirm: "Delete" }, "Deleted");
+  const dropped = data.from_backlog ? "The backlog item is marked dropped; you can reopen it on the board. " : "";
+  const kept = data.from_backlog ? "The backlog item stays in your backlog. " : "";
+  takeAway("task-discard", "/api/crew/discard", { title: "Drop this job?", bodyHtml: `Its agent is stopped and the job is closed. The conversation stays under Earlier. ${dropped}${stays}`, confirm: "Drop job" }, "Dropped");
+  takeAway("task-delete", "/api/crew/delete", { title: "Delete this job?", bodyHtml: `The job, its conversation and its documents are removed for good. ${kept}${stays}`, confirm: "Delete" }, "Deleted");
   const act = (buttonId, path, body, ok) => {
     const button = document.getElementById(buttonId);
     if (button) button.onclick = guard(async () => {

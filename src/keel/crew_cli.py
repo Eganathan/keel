@@ -47,8 +47,9 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         "ask",
         parents=parents,
         help="hand one project's agent a job: keel ask @project what to do",
-        description="Adds a todo for the project and queues it for the crew. The agent is briefed with the job, "
-        "your Smriti memory and what you decided before. --run works the queue now.",
+        description="Adds a todo for the project and queues it for the crew; a job naming a backlog item "
+        "(@backlog:<code>) queues that item instead. The agent is briefed with the job, your Smriti memory and "
+        "what you decided before. --run works the queue now.",
     )
     ask.add_argument("project", help="@name of a project in this workspace")
     ask.add_argument("job", nargs="+")

@@ -415,6 +415,14 @@ async function pageCollection(id) {
   apply();
 }
 
+// A todo becomes a crew job from its card or its page. Both are links: the Crew form opens with the item named in
+// it, and nothing is sent from here
+function crewLink(item) {
+  if ((item.tags || []).includes("crew")) return UI.button("Open crew job", { href: `${L("crew")}/${encodeURIComponent(item.id)}` });
+  if (["testing", "done", "dropped", "archived"].includes(item.state)) return "";
+  return UI.button("Start crew", { href: `${L("crew")}/~backlog/${encodeURIComponent(item.id)}` });
+}
+
 // A board: one column per state; drag a card to move it (or use its Move select). A refused move shows why.
 const COLUMN_CARDS = 15; // a long column (finished work) shows its first cards and a button for the rest
 
@@ -429,7 +437,8 @@ async function pageBoard(id) {
     const options = targetsFor(item);
     return `<article class="kcard" draggable="true" data-id="${esc(item.id)}"><a href="${L(`c/${id}/${esc(item.id)}`)}">${esc(item.title)}</a>
       ${priority ? UI.pill(priority) : ""}${(item.fields || {}).project && !scope ? `<span class="muted"> ${esc(item.fields.project)}</span>` : ""}
-      ${options.length ? `<select class="kmove" aria-label="Move ${esc(item.title)} to"><option value="">Move to…</option>${UI.options(options.map((t) => [t, stateTitle(flow, t)]))}</select>` : ""}</article>`;
+      ${options.length ? `<select class="kmove" aria-label="Move ${esc(item.title)} to"><option value="">Move to…</option>${UI.options(options.map((t) => [t, stateTitle(flow, t)]))}</select>` : ""}
+      ${id === "todos" && crewLink(item) ? `<div class="row">${crewLink(item)}</div>` : ""}</article>`;
   };
   main.innerHTML = UI.back(L(`c/${id}`), meta.title) + UI.header({ title: `${meta.title}: board`, lead: scope ? `Showing ${scope} only.` : "Drag a card to another column to move it, or use the Move select. Rules still apply." })
     + `<div class="board">${flow.states.map((st) => {
@@ -490,7 +499,7 @@ async function pageItem(collection, id) {
   const about = item.description ? (await api("/api/render", { markdown: item.description }).catch(plain)).html : "";
   main.innerHTML = UI.back(`${L("c/")}${collection}`, meta ? meta.title : collection)
     + UI.header({ title: item.title, badgeHtml: stateBadge(item),
-        actionsHtml: UI.button("Edit", { href: `${L("edit/")}${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
+        actionsHtml: (collection === "todos" ? crewLink(item) : "") + UI.button("Edit", { href: `${L("edit/")}${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
     + (targets.length ? `<div class="row moves"><span class="muted">Move to</span>${targets.map((t) => UI.button(stateTitle(flow, t), { "data-move": t })).join("")}</div>` : "")
     + (about ? UI.card({ html: `<div class="doc about">${about}</div>` }) : "")
     + UI.card({ html: UI.kv(details) })
@@ -1601,7 +1610,7 @@ async function route() {
     else if (parts[0] === "new" && parts[1] === "collection") await pageNewCollection();
     else if (parts[0] === "new") await pageForm(parts[1], null, parts[2]);
     else if (parts[0] === "edit") await pageForm(parts[1], parts[2]);
-    else if (parts[0] === "crew") await pageCrew(parts[1]);
+    else if (parts[0] === "crew") await pageCrew(parts[1], parts[2]);
     else if (parts[0] === "library") await pageLibrary();
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();

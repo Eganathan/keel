@@ -398,6 +398,27 @@ keel crew answer website-add-an-export-button "CSV only"
 A job runs only in a repository with `keel guard install` done and nothing uncommitted. The agent commits, cannot
 push, and leaves the todo in testing for you. A question reaches you on Telegram if you linked it.
 
+### Start from the backlog
+
+A todo that is already on your board can be the job itself, so you do not type it twice. On the web page, press
+**Start crew** on its card or its page. The Crew form opens with `@backlog:` and the item's code (its id, shown on
+its page) already written. Add any words of your own, such as what to leave out, and send. Nothing starts before
+that.
+
+You can also type `@backlog:` in the form and pick an item, or name it from a terminal:
+
+```sh
+keel ask @website "@backlog:website-fix-login keep the old address working"
+keel ask @website '@backlog:"Fix login redirect"'
+```
+
+The quoted form takes the item's exact title. Name several items and the first becomes the job, while the others
+are copied in as part of the work. You move those others on the board yourself.
+
+The job is given a copy of each item: title, code, text and acceptance criteria, as they were when you sent it.
+Editing the item later changes nothing in the job. A finished item (testing, done or dropped) is reopened only if
+you say yes. Deleting such a job keeps the item.
+
 ## Your memory in every briefing (Smriti)
 
 [Smriti](https://projects.eknath.dev/smriti/) keeps what every agent should know about you: preferences, goals,

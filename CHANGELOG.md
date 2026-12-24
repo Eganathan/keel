@@ -4,6 +4,8 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **Start crew on a backlog item:** a todo's board card and page open the Crew form with `@backlog:<code>` filled in; typing `@backlog:` suggests items, and `keel ask` takes the same reference. The item itself becomes the job, the agents get a copy of it as it was, and deleting the job keeps the item.
+- Crew agents are now given the job as it was asked (`request.md`), so editing a todo no longer changes a running job.
 - `keel profile`: a folder on this machine gets its own Claude account, Keel home, memory and variables file, applied to every command, the web page, the crew and the Claude Code hooks. `keel profile run claude` starts Claude Code with the same settings.
 - Two `keel ui` pages open at once no longer sign each other out.
 
