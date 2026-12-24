@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from keel import (
+    backlog,
     crew,
     crew_cli,
     crew_log,
@@ -178,10 +179,25 @@ def _rows(ws: Workspace) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: NEEDS_YOU.get(r["status"], 5))
 
 
+def _backlog(ws: Workspace) -> list[dict[str, str]]:
+    """The open items `@backlog:` suggests."""
+    return [
+        {
+            "name": item.id,
+            "title": item.title,
+            "project": str(item.fields.get("project") or ""),
+            "kind": "backlog",
+        }
+        for item in ws.list_items(crew.TODOS, skip_invalid=True)
+        if crew.TAG not in item.tags and item.state not in crew.FINISHED
+    ]
+
+
 def api_crew(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
     ws = state.workspace()
     return {
         "tasks": _rows(ws),
+        "backlog": _backlog(ws),
         "projects": _projects(ws),
         "skills": _offered(ws.root),
         "budget": crew.load_config(ws.root).budget_usd,
@@ -404,6 +420,8 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     writers[crew.FOLLOW_UP_DOCUMENT] = writers.get("brief.md", "")
     return {
         "result": result,
+        # deleting such a job leaves the item, and the page says so
+        "from_backlog": item.id in backlog.codes(crew.request(ws.root, item.id)),
         "turns": crew.turns(ws.root, item.id),
         "upcoming": _upcoming(ws, entry, row["status"]),
         "preview": to_verify.joined(url, how) if url else "",
@@ -434,7 +452,11 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if flow not in crew.FLOWS:
         raise ValidationError("flow is auto, research, quick, full, ui or empty")
     check_project(ws, project)
-    task = crew_cli.add_task(ws, project, job, flow, client="ui")
+    reopen = body.get("reopen") is True
+    try:
+        task = crew_cli.add_task(ws, project, job, flow, client="ui", reopen=reopen)
+    except backlog.Finished as asked:
+        return {"confirm": str(asked)}  # nothing was written; the page asks, then sends again
     _audit(ws, "crew_new", task)
     return {"id": task, **crew.start(ws, ws.get_item(crew.TODOS, task))}
 

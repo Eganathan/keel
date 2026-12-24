@@ -512,9 +512,6 @@ def test_a_library_entry_can_be_renamed_and_its_role_keeps_it(
     assert [s["name"] for s in worker["skills"]] == ["shop-design"]
 
 
-BACKLOG = pytest.mark.xfail(strict=True, reason="@backlog: is not built yet")
-
-
 def todo(root: Path, code: str, title: str) -> None:
     ws_of(root).add_item(
         Item(
@@ -527,7 +524,6 @@ def todo(root: Path, code: str, title: str) -> None:
     )
 
 
-@BACKLOG
 def test_the_page_is_offered_open_items_and_looking_creates_nothing(
     live: Client, root: Path, started: list[str]
 ) -> None:
@@ -539,7 +535,6 @@ def test_the_page_is_offered_open_items_and_looking_creates_nothing(
     assert "crew" not in ws_of(root).get_item("todos", "app-login").tags
 
 
-@BACKLOG
 def test_a_job_started_from_the_backlog(live: Client, root: Path, started: list[str]) -> None:
     live.post("/api/crew/guard", {"project": "app"})
     todo(root, "app-login", "Fix login redirect")
@@ -555,7 +550,6 @@ def test_a_job_started_from_the_backlog(live: Client, root: Path, started: list[
     assert "crew" not in ws_of(root).get_item("todos", "app-login").tags
 
 
-@BACKLOG
 def test_a_finished_item_is_asked_about_before_it_is_reopened(
     live: Client, root: Path, started: list[str]
 ) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import os
 import re
 import shutil
@@ -15,8 +16,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_log, crew_phone, notify, roles, skills, team
+from keel import backlog, crew, crew_log, crew_phone, notify, roles, skills, team
 from keel.errors import KeelError
+from keel.model import Item
 from keel.projectkey import user_dir
 from keel.projects import check_project
 from keel.scrub import Scrubber
@@ -106,11 +108,15 @@ def _telegram(ws: Workspace) -> tuple[crew.Tell, Callable[[], None]]:
     return tell, listen
 
 
+def _set_tag(workspace: Workspace, task: str, on: bool) -> None:
+    item = workspace.get_item(crew.TODOS, task)
+    tags = tuple(t for t in item.tags if t != crew.TAG) + ((crew.TAG,) if on else ())
+    workspace.update_item(replace(item, tags=tags))
+
+
 def _tag(workspace: Workspace, ids: list[str], on: bool) -> int:
     for task in ids:
-        item = workspace.get_item(crew.TODOS, task)
-        tags = tuple(t for t in item.tags if t != crew.TAG) + ((crew.TAG,) if on else ())
-        workspace.update_item(replace(item, tags=tags))
+        _set_tag(workspace, task, on)
         print(f"{task}: {'queued for the crew' if on else 'taken out of the queue'}.")
     return 0
 
@@ -193,9 +199,42 @@ def _skills(ws: Workspace, cfg: crew.Config, act: str | None, words: list[str]) 
     return 0
 
 
-def add_task(ws: Workspace, name: str, job: str, flow: str = "", client: str = "cli") -> str:
-    """One todo for the project, queued for the crew; its id."""
+def _write_request(ws: Workspace, task: str, text: str) -> None:
+    folder = crew.documents_path(ws.root, task)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "request.md").write_text(text, encoding="utf-8")
+
+
+def _from_backlog(ws: Workspace, chosen: str, job: str, items: list[Item], flow: str) -> str:
+    """The first item named becomes the job, so no second todo is made; its id."""
+    item = items[0]
+    project = next((str(i.fields["project"]) for i in items if i.fields.get("project")), chosen)
+    check_project(ws, project)
+    text = Scrubber(ws).text(backlog.copy(items, job, datetime.datetime.now()))
+    if item.state in crew.FINISHED:  # the owner said so; testing has no way straight back to open
+        item = ws.move_through(crew.TODOS, item.id, backlog.reopened(item.state))
+        fields = {k: v for k, v in item.fields.items() if k != "drop_reason"}
+        ws.update_item(replace(item, fields=fields))
+    if not item.fields.get("project"):
+        item = ws.get_item(crew.TODOS, item.id)
+        ws.update_item(replace(item, fields={**item.fields, "project": project}))
+    crew.forget(ws.root, item.id)  # an earlier job's progress: this one starts at its first step
+    if flow:
+        crew.remember(ws.root, item.id, flow=flow)
+    _write_request(ws, item.id, text)
+    crew_log.add(ws.root, item.id, "you", text)
+    _set_tag(ws, item.id, True)  # last: nothing runs it before it has its request
+    return item.id
+
+
+def add_task(
+    ws: Workspace, name: str, job: str, flow: str = "", client: str = "cli", reopen: bool = False
+) -> str:
+    """One todo for the project, queued for the crew; its id. A job that names a backlog item (`@backlog:`) is
+    that item."""
     project = name.removeprefix("@")
+    if items := backlog.resolve(ws, job, reopen):
+        return _from_backlog(ws, project, job, items, flow)
     check_project(ws, project)
     words = re.sub(r"[^a-z0-9]+", "-", job.lower()).strip("-")[:40].rstrip("-") or "job"
     task = f"{project}-{words}"
@@ -217,10 +256,7 @@ def add_task(ws: Workspace, name: str, job: str, flow: str = "", client: str = "
     )
     if flow:
         crew.remember(ws.root, task, flow=flow)
-    folder = crew.documents_path(ws.root, task)
-    folder.mkdir(parents=True, exist_ok=True)
-    words = Scrubber(ws).text(job)
-    (folder / "request.md").write_text(words + "\n", encoding="utf-8")  # the owner's exact words
+    _write_request(ws, task, Scrubber(ws).text(job) + "\n")  # the owner's exact words
     crew_log.add(ws.root, task, "you", job)
     return task
 
@@ -244,7 +280,14 @@ def _worth_staying(ws: Workspace, args: argparse.Namespace) -> bool:
 def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     ws = workspace()
     if args.command == "ask":
-        task = add_task(ws, args.project, " ".join(args.job), args.flow or "")
+        try:
+            task = add_task(ws, args.project, " ".join(args.job), args.flow or "")
+        except backlog.Finished as refused:
+            code, was = refused.item.id, refused.item.state
+            raise KeelError(
+                f"{code} is {was}. Move it back first (keel move todos {code} "
+                f"{backlog.reopened(was)}), then ask again"
+            ) from None
         print(f"{task}: queued for the crew.")
         if not args.run:
             print("Start it with `keel crew run`.")

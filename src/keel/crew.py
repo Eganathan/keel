@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from keel import crew_log, guard, lifecycle, roles, shot, skills, smriti, team, to_verify
+from keel import backlog, crew_log, guard, lifecycle, roles, shot, skills, smriti, team, to_verify
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.model import Item
 from keel.projectkey import user_dir
@@ -50,9 +50,9 @@ try:
 except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
-TAG = "crew"
+TAG = backlog.TAG
 DETACHED = "KEEL_CREW_DETACHED"  # set for a runner the web page started
-TODOS = "todos"
+TODOS = backlog.TODOS
 MARKER = re.compile(r"^\W{0,3}CREW:\s*(DONE|QUESTION|FAILED|BACK)\b[:\s-]*", re.MULTILINE)
 # what `claude -p` answers, in place of the agent, when the account's session or weekly limit is used up
 LIMIT = re.compile(
@@ -70,7 +70,7 @@ LIMIT_AGAIN = 1800  # when the answer names no time, try again after this long
 REVIEWERS = {"qa", "designer"}  # may send work back to the worker
 MAX_BACKS = 2  # after this many rounds the owner decides
 RUNNABLE = {"", "retry", "answered"}
-FINISHED = {"testing", "done", "dropped", "archived"}
+FINISHED = backlog.FINISHED
 CLOSED = {"done", "dropped", "archived"}  # the owner is through with it
 FLOWS = {
     "": ("",),  # one agent does the whole task
@@ -307,6 +307,22 @@ def documents(root: Path, task: str) -> dict[str, str]:
         if file.is_file():
             found[name] = file.read_text(encoding="utf-8")
     return found
+
+
+def request(root: Path, task: str) -> str:
+    """What the owner asked, as written when the job was made; "" for a todo queued with `keel crew add`."""
+    try:
+        return (documents_path(root, task) / "request.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def forget(root: Path, task: str) -> None:
+    """Drop what the crew remembers of a job's progress."""
+    with _locked(root / "local" / "crew-state.lock"):
+        state = load_state(root)
+        if state.pop(task, None) is not None:
+            state_path(root).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
 
 def stages(entry: dict[str, Any]) -> tuple[str, ...]:
@@ -609,15 +625,15 @@ def discard(workspace: Workspace, task: str) -> None:
 
 
 def delete(workspace: Workspace, task: str) -> None:
-    """Remove a job with its conversation and documents. What was done in the project is not undone."""
+    """Remove a job with its conversation and documents. What was done in the project is not undone. A job made
+    from a backlog item leaves the item where it is."""
     _quiet(workspace, task)
-    workspace.delete_item(TODOS, task)  # also checks that the id is one
-    with _locked(workspace.root / "local" / "crew-state.lock"):
-        state = load_state(workspace.root)
-        if state.pop(task, None) is not None:
-            state_path(workspace.root).write_text(
-                json.dumps(state, indent=2) + "\n", encoding="utf-8"
-            )
+    if task in backlog.codes(request(workspace.root, task)):
+        item = workspace.get_item(TODOS, task)
+        workspace.update_item(replace(item, tags=tuple(t for t in item.tags if t != TAG)))
+    else:
+        workspace.delete_item(TODOS, task)  # also checks that the id is one
+    forget(workspace.root, task)
     crew_log.path(workspace.root, task).unlink(missing_ok=True)
     shutil.rmtree(documents_path(workspace.root, task), ignore_errors=True)
 
@@ -801,10 +817,13 @@ def prompt(
     standing = (skill_urls or {}).get(card.id if card else "", [])
     given = {skills.name_for(workspace.root, url) for url in standing}
     wrote = [r["text"] for r in crew_log.read(workspace.root, item.id) if r.get("who") == "you"]
-    parts += asked_skills(workspace.root, [item.title, item.description, *wrote], given)
+    # the request as it was when the job was made: editing the todo since changes nothing in the job
+    asked = request(workspace.root, item.id).strip()
+    job = [asked] if asked else [item.title, item.description]
+    parts += asked_skills(workspace.root, [*job, *wrote], given)
     if card and card.id == "manager" and entry.get("followup"):
         parts.append(FOLLOW_UP.format(entry.get("answer", "")))
-    parts += [f"Task: {item.title}", item.description]
+    parts += [f"Task: {asked}"] if asked else [f"Task: {item.title}", item.description]
     project = str(item.fields.get("project") or "") or None
     if (memory := smriti.memory(project)) and "error" not in memory:
         parts.append("\n".join(smriti.lines(memory)))
@@ -835,7 +854,8 @@ def prompt(
         parts.append(
             f"The work started at commit {entry['base']}: see `git log {entry['base']}..HEAD`."
         )
-    if notes := str(item.fields.get("notes") or ""):
+    # a backlog item's notes belong to the item, which the job was only copied from
+    if item.id not in backlog.codes(asked) and (notes := str(item.fields.get("notes") or "")):
         parts.append(f"Notes so far:\n{notes}")
     if past := learned(workspace.root, str(item.fields.get("project") or "")):
         parts.append("What the owner has decided before:\n" + "\n".join(past))

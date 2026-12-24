@@ -8,20 +8,13 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from tests.unit.test_crew import git_identity, ws  # noqa: F401  (fixtures)
+from tests.gitkit import git_identity  # noqa: F401  (a fixture)
+from tests.unit.test_crew import ws  # noqa: F401  (a fixture)
 
-from keel import crew, crew_cli, crew_log
+from keel import backlog, crew, crew_cli, crew_log
 from keel.errors import KeelError
 from keel.model import Item
 from keel.store import Workspace
-
-pytestmark = pytest.mark.xfail(strict=True, reason="@backlog: is not built yet")
-
-
-def backlog() -> Any:
-    from keel import backlog
-
-    return backlog
 
 
 def item(ws: Workspace, code: str, title: str, project: str = "alpha", **fields: str) -> None:
@@ -51,30 +44,30 @@ def test_a_code_and_an_exact_title_find_the_same_item(ws: Workspace) -> None:
         "@backlog:Alpha-Login keep the old address",
         'please @backlog:"fix LOGIN redirect".',
     ):
-        assert [i.id for i in backlog().resolve(ws, text)] == ["alpha-login"], text
-    assert backlog().resolve(ws, "no reference here, a@backlog:alpha-login") == []
+        assert [i.id for i in backlog.resolve(ws, text)] == ["alpha-login"], text
+    assert backlog.resolve(ws, "no reference here, a@backlog:alpha-login") == []
 
 
 def test_a_title_that_fits_several_items_is_refused_with_their_codes(ws: Workspace) -> None:
     item(ws, "alpha-login", "Fix login")
     item(ws, "alpha-login-2", "Fix login")
     with pytest.raises(KeelError, match=r"alpha-login\b.*alpha-login-2.*code"):
-        backlog().resolve(ws, '@backlog:"Fix login"')
+        backlog.resolve(ws, '@backlog:"Fix login"')
 
 
 def test_no_match_names_the_nearest_items(ws: Workspace) -> None:
     item(ws, "alpha-login", "Fix login redirect")
     with pytest.raises(KeelError, match="alpha-login"):
-        backlog().resolve(ws, "@backlog:alpha-logn")
+        backlog.resolve(ws, "@backlog:alpha-logn")
 
 
 def test_a_crew_job_and_two_projects_are_refused(ws: Workspace) -> None:
     item(ws, "alpha-login", "Login")
     item(ws, "beta-menu", "Menu", project="beta")
     with pytest.raises(KeelError, match="already a crew job"):
-        backlog().resolve(ws, "@backlog:one")
+        backlog.resolve(ws, "@backlog:one")
     with pytest.raises(KeelError, match=r"alpha-login is in alpha.*beta-menu is in beta"):
-        backlog().resolve(ws, "@backlog:alpha-login @backlog:beta-menu")
+        backlog.resolve(ws, "@backlog:alpha-login @backlog:beta-menu")
 
 
 def test_a_refusal_writes_nothing(ws: Workspace) -> None:
@@ -108,12 +101,14 @@ def test_the_item_becomes_the_job_and_agents_read_a_fixed_copy(ws: Workspace) ->
     ):
         assert part in copy, part
     assert [r["text"] for r in crew_log.read(ws.root, task)] == [copy.strip()]
-    assert backlog().codes(copy) == ["alpha-login", "extra"]
+    assert backlog.codes(copy) == ["alpha-login", "extra"]
 
     change(ws, "alpha-login", title="Changed later", description="rewritten later")
+    change(ws, "alpha-login", fields={**job.fields, "notes": "a note added later"})
     asked = crew.prompt(ws, ws.get_item("todos", task), crew.load_state(ws.root)[task])
     assert "text of alpha-login" in asked and request_of(ws, task) == copy
-    assert "Changed later" not in asked and "rewritten later" not in asked
+    for later in ("Changed later", "rewritten later", "a note added later"):
+        assert later not in asked
 
 
 def test_an_item_without_a_project_takes_the_one_chosen(ws: Workspace) -> None:
@@ -124,11 +119,10 @@ def test_an_item_without_a_project_takes_the_one_chosen(ws: Workspace) -> None:
 
 def test_a_finished_item_is_reopened_only_when_the_owner_says_so(ws: Workspace) -> None:
     item(ws, "alpha-old", "Old work")
-    ws.move_through("todos", "alpha-old", "in-progress")
-    ws.move_through("todos", "alpha-old", "testing")
-    ws.move_through("todos", "alpha-old", "done")
+    for state in ("in-progress", "testing", "done"):
+        ws.move_through("todos", "alpha-old", state)
     crew.remember(ws.root, "alpha-old", step=2, session="s", status="done", flow="full")
-    with pytest.raises(backlog().Finished, match="alpha-old is done"):
+    with pytest.raises(backlog.Finished, match="alpha-old is done"):
         crew_cli.add_task(ws, "alpha", "@backlog:alpha-old")
     assert ws.get_item("todos", "alpha-old").state == "done"
 
