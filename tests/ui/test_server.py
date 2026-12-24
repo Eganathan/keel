@@ -1257,3 +1257,12 @@ def test_the_page_scripts_share_one_scope_so_no_name_is_declared_twice() -> None
         ):
             assert name not in declared, f"{name} is in both {declared.get(name)} and {script.name}"
             declared[name] = script.name
+
+
+def test_two_pages_open_at_once_keep_their_own_sign_in(tmp_path: Path) -> None:
+    for name in ("one", "two"):
+        Workspace.init(tmp_path / name, name)
+    for first in serve(tmp_path / "one", tmp_path):
+        for second in serve(tmp_path / "two", tmp_path):
+            names = {first.cookie.split("=")[0], second.cookie.split("=")[0]}
+            assert len(names) == 2

@@ -4,6 +4,9 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- `keel profile`: a folder on this machine gets its own Claude account, Keel home, memory and variables file, applied to every command, the web page, the crew and the Claude Code hooks. `keel profile run claude` starts Claude Code with the same settings.
+- Two `keel ui` pages open at once no longer sign each other out.
+
 - **Unattended mode (experimental):** on the Telegram page, switch it on for a running crew job or Claude Code session. Its permission prompts then wait up to 4 hours on your phone, the computer does not idle-sleep, and you hear about the lid, the charger and a low battery; it ends with the session, at 15% battery without a charger, after 12 hours or on Turn off. It does not yet keep a laptop awake with the lid closed.
 - Crew messages on Telegram have buttons: Read it, Approve, Send back, Another round, Accept as is, Use your recommendation and Stop job. `/status` shows the mode and stops running jobs.
 - Fixed: a runner never read a phone reply to a document waiting for approval, and an old reply could answer a later question.

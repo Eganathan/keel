@@ -455,6 +455,39 @@ it to Smriti's MCP server (`.../api/v1/smriti/mcp`).
 
 Every command finds the workspace from any folder inside the project; `-w PATH` or `KEEL_WORKSPACE` overrides. `--json` prints JSON.
 
+## Work and personal on one machine
+
+A profile says what a folder's work uses: which Claude account, which Keel home (Telegram, running sessions), which memory and which variables file. It is kept on your machine, in `~/.config/keel/profiles.json`, never in a workspace, so a cloned repository cannot choose your account.
+
+Add one for each side, with your own folders and names. Work, kept apart:
+
+```sh
+keel profile add work ~/work \
+  --set CLAUDE_CONFIG_DIR=~/.claude-work \
+  --set KEEL_HOME=~/.config/keel-work \
+  --set PAI_FILE=~/.config/pai/work.env \
+  --set SMRITI_ENV=/dev/null \
+  --unset SMRITI --unset SMRITI_KEY
+```
+
+Personal, so that a terminal carrying work settings cannot leak them into it:
+
+```sh
+keel profile add personal ~/personal --set CLAUDE_CONFIG_DIR=~/.claude-personal --unset KEEL_HOME --unset PAI_FILE --unset SMRITI_ENV
+```
+
+`SMRITI_ENV` names the file Smriti's address and key are read from and `PAI_FILE` the one pai keeps your variables in: give each side its own file, under any name you like. `--set` refuses a variable that looks like a secret; put secrets in those files.
+
+A profile applies to every `keel` command for a workspace inside its folder: the command line, `keel ui`, the crew, the MCP server and the Claude Code hooks. The workspace decides, not the terminal, so `keel ui -w ~/work/.keel` from anywhere still uses the work account. The nearest folder wins when profiles are nested.
+
+It does not change your terminal. Start Claude Code through it, or anything else that should see the same settings:
+
+```sh
+keel profile run claude
+```
+
+`keel profile ls` lists them, `keel profile show` says what applies where you are, and `keel profile remove work` forgets one. In a new work folder, `keel init` makes its workspace; `keel ui` there serves that workspace alone, on the next free port if another page is open.
+
 ## What is not there yet
 
 Be clear about the gap between this and a full project command centre:

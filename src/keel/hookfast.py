@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from keel import profiles
 from keel.projectkey import (
     progress_file,
     project_of,
@@ -72,9 +73,12 @@ def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
         payload = payload if isinstance(payload, dict) else {}
+        cwd = str(payload.get("cwd") or Path.cwd())
+        profiles.apply(
+            Path(cwd)
+        )  # before the Keel folder is chosen: unreadable settings end the hook here
         home = user_dir()
         config = _config(home)
-        cwd = str(payload.get("cwd") or Path.cwd())
         if (
             config is None
             or not config.get("midturn", True)

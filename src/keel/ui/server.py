@@ -976,10 +976,14 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]  # type: ignore[index]
         return self.headers.get("Host", "") in {f"127.0.0.1:{port}", f"localhost:{port}"}
 
+    def _cookie_name(self) -> str:
+        # by port: browsers share cookies across ports, so two Keel pages would sign each other out
+        return f"keel{self.server.server_address[1]}"  # type: ignore[index]
+
     def _cookie_ok(self) -> bool:
         for part in (self.headers.get("Cookie") or "").split(";"):
             name, _, value = part.strip().partition("=")
-            if name == "keel" and hmac.compare_digest(value, self.state.token):
+            if name == self._cookie_name() and hmac.compare_digest(value, self.state.token):
                 return True
         return False
 
@@ -1008,7 +1012,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._host_ok() or not hmac.compare_digest(token, self.state.token):
                 self._needs_link()
                 return
-            cookie = f"keel={self.state.token}; HttpOnly; SameSite=Strict; Path=/"
+            cookie = f"{self._cookie_name()}={self.state.token}; HttpOnly; SameSite=Strict; Path=/"
             self._send(302, b"", "text/plain", {"Location": url.path or "/", "Set-Cookie": cookie})
             return
         if url.path.startswith("/api/help/"):

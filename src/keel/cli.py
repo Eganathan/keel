@@ -29,6 +29,8 @@ from keel import (
     permissions_cli,
     private,
     private_cli,
+    profiles,
+    profiles_cli,
     quicklinks,
     registry_cli,
     secret_status,
@@ -796,6 +798,7 @@ def build_parser() -> argparse.ArgumentParser:
     crew_cli.register(commands, [common])
     compact.register(commands, [common])
     shot.register(commands, [common])
+    profiles_cli.register(commands)
     usage.register(commands, [common])
     registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
@@ -2195,6 +2198,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "compact": lambda args: compact.run(args, lambda: _resolve_workspace(args.workspace)),
     "ask": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
     "shot": shot.run,
+    "profile": profiles_cli.run,
     "guard": lambda args: guard_cli.run(args, lambda: _workspace_folder(args.workspace)),
     "save": lambda args: private_cli.run_save(args, lambda: _resolve_workspace(args.workspace)),
     "sync": lambda args: private_cli.run_sync(args, lambda: _resolve_workspace(args.workspace)),
@@ -2208,6 +2212,14 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
 }
 
 
+def _profile_folder(args: argparse.Namespace) -> Path:
+    """The folder whose settings a command uses: of the workspace it names, else of where it is run."""
+    given = getattr(args, "workspace", None) or os.environ.get("KEEL_WORKSPACE")
+    if not given and args.command == "init":
+        given = getattr(args, "path", None)
+    return Path(given or ".")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -2215,6 +2227,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
     try:
+        if args.command != "profile":
+            used = profiles.apply(_profile_folder(args))
+            if used and args.command == "ui":
+                print(f"keel: using the {used.name} profile of {used.folder}", file=sys.stderr)
         return _HANDLERS.get(args.command, _cmd_with_toolbox)(args)
     except KeelError as error:
         print(f"keel: {error}", file=sys.stderr)
