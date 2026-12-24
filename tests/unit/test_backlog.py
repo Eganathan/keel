@@ -158,3 +158,83 @@ def test_deleting_the_job_keeps_the_backlog_item(ws: Workspace) -> None:
     plain = crew_cli.add_task(ws, "alpha", "add a clock")
     crew.delete(ws, plain)
     assert plain not in {i.id for i in ws.list_items("todos")}
+
+
+def test_a_code_is_read_whole_so_a_typo_never_picks_a_shorter_one(ws: Workspace) -> None:
+    item(ws, "alpha", "Alpha itself")
+    for text in ("@backlog:alpha_login", "@backlog:alphaé"):
+        with pytest.raises(KeelError, match="no backlog item"):
+            backlog.resolve(ws, text)
+
+
+def test_curly_quotes_name_a_title_too(ws: Workspace) -> None:
+    item(ws, "alpha-login", "Fix login redirect")
+    found = backlog.resolve(ws, "please @backlog:\u201cFix login redirect\u201d")
+    assert [i.id for i in found] == ["alpha-login"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@backlog:",
+        "fix it @backlog:  ",
+        "@backlog: alpha-login",
+        '@backlog:"Fix login redirect',
+        "do @backlog:'Fix login redirect' now",
+        '@backlog:"" and more',
+        "@backlog:alpha-login and @backlog:",
+    ],
+)
+def test_an_unfinished_reference_starts_nothing(ws: Workspace, text: str) -> None:
+    item(ws, "alpha-login", "Fix login redirect")
+    before = len(ws.list_items("todos"))
+    with pytest.raises(KeelError, match="@backlog:<code>"):
+        crew_cli.add_task(ws, "alpha", text)
+    assert len(ws.list_items("todos")) == before
+    assert "crew" not in ws.get_item("todos", "alpha-login").tags
+
+
+def test_words_about_the_reference_itself_are_an_ordinary_job(ws: Workspace) -> None:
+    for text in (
+        "fix the @backlog: suggestions",
+        "document `@backlog:<code>` in the guide",
+        "mail me@backlog:x",
+    ):
+        assert backlog.resolve(ws, text) == [], text
+
+
+def test_one_item_named_twice_is_copied_once(ws: Workspace) -> None:
+    item(ws, "alpha-login", "Login")
+    text = '@backlog:alpha-login @backlog:"Login"'
+    assert [i.id for i in backlog.resolve(ws, text)] == ["alpha-login"]
+
+
+def test_a_very_long_request_and_item_are_copied_whole(ws: Workspace) -> None:
+    item(ws, "alpha-long", "Long")
+    change(ws, "alpha-long", description="d" * 20000)
+    crew_cli.add_task(ws, "alpha", "@backlog:alpha-long " + "w " * 10000)
+    copy = request_of(ws, "alpha-long")
+    assert "d" * 20000 in copy and copy.count("w ") >= 9999
+
+
+def test_a_dropped_item_reopens_and_an_item_in_progress_is_not_asked_about(ws: Workspace) -> None:
+    item(ws, "alpha-gone", "Gone", drop_reason="not now")
+    ws.move_through("todos", "alpha-gone", "dropped")
+    with pytest.raises(backlog.Finished):
+        crew_cli.add_task(ws, "alpha", "@backlog:alpha-gone")
+    crew_cli.add_task(ws, "alpha", "@backlog:alpha-gone", reopen=True)
+    back = ws.get_item("todos", "alpha-gone")
+    assert back.state == "open" and "drop_reason" not in back.fields
+
+    item(ws, "alpha-busy", "Busy")
+    ws.move_through("todos", "alpha-busy", "in-progress")
+    crew_cli.add_task(ws, "alpha", "@backlog:alpha-busy")
+    assert ws.get_item("todos", "alpha-busy").state == "in-progress"
+
+
+def test_an_item_in_an_unknown_project_writes_nothing(ws: Workspace) -> None:
+    item(ws, "stray", "Stray", project="nowhere")
+    with pytest.raises(KeelError, match="nowhere"):
+        crew_cli.add_task(ws, "alpha", "@backlog:stray")
+    assert "crew" not in ws.get_item("todos", "stray").tags
+    assert not crew.documents_path(ws.root, "stray").exists()

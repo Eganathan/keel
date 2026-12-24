@@ -9,14 +9,19 @@ import datetime
 import difflib
 import re
 
-from keel.errors import ConflictError, NotFoundError
+from keel.errors import ConflictError, NotFoundError, ValidationError
 from keel.model import Item
 from keel.store import Workspace
 
 TODOS = "todos"
 TAG = "crew"  # a todo with it is a crew job
 FINISHED = frozenset({"testing", "done", "dropped", "archived"})
-_REFERENCE = re.compile(r'(?<![\w.@/])@backlog:(?:"([^"\n]+)"|([a-z0-9][a-z0-9-]*))', re.IGNORECASE)
+_NAMED = re.compile(r"(?<![\w.@/])@backlog:", re.IGNORECASE)
+# a code is read to its end, so a typo never picks the item with the shorter code; a phone or editor may curl quotes
+_REFERENCE = re.compile(
+    _NAMED.pattern + r'(?:"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d|(\w[\w-]*))', re.IGNORECASE
+)
+_QUOTES = ('"', "'", "\u201c", "\u201d", "\u2018", "\u2019")
 _COPIED = re.compile(r"^## From the backlog: .*\nCode: ([a-z0-9-]+)$", re.MULTILINE)
 
 
@@ -66,10 +71,25 @@ def _one(every: list[Item], wanted: str) -> Item:
     raise NotFoundError(f"no backlog item is called “{wanted}”. {hint}")
 
 
+def _check_finished_typing(text: str) -> None:
+    """Refuse a reference left half typed: sent as it is, it would start an agent on the literal words. In the middle
+    of a sentence `@backlog:` followed by a space is talk about the feature, and is left alone."""
+    for named in _NAMED.finditer(text):
+        if _REFERENCE.match(text, named.start()):
+            continue
+        before, after = text[: named.start()], text[named.end() :]
+        if not before.strip() or not after.strip() or after.startswith(_QUOTES):
+            raise ValidationError(
+                'finish the reference: @backlog:<code> or @backlog:"Exact title", with no space after the colon'
+            )
+
+
 def resolve(ws: Workspace, text: str, reopen: bool = False) -> list[Item]:
     """The items `text` names, in order; the first becomes the job. [] if it names none. Every refusal is raised
     here, before anything is written."""
-    wanted = [quoted or code for quoted, code in _REFERENCE.findall(text)]
+    _check_finished_typing(text)
+    # each match fills one of the three groups
+    wanted = ["".join(groups) for groups in _REFERENCE.findall(text)]
     if not wanted:
         return []
     every = ws.list_items(TODOS, skip_invalid=True)

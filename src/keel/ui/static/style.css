@@ -194,7 +194,7 @@ tbody input[type=checkbox] { margin: 0; }
 .col { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; min-height: 140px; }
 .col.over { border-color: var(--accent); background: var(--accent-soft); }
 .col h3 { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); border: 0; padding: 0; }
-.kcard { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; box-shadow: var(--shadow); cursor: grab; }
+.kcard { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; box-shadow: var(--shadow); cursor: grab; overflow-wrap: anywhere; }
 .kcard.dragging { opacity: .45; }
 .kcard a:not(.button) { font-weight: 550; }
 .kcard .row { margin: 8px 0 0; }
@@ -402,6 +402,8 @@ button[data-mic][aria-pressed="true"] { color: var(--bad); border-color: var(--b
 .crew-chip.later { opacity: .45; }
 .mentions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .mentions[hidden] { display: none; }
+/* a backlog suggestion carries its title: it reads as one line of text that wraps, never wider than the screen */
+.mentions button { display: block; max-width: 100%; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .mentions button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
 #skill-url, #skill-name { flex: 1; min-width: 0; }
 select.library-kind { width: auto; min-width: 7em; flex: 0 0 auto; }

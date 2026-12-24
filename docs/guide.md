@@ -419,6 +419,9 @@ The job is given a copy of each item: title, code, text and acceptance criteria,
 Editing the item later changes nothing in the job. A finished item (testing, done or dropped) is reopened only if
 you say yes. Deleting such a job keeps the item.
 
+A reference that matches nothing, or is only half typed, is refused and nothing starts. Your words stay in the
+form, so you can correct it.
+
 ## Your memory in every briefing (Smriti)
 
 [Smriti](https://projects.eknath.dev/smriti/) keeps what every agent should know about you: preferences, goals,

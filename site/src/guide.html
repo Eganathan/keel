@@ -260,6 +260,7 @@ keel ask @website '@backlog:"Fix login redirect"'
 </code></pre>
 <p>The quoted form takes the item&#x27;s exact title. Name several items and the first becomes the job, while the others are copied in as part of the work. You move those others on the board yourself.</p>
 <p>The job is given a copy of each item: title, code, text and acceptance criteria, as they were when you sent it. Editing the item later changes nothing in the job. A finished item (testing, done or dropped) is reopened only if you say yes. Deleting such a job keeps the item.</p>
+<p>A reference that matches nothing, or is only half typed, is refused and nothing starts. Your words stay in the form, so you can correct it.</p>
 <h2 id="your-memory-in-every-briefing-smriti">Your memory in every briefing (Smriti)</h2>
 <p><a href="https://projects.eknath.dev/smriti/">Smriti</a> keeps what every agent should know about you: preferences, goals, to-dos and notes. Connect a machine once, in <code>~/.smriti.env</code>, readable by you only:</p>
 <pre><code>export SMRITI=https://your-server/api/v1/smriti
