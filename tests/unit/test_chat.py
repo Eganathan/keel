@@ -97,6 +97,8 @@ def test_it_reads_every_project_and_can_change_nothing(ws: Workspace) -> None:
         "Bash(git -C alpha log:*)" in allowed and "WebSearch" in allowed and "mcp__keel" in allowed
     )
     assert "--read-only" in flag(line, "--mcp-config") and "--strict-mcp-config" in line
+    assert not {"Read", "Glob", "Grep"} & set(allowed.split(","))  # nothing outside the projects
+    assert str((ws.root.parent / "alpha").resolve()) in line and "--add-dir" in line
     for word in ("Edit", "Write", "Read(**/.env*)", "Read(**/.keel/local/**)", "Bash(*--output*)"):
         assert word in refused.split(","), word
     tools = flag(line, "--tools").split(",")

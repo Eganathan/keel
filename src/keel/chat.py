@@ -2,7 +2,7 @@
 `claude -p` turn that resumes the same session. A change it proposes is a block in its answer; the page shows it as a
 card, and only the owner's click makes a crew job of it.
 
-What keeps it read-only: none of the owner's own settings are loaded, so their allow rules cannot widen it; only the
+It reads the folder that holds the projects and nothing outside it. What keeps it read-only: none of the owner's own settings are loaded, so their allow rules cannot widen it; only the
 reading tools exist; `.env*` and the workspace's `local/` are refused; and a page is opened only on a site whose
 address the owner typed, so a page it reads cannot send the projects' contents elsewhere."""
 
@@ -135,7 +135,8 @@ def _sites(rows: list[dict[str, str]]) -> list[str]:
 
 def command(ws: Workspace, text: str, session: str, model: str, sites: list[str]) -> list[str]:
     cfg = crew.load_config(ws.root)
-    allowed = ["Read", "Glob", "Grep", "Bash(ls:*)", "WebSearch", "mcp__keel"]
+    # no allow rule for Read, Glob or Grep: they need none inside these folders, and get none outside them
+    allowed = ["Bash(ls:*)", "WebSearch", "mcp__keel"]
     for where in project_paths(ws).values():
         allowed += [f"Bash(git -C {where} {verb}:*)" for verb in ("log", "show", "status")]
     allowed += [f"WebFetch(domain:{site})" for site in sites]
@@ -161,6 +162,8 @@ def command(ws: Workspace, text: str, session: str, model: str, sites: list[str]
         text = f" {text}"
     line = ["claude", "-p", text, "--output-format", "stream-json", "--verbose"]
     line += ["--model", model, "--permission-mode", "default", "--setting-sources", ""]
+    for where in project_paths(ws).values():
+        line += ["--add-dir", str((project_dir(ws) / where).resolve())]
     line += ["--tools", ",".join(tools), "--allowedTools", ",".join(allowed)]
     line += ["--disallowedTools", ",".join(refused)]
     line += ["--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": {"keel": keel}})]
