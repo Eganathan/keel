@@ -173,3 +173,15 @@ def test_a_block_a_model_did_not_close_is_still_a_card(ws: Workspace) -> None:
     said, cards = chat.jobs(ws, text)
     assert said == "Alpha needs it.\n\nShall I say more?"
     assert [(c["flow"], c["prompt"]) for c in cards] == [("write", "Goal: add a file\nFiles: any")]
+
+
+def test_a_block_written_in_bold_or_fenced_is_still_a_clean_card(ws: Workspace) -> None:
+    said, cards = chat.jobs(ws, "Do this:\n\n**JOB: alpha write**\nGoal: x\n**END JOB**")
+    assert said == "Do this:" and cards[0]["flow"] == "write" and cards[0]["prompt"] == "Goal: x"
+    said, cards = chat.jobs(ws, "Here:\n```text\nJOB: alpha fix\nGoal: x\nEND JOB\n```\nBye")
+    assert "```" not in said and said.endswith("Bye") and cards[0]["prompt"] == "Goal: x"
+
+
+def test_code_blocks_that_are_not_jobs_are_left_alone(ws: Workspace) -> None:
+    text = "```\na\n```\n```\nb\n```"
+    assert chat.jobs(ws, text) == (text, [])

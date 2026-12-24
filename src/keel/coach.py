@@ -55,7 +55,13 @@ _LABEL = re.compile(
     re.IGNORECASE,
 )
 TAG = re.compile(r"(?<![\w.@])@(?:[a-z]+:)?\w[\w-]*(?:\.[\w-]+)*")
-_AMOUNT = re.compile(r"\$?\s*(\d+(?:\.\d+)?)")
+_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+# money only: after a `$`, or a bare number with nothing but a currency or punctuation after it, so that
+# "30 minutes" and "10k tokens" set no limit
+_AMOUNT = re.compile(
+    rf"\$\s*({_NUMBER})(?!\w|[.,]\d)|({_NUMBER})(?=\s*(?:usd\b|dollars?\b|$|[.;](?!\d)|\(|,(?!\d)))",
+    re.IGNORECASE,
+)
 _EXTENSION = re.compile(r"[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}$")
 _REASONS = re.compile(r"(?im)^[ \t#*]*reasons\b[ \t*]*:?[ \t*]*$|^[ \t#*]*reasons[ \t*]*:")
 
@@ -132,7 +138,7 @@ def terms(text: str) -> dict[str, Any]:
     amount = _AMOUNT.match(said.get("budget", ""))
     return {
         "allowed": [] if paths == ["any"] else paths,
-        "budget": float(amount[1]) if amount else None,
+        "budget": float((amount[1] or amount[2]).replace(",", "")) if amount else None,
     }
 
 

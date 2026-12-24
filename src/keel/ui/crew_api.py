@@ -435,14 +435,22 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     past = crew.history(ws.root, item.id)
     entry = state_now.get(item.id, {})
     outside: list[str] = []
+    last = str(
+        entry.get("last_commit", "")
+    )  # the job's own commits end here: later ones are not its
     if (
         base
+        and last
         and entry.get("allowed")
         and row["status"] != "running"
         and project in project_paths(ws)
     ):
         folder = project_dir(ws) / project_paths(ws)[project]
-        names = run_git(folder, "diff", "--name-only", f"{base}..HEAD") or ""
+        # quotepath off, or a name with an accent comes back escaped and never matches `Files:`
+        names = run_git(
+            folder, "-c", "core.quotepath=off", "diff", "--name-only", f"{base}..{last}"
+        )
+        names = names or ""
         outside = coach.outside(names.splitlines(), entry["allowed"])
     for said in log:
         if said.get("who") not in {"you", "tool"}:  # agents write Markdown

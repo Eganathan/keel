@@ -218,3 +218,24 @@ def test_what_the_owner_said_is_never_lost_in_the_rewrite(ws: Workspace) -> None
         "Goal: add a price list page" in got["rewrite"] and "Files: src/clock.py" in got["rewrite"]
     )
     assert "goal" not in {i["name"] for i in got["items"] if i["state"] == "missing"}
+
+
+@pytest.mark.parametrize(
+    ("said", "limit"),
+    [
+        ("$1,000", 1000.0),
+        ("1,500 USD", 1500.0),
+        ("5 dollars", 5.0),
+        ("$2 (no more)", 2.0),
+        ("$5.", 5.0),
+        ("12", 12.0),
+        ("30 minutes", None),  # not money: the workspace's budget stays
+        ("1.5 hours", None),
+        ("10k tokens", None),
+        ("$10k", None),
+        ("$-1", None),
+        ("?", None),
+    ],
+)
+def test_only_an_amount_of_money_is_a_jobs_budget(said: str, limit: float | None) -> None:
+    assert coach.terms(f"Goal: x\nBudget: {said}")["budget"] == limit

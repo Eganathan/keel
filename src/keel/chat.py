@@ -30,8 +30,12 @@ MODELS = ("haiku", "sonnet", "opus", "fable")  # a list, so other engines can jo
 KEPT = 20  # messages a new session is given when the old one cannot be resumed
 STARTING = 30  # seconds a turn may take to start before its silence means it died
 NO_SESSION = "No conversation found"
-JOB = re.compile(r"^[ \t]*JOB:[ \t]*@?([\w.-]+)[ \t]+(\w+)[ \t]*$", re.MULTILINE)
-END = re.compile(r"^[ \t]*END JOB[ \t]*$", re.MULTILINE)
+# a model may write either line in bold or as a heading
+JOB = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?JOB:(?:\*\*)?[ \t]*@?([\w.-]+)[ \t]+(\w+)[ \t]*(?:\*\*)?[ \t]*$",
+    re.MULTILINE,
+)
+END = re.compile(r"^[ \t]*(?:\*\*)?END JOB(?:\*\*)?[ \t]*$", re.MULTILINE)
 KINDS = {"research": "research", "write": "write", "fix": "quick", "quick": "quick",
          "feature": "full", "full": "full", "ui": "ui"}  # fmt: skip
 _URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -275,6 +279,10 @@ def jobs(ws: Workspace, text: str) -> tuple[str, list[dict[str, Any]]]:
             body, left = rest[: closed.start()], rest[closed.end() :]
         else:
             body, _, left = rest.partition("\n\n")
+        # a block inside a code fence takes the fence with it
+        if "".join(kept).count("```") % 2 and left.lstrip().startswith("```"):
+            kept[-1] = kept[-1][: kept[-1].rfind("```")]
+            left = left.lstrip()[3:]
         kept.append(left)
         project = head[1]
         found.append(
@@ -285,8 +293,7 @@ def jobs(ws: Workspace, text: str) -> tuple[str, list[dict[str, Any]]]:
                 "known": project in paths,
             }
         )
-    said = "".join(kept).replace("```\n```", "")
-    return re.sub(r"\n{3,}", "\n\n", said).strip(), found
+    return re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip(), found
 
 
 def view(ws: Workspace, since: int = 0) -> dict[str, Any]:

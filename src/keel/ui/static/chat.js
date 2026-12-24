@@ -24,7 +24,11 @@ function wireJob(card, job) {
   const coach = card.querySelector("input[type=checkbox]"), box = card.querySelector("[data-review]"), start = card.querySelector("[data-start]");
   const stale = () => (box.innerHTML = "");
   area.oninput = flow.onchange = stale;
-  coach.onchange = () => { sessionStorage.setItem("keel-crew-coach", coach.checked ? "on" : "off"); stale(); };
+  coach.onchange = () => {
+    sessionStorage.setItem("keel-crew-coach", coach.checked ? "on" : "off");
+    document.querySelectorAll('input[id^="coach-"]').forEach((other) => (other.checked = coach.checked)); // one setting
+    stale();
+  };
   const remember = (id) => localStorage.setItem("keel-chat-started", JSON.stringify({ ...startedCards(), [key]: id }));
   start.onclick = guard(async () => {
     if (!area.value.trim()) return;

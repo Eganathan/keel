@@ -625,3 +625,30 @@ def test_a_new_job_needs_a_review_or_the_coach_off(
     assert off[0] == 200
     rows = (ws_of(root).root / "crew" / "coach.jsonl").read_text().splitlines()
     assert [json.loads(r)["kind"] for r in rows] == ["review", "sent", "sent"]
+
+
+def test_only_the_jobs_own_commits_are_marked_as_outside_its_files(
+    live: Client, root: Path
+) -> None:
+    app = root / "app"
+
+    def commit(name: str) -> str:
+        (app / name).write_text("x\n", encoding="utf-8")
+        run(app, "add", "-A")
+        run(app, "commit", "-qm", name)
+        return crew._git(app, "rev-parse", "HEAD")
+
+    live.post("/api/crew/guard", {"project": "app"})
+    base = commit("start.txt")
+    task = new(live, prompt="Goal: add a clock\nFiles: café.py")[1]["id"]
+    crew.remember(ws_of(root).root, task, base=base, status="")
+
+    def marked() -> list[str]:
+        return list(live.get(f"/api/crew/task?id={task}")[1]["outside"])
+
+    commit("before-it-moved.txt")
+    assert marked() == []  # the job has made no commit of its own
+    commit("café.py")
+    crew.remember(ws_of(root).root, task, last_commit=commit("strayed.py"))
+    commit("a-later-job.py")
+    assert marked() == ["before-it-moved.txt", "strayed.py"]
