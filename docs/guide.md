@@ -422,6 +422,34 @@ you say yes. Deleting such a job keeps the item.
 A reference that matches nothing, or is only half typed, is refused and nothing starts. Your words stay in the
 form, so you can correct it.
 
+### The coach reads your prompt first
+
+A vague job costs you a second round. When you press Send on the Crew page, the coach shows the job back to you
+before any agent starts. It looks for eight things. Keel knows some of them already and writes them in; the others
+only you know.
+
+| It looks for | Write it as | Keel fills it |
+|---|---|---|
+| Goal | `Goal:`, or a first line that is one short sentence | no |
+| Files that may change | `Files:` with paths or `any`, or a path named in your words | no |
+| How you will check it | `Done when:`, or the backlog item's acceptance | no |
+| The command that proves it | `Check:` | when the project has a known check |
+| Budget | `Budget: $2` | from your crew settings |
+| Project, date, what must not happen | | yes |
+
+A question changes nothing, so it is not asked for files, a check or what must not happen. When something is
+missing, a cheap model (haiku, or `models.coach` in `crew/config.json`) tightens your wording and leaves `?` where
+it does not know. You edit that text and press **Send to the crew**; a line still at `?` is not sent. Nothing is
+missing: no model is called. Untick **Coach** to send as you wrote it; it stays off in that tab until you tick it.
+
+Two lines change how the job runs. `Budget:` is that job's spending limit. After the job, its page lists changed
+files that `Files:` did not name. Keel never runs the command after `Check:`; it runs the project's own check.
+
+`keel ask` only says what is missing, and queues the job all the same. `keel crew prompts` shows by month how much
+your prompts left out, how much was redone (send-backs, follow-ups, `git revert`) and what a job cost. What you
+send is kept in `crew/coach.jsonl`, with secrets removed; your last five edits are shown to the coach, so it picks
+up your wording.
+
 ## Your memory in every briefing (Smriti)
 
 [Smriti](https://projects.eknath.dev/smriti/) keeps what every agent should know about you: preferences, goals,

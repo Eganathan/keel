@@ -260,3 +260,23 @@ The crew (`keel.crew`) is plain code that moves a tagged todo along; no model de
 - **Screenshots** (`keel shot`). A localhost page or a file in the current folder, taken with the installed Chrome, Chromium or Edge, with every other address sent to a proxy that does not exist. In a crew job they go to the job folder's `evidence/`, and the job's page shows them.
 - **The page** shows the conversation from `local/crew-log/` (each message and tool use, recorded as the agent works, known secrets scrubbed), and is where jobs are given, answered, approved and stopped. An agent starts only on a click or a command; no MCP tool gives, approves or stops.
 - **Compaction** (`keel compact`, a dry run without `--apply`): old finished items move unchanged to `archive/` with a monthly line per project in `history/`; `--restore` brings one back. People only.
+
+## The prompt coach and the main chat (coach as built, chat without its page)
+
+The need: most rework came from what a prompt left out, and every small question opened Claude Code.
+
+**Coach** (`keel.coach`). One rubric in code is used for the marks, the model's instructions and the report. Code marks each item said, filled by Keel or missing; the model is called only when something is missing, with no tools, in an empty folder, for 60 seconds at most. Code then takes out a check command or budget nobody named, keeps every `@tag` and leaves `?` on what is unknown. A new job from the page needs a review id (used once) or `off`. The review route runs outside the server's write lock, or the page would wait for the model.
+
+**Chat** (`keel.chat`, `keel.ui.chat_api`). One detached `claude -p` per message, resuming one session, in the folder that holds the projects. It loads none of the owner's settings (`--setting-sources ""`), so their allow rules cannot widen it; only reading tools exist (`--tools`); Keel's records come through `keel mcp --read-only`; pages open only on sites the owner typed. A change is a `JOB:` block in an answer, which the page will show as a card; only the owner's click may make a job of it.
+
+**Tried with real calls (Claude Code, December 2026), on fake files:**
+
+- The model can change when a session is resumed.
+- `total_cost_usd` of a resumed session is the total so far, so Keel subtracts what it already counted.
+- A `Read(**/.env*)` deny rule also hides the file from Grep and Glob, and refuses `cat`, `head` and `git diff --no-index` on it. `git log --output=` and redirecting into a file were refused.
+- From the parent folder `git -C <project> log` needs its own allow rule when no settings are loaded.
+- A rewrite by haiku took about 3 seconds and cost under $0.001.
+- haiku left out `END JOB`, and answered `Goal: ?` although the draft said the goal. So a block also ends at a blank line, and code puts back anything the owner said that a rewrite loses.
+- Changing model mid-conversation reads the whole conversation again at the new model's price: the first sonnet answer after a haiku one cost $0.08 against $0.005.
+- Not settled: whether `--max-budget-usd` in a resumed session counts what was spent before. The chat passes the crew's budget for each answer.
+
