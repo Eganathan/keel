@@ -387,7 +387,11 @@ def _add(args: argparse.Namespace, home: Path) -> int:
 def allow_permission_buttons(config: notify.Config) -> None:
     """Make sure Claude Code asks Keel about permission prompts, for a session with Unattended mode. The hook says
     nothing for other sessions while permission buttons are off."""
-    _install(replace(config, permissions=True))
+    if _install(replace(config, permissions=True)):
+        raise ValidationError(
+            f"{notify.claude_settings_path()} could not be changed, so permission prompts would not reach your phone: "
+            "fix that file first"
+        )
 
 
 def _install(config: notify.Config) -> int:

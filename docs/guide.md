@@ -174,6 +174,8 @@ A message about Claude's session limit means the job is waiting: it keeps its se
 
 For work that goes on while you are away. On the web page, open **Settings → Telegram** and switch it on for the sessions you want: a crew job, or a Claude Code session (listed after its first message or stop). Only that click turns it on.
 
+Switching it on for a Claude Code session updates Keel's hooks in Claude Code's settings (a backup is kept). Claude Code reads hooks when a session starts, so **the first time**, restart that session or open `/hooks` in it once: until then its permission prompts may stay in the terminal, or wait only 5 minutes.
+
 While it is on:
 
 - permission prompts of a chosen Claude Code session wait up to 4 hours for Allow or Deny, even when permission buttons are otherwise off, and nothing is ever allowed by itself;

@@ -20,6 +20,7 @@ from tests.unit.test_notify import fake  # noqa: F401
 
 from keel import crew, notify, unattended
 from keel.errors import ValidationError
+from keel.extensions_cli import allow_permission_buttons
 from keel.store import Workspace
 from keel.ui import unattended_api
 from keel.unattended import Reading
@@ -310,6 +311,17 @@ def test_readings_come_from_what_each_system_says(tmp_path: Path) -> None:
         (tmp_path / name).write_text(value + "\n")
     assert unattended.linux_reading(tmp_path) == Reading(True, False, 42)
     assert unattended.linux_reading(tmp_path / "empty") == Reading()
+
+
+def test_a_settings_file_keel_cannot_change_stops_the_turn_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text("not json")
+    monkeypatch.setenv("KEEL_CLAUDE_SETTINGS", str(settings))
+    with pytest.raises(ValidationError, match="phone"):
+        allow_permission_buttons(notify.Config(token_ref="env:X", chat_id="1"))
+    assert settings.read_text() == "not json"
 
 
 def test_the_page_lists_sessions_and_only_its_click_turns_one_on(
