@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tests.helpers import FakeTelegram, start_fake_telegram
 
-from keel import notify
+from keel import notify, unattended
 from keel.cli import main
 
 TOKEN = "123456:FAKE-TOKEN-FOR-TESTS"  # secret-scan: allow
@@ -68,6 +68,7 @@ def test_adding_telegram_checks_the_bot_finds_the_chat_sends_a_test_and_installs
         "Stop",
         "Notification",
         "StopFailure",
+        "SessionEnd",
         "UserPromptSubmit",
         "PostToolUse",
     }
@@ -259,6 +260,7 @@ def test_one_command_asks_for_the_token_waits_for_a_message_and_does_everything(
         "Stop",
         "Notification",
         "StopFailure",
+        "SessionEnd",
         "UserPromptSubmit",
         "PostToolUse",
     }
@@ -451,7 +453,8 @@ def test_permission_prompts_are_turned_on_and_off_with_one_setting(
     assert "PermissionRequest" not in json.loads(path.read_text())["hooks"]
     assert main(["extensions", "set", "telegram", "--permissions", "on"]) == 0
     hooks = json.loads(path.read_text())["hooks"]
-    assert hooks["PermissionRequest"][0]["hooks"][0]["timeout"] == notify.PERMISSION_SECONDS + 30
+    # long enough for a session with Unattended mode; the hook itself gives up after PERMISSION_SECONDS otherwise
+    assert hooks["PermissionRequest"][0]["hooks"][0]["timeout"] == unattended.LONG_WAIT + 30
     assert set(hooks) >= {"Stop", "Notification", "StopFailure", "PermissionRequest"}
     capsys.readouterr()
     main(["extensions", "status"])
