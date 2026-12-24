@@ -30,10 +30,8 @@ MODELS = ("haiku", "sonnet", "opus", "fable")  # a list, so other engines can jo
 KEPT = 20  # messages a new session is given when the old one cannot be resumed
 STARTING = 30  # seconds a turn may take to start before its silence means it died
 NO_SESSION = "No conversation found"
-JOB = re.compile(
-    r"^[ \t]*JOB:[ \t]*@?([\w.-]+)[ \t]+(\w+)[ \t]*\n(.*?)^[ \t]*END JOB[ \t]*$",
-    re.MULTILINE | re.DOTALL,
-)
+JOB = re.compile(r"^[ \t]*JOB:[ \t]*@?([\w.-]+)[ \t]+(\w+)[ \t]*$", re.MULTILINE)
+END = re.compile(r"^[ \t]*END JOB[ \t]*$", re.MULTILINE)
 KINDS = {"research": "research", "write": "write", "fix": "quick", "quick": "quick",
          "feature": "full", "full": "full", "ui": "ui"}  # fmt: skip
 _URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -52,7 +50,7 @@ the owner can start as a crew job:
 
 JOB: <project> <research|write|fix|feature|ui>
 Goal: <one sentence>
-Files: <paths, or any>
+Files: <paths inside that project's folder, or any>
 Done when: <what the owner will check>
 Check: <the command that proves it>
 END JOB"""
@@ -159,6 +157,8 @@ def command(ws: Workspace, text: str, session: str, model: str, sites: list[str]
     }
     hook = {"type": "command", "command": guard.CLAUDE_COMMAND, "timeout": 10}
     settings = {"hooks": {"PreToolUse": [{"matcher": guard.CLAUDE_MATCHER, "hooks": [hook]}]}}
+    if text.startswith("-"):  # the owner's words, never an option of the command
+        text = f" {text}"
     line = ["claude", "-p", text, "--output-format", "stream-json", "--verbose"]
     line += ["--model", model, "--permission-mode", "default", "--setting-sources", ""]
     line += ["--tools", ",".join(tools), "--allowedTools", ",".join(allowed)]
@@ -260,18 +260,30 @@ def turn(ws: Workspace, run: crew.Runner | None = None) -> None:
 
 
 def jobs(ws: Workspace, text: str) -> tuple[str, list[dict[str, Any]]]:
-    """An answer without its job blocks, and the blocks as cards. Reading them makes nothing."""
+    """An answer without its job blocks, and the blocks as cards. Reading them makes nothing. A block ends at
+    `END JOB`; where a model left that out, at the next blank line."""
     paths = project_paths(ws)
-    found = [
-        {
-            "project": project,
-            "flow": KINDS.get(kind.lower(), "auto"),
-            "prompt": body.replace("```", "").strip(),
-            "known": project in paths,
-        }
-        for project, kind, body in JOB.findall(text)
-    ]
-    return JOB.sub("", text).replace("```\n```", "").strip(), found
+    heads = list(JOB.finditer(text))
+    starts = [head.start() for head in heads] + [len(text)]
+    kept, found = [text[: starts[0]]], []
+    for head, next_start in zip(heads, starts[1:], strict=True):
+        rest = text[head.end() : next_start].lstrip("\n")
+        if closed := END.search(rest):
+            body, left = rest[: closed.start()], rest[closed.end() :]
+        else:
+            body, _, left = rest.partition("\n\n")
+        kept.append(left)
+        project = head[1]
+        found.append(
+            {
+                "project": project,
+                "flow": KINDS.get(head[2].lower(), "auto"),
+                "prompt": body.replace("```", "").strip(),
+                "known": project in paths,
+            }
+        )
+    said = "".join(kept).replace("```\n```", "")
+    return re.sub(r"\n{3,}", "\n\n", said).strip(), found
 
 
 def view(ws: Workspace, since: int = 0) -> dict[str, Any]:

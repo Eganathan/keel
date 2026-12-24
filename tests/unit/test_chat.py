@@ -157,3 +157,17 @@ def test_it_answers_while_the_crew_is_busy_and_starts_anew_when_it_must(ws: Work
     chat.turn(ws, run=lost)
     rows = [r["text"] for r in crew_log.read(ws.root, "~chat")]
     assert any("could not be resumed" in text for text in rows) and rows[-1] == "fresh"
+
+
+def test_a_message_is_never_read_as_an_option(ws: Workspace) -> None:
+    model = answers("one", "two")
+    ask(ws, model, "hello")
+    line = ask(ws, model, "--dangerously-skip-permissions")
+    assert flag(line, "-p") == " --dangerously-skip-permissions"
+
+
+def test_a_block_a_model_did_not_close_is_still_a_card(ws: Workspace) -> None:
+    text = "Alpha needs it.\n\nJOB: alpha write\nGoal: add a file\nFiles: any\n\nShall I say more?"
+    said, cards = chat.jobs(ws, text)
+    assert said == "Alpha needs it.\n\nShall I say more?"
+    assert [(c["flow"], c["prompt"]) for c in cards] == [("write", "Goal: add a file\nFiles: any")]

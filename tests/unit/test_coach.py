@@ -151,7 +151,7 @@ def test_a_review_is_used_once_and_edits_are_shown_to_the_coach(ws: Workspace) -
     got = coach.review(ws, "app", "add a clock", "full", run=model)
     sent = coach.take(ws, got["id"], "app", "Goal: put a clock in the header\nDone when: ?")
     assert sent == "Goal: put a clock in the header"  # a line left at ? says nothing
-    coach.sent(ws, got["id"], "app", "full", "add a clock", sent, "app-clock")
+    coach.sent(ws, got["id"], "app", "full", sent, "app-clock")
     with pytest.raises(ConflictError):
         coach.take(ws, got["id"], "app", "again")
     with pytest.raises(ValidationError):
@@ -189,7 +189,7 @@ def test_the_report_counts_gaps_and_rework_by_month(
     ws: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:
     task = crew_cli.add_task(ws, "app", "add a clock")
-    coach.sent(ws, "", "app", "full", "add a clock", "add a clock", task)
+    coach.sent(ws, "", "app", "full", "add a clock", task, ["files", "done", "check"])
     folder = crew.documents_path(ws.root, task)
     (folder / "turns.jsonl").write_text(json.dumps({"outcome": "back", "cost": 0.5}) + "\n")
     app = ws.root.parent / "app"
@@ -205,3 +205,16 @@ def test_the_report_counts_gaps_and_rework_by_month(
     assert (row["sendbacks"], row["followups"], row["reverts"], row["cost"]) == (1, 1, 1, 0.5)
     assert main(["crew", "prompts", "-w", str(ws.root.parent)]) == 0
     assert row["month"] in capsys.readouterr().out
+
+
+def test_a_lazy_job_from_the_backlog_is_not_counted_as_saying_nothing(ws: Workspace) -> None:
+    assert coach.gaps(ws, "app", "@backlog:tidy-clock", "full") == ["files", "check"]
+
+
+def test_what_the_owner_said_is_never_lost_in_the_rewrite(ws: Workspace) -> None:
+    model = rewrites("Goal: ?\nDone when: ?")
+    got = coach.review(ws, "app", "add a price list page\nFiles: src/clock.py", "full", run=model)
+    assert (
+        "Goal: add a price list page" in got["rewrite"] and "Files: src/clock.py" in got["rewrite"]
+    )
+    assert "goal" not in {i["name"] for i in got["items"] if i["state"] == "missing"}

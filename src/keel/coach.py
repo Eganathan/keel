@@ -24,6 +24,7 @@ from keel.store import Workspace
 SECONDS = 60
 MUST_NOT = "no pushes, no new branches"
 EXAMPLES = 5
+MODEL_WRITES = ("goal", "files", "done", "check")  # Keel writes the rest itself
 TREND = 10  # the last this many prompts are compared with as many before them
 FILES_CAP = 6000  # characters of the project's file list shown to the coach
 
@@ -290,6 +291,10 @@ def _finish(rewrite: str, draft: str, known: Facts, before: list[dict[str, Any]]
         if name == "project":
             continue
         line = fields(rewrite).get(name)
+        # what the owner said is never lost, whatever the model made of it (acceptance stays with its backlog item)
+        dropped = item["state"] == "said" and not _given(line or "")
+        if dropped and (name != "done" or name in fields(draft)):
+            rewrite = _set(rewrite, name, item["value"])
         if item["state"] == "filled" and not _given(line or ""):
             rewrite = _set(rewrite, name, None if item["value"] == "no limit" else item["value"])
     for item in score(rewrite, known):
@@ -299,6 +304,9 @@ def _finish(rewrite: str, draft: str, known: Facts, before: list[dict[str, Any]]
             rewrite = _set(rewrite, name, "?")
         elif item["state"] != "missing" and line is not None and not _given(line):
             rewrite = _set(rewrite, name, None)
+    said_again = goal(rewrite)
+    if said_again:  # a model that repeats the goal under the labels
+        rewrite = "\n".join(line for line in rewrite.splitlines() if line.strip() != said_again)
     for tag in dict.fromkeys(TAG.findall(draft)):
         if tag not in TAG.findall(rewrite):
             rewrite = f"{rewrite}\n{tag}"
@@ -306,14 +314,17 @@ def _finish(rewrite: str, draft: str, known: Facts, before: list[dict[str, Any]]
 
 
 def _asked(ws: Workspace, draft: str, known: Facts, gaps: list[str]) -> str:
-    labels = "\n".join(f"{r.title}: {r.means}" for r in RUBRIC if known.changes or not r.changes)
+    asked_for = [r for r in RUBRIC if r.name in MODEL_WRITES and (known.changes or not r.changes)]
+    labels = "\n".join(f"{r.title}: {r.means}" for r in asked_for)
     listed = crew._git(known.folder, "ls-files") if known.folder else ""
     parts = [
-        "You tighten a prompt before a coding agent gets it. Answer with the prompt rewritten as these labelled "
-        f"lines, then a line `Reasons:` and one short bullet for each change. Nothing else.\n{labels}",
-        "Keep the owner's meaning and words; be plain and short. Never invent: when the draft, the files, the "
-        "backlog item and the earlier edits do not tell you something, write `?` after its label. Name only files "
-        "from the list. Keep every @tag exactly as written. Do not do the task.",
+        "You tighten a prompt before a coding agent gets it. Answer with these labelled lines, then only the details "
+        "of the draft that fit no label (never the draft again), then a line `Reasons:` and at most four short bullets on what you "
+        f"changed. Nothing else.\n{labels}",
+        "Keep the owner's meaning and words; be plain and short, and lose no detail. What the draft asks to be done is "
+        "the goal, even when it is worded as an action. Never invent: when the draft, the files, the backlog item and the earlier edits do not tell you "
+        "something, write `?` after its label. Name only files from the list. Keep every @tag exactly as written. "
+        "Do not do the task.",
         f"Project: {known.project}\nMissing from the draft: {', '.join(TITLES[g] for g in gaps)}",
         f"Files of the project:\n{listed[:FILES_CAP]}",
     ]
@@ -440,12 +451,22 @@ def take(ws: Workspace, number: str, project: str, text: str) -> str:
     return kept
 
 
+def gaps(ws: Workspace, project: str, text: str, flow: str) -> list[str]:
+    """What a prompt leaves out. Read it before the job is made: a backlog item it names is then a job itself."""
+    return missing(score(text, facts(ws, project, text, flow)))
+
+
 def sent(
-    ws: Workspace, number: str, project: str, flow: str, draft: str, text: str, task: str
+    ws: Workspace,
+    number: str,
+    project: str,
+    flow: str,
+    text: str,
+    task: str,
+    left_out: list[str] | None = None,
 ) -> None:
-    """Keep what became a job. `number` is empty when the coach was off; then `draft` is what was sent."""
+    """Keep what became a job. With the coach off `number` is empty and `left_out` is what `gaps` said."""
     found = next((r for r in _rows(ws.root, "review") if r.get("id") == number), None)
-    gaps = found["missing"] if found else missing(score(draft, facts(ws, project, "", flow)))
     _keep(
         ws.root,
         {
@@ -455,7 +476,7 @@ def sent(
             "project": project,
             "flow": flow,
             "sent": Scrubber(ws).text(text),
-            "draft_missing": gaps,
+            "draft_missing": found["missing"] if found else left_out or [],
         },
     )
 

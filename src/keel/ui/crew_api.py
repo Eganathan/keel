@@ -497,8 +497,10 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if flow not in crew.FLOWS:
         raise ValidationError("flow is auto, research, quick, full, ui or empty")
     check_project(ws, project)
-    number = str(body.get("review") or "")
-    if number != "off":  # a new job is reviewed first, unless the owner switched the coach off
+    number, left_out = str(body.get("review") or ""), None
+    if number == "off":
+        number, left_out = "", coach.gaps(ws, project, job, flow)
+    else:  # a new job is reviewed first, unless the owner switched the coach off
         job = coach.take(ws, number, project, job)
     reopen = body.get("reopen") is True
     try:
@@ -506,7 +508,7 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     except backlog.Finished as asked:
         return {"confirm": str(asked)}  # nothing was written; the page asks, then sends again
     theirs = str(ws.get_item(crew.TODOS, task).fields.get("project") or project)
-    coach.sent(ws, "" if number == "off" else number, theirs, flow, job, job, task)
+    coach.sent(ws, number, theirs, flow, job, task, left_out)
     _audit(ws, "crew_new", task)
     return {"id": task, **crew.start(ws, ws.get_item(crew.TODOS, task))}
 

@@ -308,7 +308,7 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     if args.command == "ask":
         project, job = args.project.removeprefix("@"), " ".join(args.job)
         # no model in a terminal: say what the prompt leaves out, and queue it all the same
-        items = coach.score(job, coach.facts(ws, project, job, args.flow or ""))
+        left_out = coach.gaps(ws, project, job, args.flow or "")
         try:
             task = add_task(ws, args.project, job, args.flow or "")
         except backlog.Finished as refused:
@@ -317,9 +317,9 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
                 f"{code} is {was}. Move it back first (keel move todos {code} "
                 f"{backlog.reopened(was)}), then ask again"
             ) from None
-        coach.sent(ws, "", project, args.flow or "", job, job, task)
-        if gaps := coach.missing(items):
-            print(f"Not in your prompt: {', '.join(coach.TITLES[g] for g in gaps)}.")
+        coach.sent(ws, "", project, args.flow or "", job, task, left_out)
+        if left_out:
+            print(f"Not in your prompt: {', '.join(coach.TITLES[g] for g in left_out)}.")
         print(f"{task}: queued for the crew.")
         if not args.run:
             print("Start it with `keel crew run`.")
