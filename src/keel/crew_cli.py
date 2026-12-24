@@ -228,6 +228,12 @@ def _write_request(ws: Workspace, task: str, text: str) -> None:
     (folder / "request.md").write_text(text, encoding="utf-8")
 
 
+def _keep_terms(ws: Workspace, task: str, job: str) -> None:
+    """The job's own `Files:` and `Budget:`, kept only when its words set them."""
+    if terms := {name: v for name, v in coach.terms(job).items() if v not in (None, [])}:
+        crew.remember(ws.root, task, **terms)
+
+
 def _from_backlog(ws: Workspace, chosen: str, job: str, items: list[Item], flow: str) -> str:
     """The first item named becomes the job, so no second todo is made; its id."""
     item = items[0]
@@ -244,7 +250,7 @@ def _from_backlog(ws: Workspace, chosen: str, job: str, items: list[Item], flow:
     crew.forget(ws.root, item.id)  # an earlier job's progress: this one starts at its first step
     if flow:
         crew.remember(ws.root, item.id, flow=flow)
-    crew.remember(ws.root, item.id, **coach.terms(job))
+    _keep_terms(ws, item.id, job)
     _write_request(ws, item.id, text)
     crew_log.add(ws.root, item.id, "you", text)
     _set_tag(ws, item.id, True)  # last: nothing runs it before it has its request
@@ -281,7 +287,7 @@ def add_task(
     )
     if flow:
         crew.remember(ws.root, task, flow=flow)
-    crew.remember(ws.root, task, **coach.terms(job))
+    _keep_terms(ws, task, job)
     _write_request(ws, task, Scrubber(ws).text(job) + "\n")  # the owner's exact words
     crew_log.add(ws.root, task, "you", job)
     return task
