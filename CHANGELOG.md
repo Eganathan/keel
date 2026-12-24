@@ -13,6 +13,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - Crew messages on Telegram have buttons: Read it, Approve, Send back, Another round, Accept as is, Use your recommendation and Stop job. `/status` shows the mode and stops running jobs.
 - Fixed: a runner never read a phone reply to a document waiting for approval, and an old reply could answer a later question.
 - A used-up Claude session limit is no longer counted as a failure: the job keeps its session and carries on after the reset.
+- Fixed: pressing Esc just as a Telegram wait began could leave the session shown as waiting.
 
 ## [0.1.0a9] - 2026-12-23
 

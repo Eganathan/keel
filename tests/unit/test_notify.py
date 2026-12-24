@@ -416,6 +416,24 @@ def test_an_interrupt_while_waiting_leaves_nothing_behind(
     assert notify.waiting_projects(home) == []
 
 
+def test_an_interrupt_while_the_wait_is_starting_leaves_nothing_behind(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Esc can arrive as soon as the session shows as waiting, while the Mac is still being held awake."""
+    cfg = notify.load_config(home)
+    assert cfg is not None
+
+    def interrupted(_seconds: float) -> None:
+        assert notify.waiting_projects(home) == ["hub"]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(notify, "awake_seconds", lambda _config: 60)
+    monkeypatch.setattr(notify, "hold_awake", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        notify.wait_for_reply(cfg, home, "hub", 5, tick=0.01)
+    assert notify.waiting_projects(home) == []
+
+
 def test_the_hook_is_given_a_budget_that_ends_before_claude_code_would_kill_it() -> None:
     cfg = notify.Config(token_ref="env:X", chat_id="1", listen_minutes=30)
     claude_timeout = 30 * 60 + 60

@@ -1210,11 +1210,12 @@ def wait_for_reply(
     held awake for a bounded time (a sleeping Mac hears nothing), and a long gap between checks is reported as sleep."""
     api = api or open_api(config, home)
     deadline = time.time() + minutes * 60
-    register_waiting(home, key, minutes)
-    awake = hold_awake(awake_seconds(config)) if awake_seconds(config) > 0 else None
-    awake_until = time.time() + awake_seconds(config)
-    last_check = time.time()
-    try:
+    awake: _Awake | None = None
+    try:  # from the moment it shows as waiting: Esc can arrive while the Mac is still being held awake
+        register_waiting(home, key, minutes)
+        awake = hold_awake(awake_seconds(config)) if awake_seconds(config) > 0 else None
+        awake_until = time.time() + awake_seconds(config)
+        last_check = time.time()
         while True:
             now = time.time()
             if (
