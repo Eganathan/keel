@@ -16,7 +16,7 @@ All of them must pass before a change is done. The full test run takes about 11 
 
 To see a web page change: a throwaway script that builds a temporary workspace, serves it with `keel.ui.server.build_server` and runs `keel shot` on the `?t=<token>#/…` address. `docs/guide.md` has a generated copy on the site: `uv run python site/scripts/docs.py`. Headless Chrome is never narrower than 500px: shoot the narrow view at `--width 500`.
 
-The prompt coach is `coach.py` (rubric, review, report) and the main chat `chat.py`; tests fake their `claude -p`. What was tried with real calls is in `docs/design.md`.
+Page parts are in `ui/static/components.js`; the conversation parts there move to the design system later. The prompt coach is `coach.py` (rubric, review, report) and the main chat `chat.py` (page `ui/static/chat.js`); tests fake their `claude -p`. What was tried with real calls is in `docs/design.md`.
 
 Unattended mode is `unattended.py` (sessions, watcher) and `crew_phone.py` (crew buttons); tests fake its battery and lid. No power setting is changed until the owner has run `docs/lid-test.md`.
 

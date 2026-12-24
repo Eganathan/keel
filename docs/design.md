@@ -261,13 +261,15 @@ The crew (`keel.crew`) is plain code that moves a tagged todo along; no model de
 - **The page** shows the conversation from `local/crew-log/` (each message and tool use, recorded as the agent works, known secrets scrubbed), and is where jobs are given, answered, approved and stopped. An agent starts only on a click or a command; no MCP tool gives, approves or stops.
 - **Compaction** (`keel compact`, a dry run without `--apply`): old finished items move unchanged to `archive/` with a monthly line per project in `history/`; `--restore` brings one back. People only.
 
-## The prompt coach and the main chat (coach as built, chat without its page)
+## The prompt coach and the main chat (as built)
 
 The need: most rework came from what a prompt left out, and every small question opened Claude Code.
 
 **Coach** (`keel.coach`). One rubric in code is used for the marks, the model's instructions and the report. Code marks each item said, filled by Keel or missing; the model is called only when something is missing, with no tools, in an empty folder, for 60 seconds at most. Code then takes out a check command or budget nobody named, keeps every `@tag` and leaves `?` on what is unknown. A new job from the page needs a review id (used once) or `off`. The review route runs outside the server's write lock, or the page would wait for the model.
 
-**Chat** (`keel.chat`, `keel.ui.chat_api`). One detached `claude -p` per message, resuming one session, in the folder that holds the projects. It loads none of the owner's settings (`--setting-sources ""`), so their allow rules cannot widen it; only reading tools exist (`--tools`); `Read`, `Glob` and `Grep` get no allow rule, so they work in the projects' folders and are refused outside them (tried); Keel's records come through `keel mcp --read-only`; pages open only on sites the owner typed. A change is a `JOB:` block in an answer, which the page will show as a card; only the owner's click may make a job of it.
+**Chat** (`keel.chat`, `keel.ui.chat_api`). One detached `claude -p` per message, resuming one session, in the folder that holds the projects. It loads none of the owner's settings (`--setting-sources ""`), so their allow rules cannot widen it; only reading tools exist (`--tools`); `Read`, `Glob` and `Grep` get no allow rule, so they work in the projects' folders and are refused outside them (tried); Keel's records come through `keel mcp --read-only`; pages open only on sites the owner typed. A change is a `JOB:` block in an answer, which the page shows as a card; only the owner's click makes a job of it, through the same review and route as the Crew page.
+
+**Conversation component** (`UI.thread`, `UI.message`, `UI.composer` in `components.js`), used by the Chat page and, for its messages, the crew job page. The design system has none yet, so the owner chose (December 2026) to build it in Keel and move it there once Keel has enough components of its own.
 
 **Tried with real calls (Claude Code, December 2026), on fake files:**
 

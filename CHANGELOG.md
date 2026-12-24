@@ -5,7 +5,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 ## Unreleased
 
 - **Prompt coach:** the Crew page shows a new job back to you before it is sent, with what is missing (goal, files, done when, check and more) and, when something is, a rewrite by a cheap model for you to edit. Untick Coach to skip it. A `Budget:` line is that job's limit, files changed outside `Files:` are listed on the job page, and `keel crew prompts` reports gaps, rework and cost by month.
-- **Main chat (not usable yet):** the server side of one read-only conversation over all projects is built; its page waits for a conversation component in the design system.
+- **Chat:** one conversation about all your projects, on a new Chat page. It reads your projects and Keel's records and searches the web, but changes nothing: a change it proposes is a card, and only Start crew makes a job of it. Pick haiku, sonnet, opus or fable for each message.
 - **Restart:** a job whose agent stopped unexpectedly, or that failed too often, is listed under Needs you with a Restart button. In the timeline the marker pulses in place of the word "working".
 - **Working jobs stand out:** they are first in the crew list, as pulsing cards with who is working, for how long and the last step. A waiting job says which job it starts after, and has no Start button until then.
 - **The crew page pulses only for work that is really running:** the job's status, its current role, the open turn and the sidebar count. While Keel runs the project's check, the page says "Checking the work" with the command and the time.

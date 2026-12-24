@@ -24,7 +24,7 @@ The web page (`keel ui`) runs on your machine and shows the same data your agent
 
 ## The idea: a small harness around your agent
 
-A *harness* is everything around a model that turns it into a dependable worker: what it remembers, which tools it may use, which rules it follows, what it must ask you first, and how its work is recorded. Keel is a small, open harness for project work. It is not an agent: apart from the crew you start and the prompt coach before it, both through your own Claude, it calls no model. It is the place the agent reads from, writes to and is held to, and the same place you look at yourself.
+A *harness* is everything around a model that turns it into a dependable worker: what it remembers, which tools it may use, which rules it follows, what it must ask you first, and how its work is recorded. Keel is a small, open harness for project work. It is not an agent: apart from the crew and the chat you start, and the prompt coach, both through your own Claude, it calls no model. It is the place the agent reads from, writes to and is held to, and the same place you look at yourself.
 
 ```
  You ── web page / terminal ──┐

@@ -384,6 +384,22 @@ keel doctor --undo     # put back what the last --fix changed
 
 `--fix` does two things only: it moves leftover `.tmp-` files from an interrupted write into `.keel/local/repair-backup/` (never deletes them), and adds `local/` to `.keel/.gitignore` if it is missing. It never touches an item, collection or workflow, and `--undo` reverses it. Anything else the doctor finds, it reports and leaves to you.
 
+## Ask about any project: the chat
+
+The **Chat** page of `keel ui` is one conversation about all your projects, for a quick question, a debate or some
+research. It stays when you reload the page or restart `keel ui`.
+
+- It reads the folder that holds your projects and Keel's records, and searches the web. It opens a web page only on
+  a site whose address you typed in the chat.
+- It changes nothing and never reads `.env` files. When something should change, it shows a card with the project
+  and a prompt you can edit. **Start crew** on the card is the only thing that makes a job, through the same coach as
+  the Crew page.
+- **Model** applies from your next message, and each answer says which one wrote it. Changing model in a long
+  conversation costs more for that first answer.
+- **Stop** ends an answer. If your Claude limit is used up, it says when to try again.
+
+Your budget in the crew settings applies to each answer, and the total so far is at the top of the page.
+
 ## Hand a job to a project's agent
 
 `keel ask @project what to do` adds a todo for that project and queues it for the crew: headless Claude Code agents
