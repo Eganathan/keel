@@ -16,13 +16,16 @@ LONG = 20_000  # of one message
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")  # a task id is used as a file name
 
 
+CHAT = "~chat"  # the main chat's log: a name no todo can have
+
+
 def path(root: Path, task: str) -> Path:
-    if not _ID.match(task):
+    if task != CHAT and not _ID.match(task):
         raise ValidationError(f"{task!r} is not a task id")
     return root / "local" / "crew-log" / f"{task}.jsonl"
 
 
-def add(root: Path, task: str, who: str, text: str) -> None:
+def add(root: Path, task: str, who: str, text: str, **also: str) -> None:
     text = text.strip()
     if not text:
         return
@@ -30,7 +33,7 @@ def add(root: Path, task: str, who: str, text: str) -> None:
     row = {"at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "who": who}
     file.parent.mkdir(parents=True, exist_ok=True)
     with file.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({**row, "text": text[:LONG]}, ensure_ascii=False) + "\n")
+        handle.write(json.dumps({**row, "text": text[:LONG], **also}, ensure_ascii=False) + "\n")
 
 
 def read(root: Path, task: str, since: int = 0) -> list[dict[str, str]]:

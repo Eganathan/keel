@@ -23,6 +23,8 @@ MODELS = {
     "qa": "sonnet",
     "designer": "sonnet",
     "closer": "haiku",
+    "coach": "haiku",  # not roles: the prompt coach and the main chat
+    "chat": "sonnet",
 }
 ENGINES = ("claude",)  # others come later; a model is named `sonnet` or `claude:sonnet`
 _KIND = re.compile(r"(?im)^[\s*_#-]*KIND\s*:[\s*_]*(answer|research|write|fix|feature|ui)\b")

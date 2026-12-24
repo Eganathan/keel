@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from keel import crew, crew_log
+from keel import chat, crew, crew_log
 from keel.cli import main
-from keel.errors import ConflictError, ValidationError
+from keel.errors import ConflictError, KeelError, ValidationError
 from keel.presets import install_tracker
 from keel.store import Workspace
 
@@ -27,12 +27,7 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
         (project / name).mkdir()
         assert main(["add", "projects", name, "--title", name, "-w", str(project),
                      "--description", "x", "--path", name]) == 0  # fmt: skip
-    try:
-        from keel import chat
-
-        monkeypatch.setattr(chat, "_spawn", lambda root: 0)  # the turn is run by the test
-    except ImportError:
-        pass
+    monkeypatch.setattr(chat, "_spawn", lambda ws: 0)  # the turn is run by the test
     return Workspace.open(project / ".keel")
 
 
@@ -67,17 +62,12 @@ def flag(line: list[str], name: str) -> str:
 
 
 def ask(ws: Workspace, model: Any, text: str, name: str = "sonnet") -> list[str]:
-    from keel import chat
-
     chat.send(ws, text, name)
     chat.turn(ws, run=model)
     return list(model.calls[-1][1])
 
 
-@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
 def test_one_conversation_that_resumes_and_names_its_model(ws: Workspace) -> None:
-    from keel import chat
-
     model = answers("alpha is fine", "beta too")
     first = ask(ws, model, "how is alpha?", "haiku")
     second = ask(ws, model, "and beta?", "opus")
@@ -96,7 +86,6 @@ def test_one_conversation_that_resumes_and_names_its_model(ws: Workspace) -> Non
         chat.send(ws, "x", "gpt")
 
 
-@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
 def test_it_reads_every_project_and_can_change_nothing(ws: Workspace) -> None:
     model = answers("ok")
     line = ask(ws, model, "what is in each project?")
@@ -115,7 +104,6 @@ def test_it_reads_every_project_and_can_change_nothing(ws: Workspace) -> None:
     assert flag(line, "--setting-sources") == ""  # the owner's own allow rules cannot widen this
 
 
-@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
 def test_pages_open_only_on_sites_the_owner_typed(ws: Workspace) -> None:
     model = answers("see https://evil.example.net/x", "ok")
     ask(ws, model, "read https://docs.example.com/guide and example.org please")
@@ -126,10 +114,7 @@ def test_pages_open_only_on_sites_the_owner_typed(ws: Workspace) -> None:
     assert "WebFetch" in flag(line, "--tools")
 
 
-@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
 def test_a_change_is_only_a_card(ws: Workspace) -> None:
-    from keel import chat
-
     model = answers(
         "I would do this.\n\nJOB: alpha fix\nGoal: add a clock\nFiles: any\nEND JOB\n\n"
         "JOB: gone feature\nGoal: x\nEND JOB"
@@ -145,10 +130,7 @@ def test_a_change_is_only_a_card(ws: Workspace) -> None:
     assert not ws.list_items(crew.TODOS)  # nothing is made until the owner starts it
 
 
-@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
 def test_a_limit_says_when_and_an_answer_can_be_stopped(ws: Workspace) -> None:
-    from keel import chat
-
     model = answers("Claude AI usage limit reached|9999999999")
     ask(ws, model, "hello")
     seen = chat.view(ws)
@@ -161,17 +143,14 @@ def test_a_limit_says_when_and_an_answer_can_be_stopped(ws: Workspace) -> None:
     assert not chat.stop(ws)
 
 
-@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
 def test_it_answers_while_the_crew_is_busy_and_starts_anew_when_it_must(ws: Workspace) -> None:
-    from keel import chat
-
     model = answers("one")
     with crew.project_lock(ws.root, "alpha"):
         ask(ws, model, "first question")
 
     def lost(line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
         if "--resume" in line:
-            raise crew.KeelError("the agent printed nothing: No conversation found with session ID")
+            raise KeelError("the agent printed nothing: No conversation found with session ID")
         return str(answers("fresh")(line, folder, seconds, on_line))
 
     chat.send(ws, "second question", "sonnet")

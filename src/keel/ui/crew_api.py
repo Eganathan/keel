@@ -14,6 +14,7 @@ from typing import Any
 
 from keel import (
     backlog,
+    coach,
     crew,
     crew_cli,
     crew_log,
@@ -433,6 +434,16 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
         )
     past = crew.history(ws.root, item.id)
     entry = state_now.get(item.id, {})
+    outside: list[str] = []
+    if (
+        base
+        and entry.get("allowed")
+        and row["status"] != "running"
+        and project in project_paths(ws)
+    ):
+        folder = project_dir(ws) / project_paths(ws)[project]
+        names = run_git(folder, "diff", "--name-only", f"{base}..HEAD") or ""
+        outside = coach.outside(names.splitlines(), entry["allowed"])
     for said in log:
         if said.get("who") not in {"you", "tool"}:  # agents write Markdown
             said["html"] = to_html(str(said.get("text", "")))
@@ -444,6 +455,7 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     writers[crew.FOLLOW_UP_DOCUMENT] = writers.get("brief.md", "")
     return {
         "result": result,
+        "outside": outside,
         # deleting such a job leaves the item, and the page says so
         "from_backlog": item.id in backlog.codes(crew.request(ws.root, item.id)),
         "turns": crew.turns(ws.root, item.id),
@@ -469,6 +481,15 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     }
 
 
+def api_review(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """The coach's look at a prompt before it becomes a job. It starts nothing."""
+    ws = state.workspace()
+    flow = str(body.get("flow") or "")
+    if flow not in crew.FLOWS:
+        raise ValidationError("flow is auto, research, quick, full, ui or empty")
+    return coach.review(ws, _text(body, "project"), _text(body, "prompt"), flow)
+
+
 def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project, job = _text(body, "project"), _text(body, "prompt")
@@ -476,11 +497,16 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if flow not in crew.FLOWS:
         raise ValidationError("flow is auto, research, quick, full, ui or empty")
     check_project(ws, project)
+    number = str(body.get("review") or "")
+    if number != "off":  # a new job is reviewed first, unless the owner switched the coach off
+        job = coach.take(ws, number, project, job)
     reopen = body.get("reopen") is True
     try:
         task = crew_cli.add_task(ws, project, job, flow, client="ui", reopen=reopen)
     except backlog.Finished as asked:
         return {"confirm": str(asked)}  # nothing was written; the page asks, then sends again
+    theirs = str(ws.get_item(crew.TODOS, task).fields.get("project") or project)
+    coach.sent(ws, "" if number == "off" else number, theirs, flow, job, job, task)
     _audit(ws, "crew_new", task)
     return {"id": task, **crew.start(ws, ws.get_item(crew.TODOS, task))}
 
@@ -758,6 +784,8 @@ def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"lines": lines}
 
 
+UNLOCKED = frozenset({"/api/crew/review"})  # it waits for a model: the page must not wait with it
+
 GET = {
     "/api/crew": api_crew,
     "/api/crew/task": api_task,
@@ -768,6 +796,7 @@ GET = {
     "/api/crew/ship": api_ship_plan,
 }
 POST = {
+    "/api/crew/review": api_review,
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
     "/api/crew/approve": api_approve,

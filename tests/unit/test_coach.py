@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 
-from keel import crew, skills
+from keel import coach, crew, crew_cli, skills
 from keel.cli import main
 from keel.errors import ConflictError, ValidationError
 from keel.presets import install_tracker
@@ -64,8 +64,6 @@ BAD = [
 
 
 def marked(ws: Workspace, text: str, flow: str = "full") -> dict[str, dict[str, Any]]:
-    from keel import coach
-
     return {i["name"]: i for i in coach.score(text, coach.facts(ws, "app", text, flow))}
 
 
@@ -86,19 +84,16 @@ def rewrites(text: str) -> Any:
     return model
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_good_prompts_have_no_gaps(ws: Workspace) -> None:
     for text in GOOD:
         assert missing(marked(ws, text)) == set(), text
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_bad_prompts_name_their_gaps(ws: Workspace) -> None:
     for text, gaps in BAD:
         assert missing(marked(ws, text)) == gaps, text
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_each_item_says_who_gave_it(ws: Workspace) -> None:
     items = marked(ws, "Add a clock to the header")
     assert items["goal"]["state"] == "said"
@@ -115,16 +110,12 @@ def test_each_item_says_who_gave_it(ws: Workspace) -> None:
     }
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_a_path_that_is_not_in_the_project_is_marked(ws: Workspace) -> None:
     files = marked(ws, "Goal: add a clock\nFiles: src/clock.py, src/nope.py")["files"]
     assert files["state"] == "said" and files["unknown"] == ["src/nope.py"]
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_the_rewrite_keeps_tags_and_never_invents(ws: Workspace) -> None:
-    from keel import coach
-
     skills.write(ws.root, "tidy", "be tidy", "skill")
     model = rewrites(
         "Goal: add a clock\nFiles: src/clock.py\nCheck: rm -rf /\nBudget: $99\n"
@@ -140,19 +131,13 @@ def test_the_rewrite_keeps_tags_and_never_invents(ws: Workspace) -> None:
     assert "src/clock.py" in line[line.index("-p") + 1]  # it is given the project's files
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_a_complete_prompt_costs_no_model_call(ws: Workspace) -> None:
-    from keel import coach
-
     model = rewrites("never")
     got = coach.review(ws, "app", GOOD[0], "full", run=model)
     assert not model.asked and got["rewrite"].startswith(GOOD[0]) and "Must not:" in got["rewrite"]
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_a_coach_that_fails_leaves_the_draft_and_the_score(ws: Workspace) -> None:
-    from keel import coach
-
     def slow(line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
         raise subprocess.TimeoutExpired("claude", seconds)
 
@@ -161,10 +146,7 @@ def test_a_coach_that_fails_leaves_the_draft_and_the_score(ws: Workspace) -> Non
     assert any(i["state"] == "missing" for i in got["items"])
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_a_review_is_used_once_and_edits_are_shown_to_the_coach(ws: Workspace) -> None:
-    from keel import coach
-
     model = rewrites("Goal: add a clock")
     got = coach.review(ws, "app", "add a clock", "full", run=model)
     sent = coach.take(ws, got["id"], "app", "Goal: put a clock in the header\nDone when: ?")
@@ -178,10 +160,7 @@ def test_a_review_is_used_once_and_edits_are_shown_to_the_coach(ws: Workspace) -
     assert "put a clock in the header" in model.asked[-1][model.asked[-1].index("-p") + 1]
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_terms_and_files_outside_them() -> None:
-    from keel import coach
-
     terms = coach.terms("Goal: x\nFiles: src/, docs/*.md, a.py\nBudget: $2.50")
     assert terms == {"allowed": ["src/", "docs/*.md", "a.py"], "budget": 2.5}
     changed = ["src/x/y.py", "docs/a.md", "a.py", "b.py"]
@@ -190,10 +169,7 @@ def test_terms_and_files_outside_them() -> None:
     assert coach.terms("add a clock") == {"allowed": [], "budget": None}
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_a_job_is_titled_by_its_goal_and_has_its_own_budget(ws: Workspace) -> None:
-    from keel import crew_cli
-
     job = "Goal: add a clock\nFiles: src/clock.py\nBudget: $3"
     task = crew_cli.add_task(ws, "app", job)
     assert task == "app-add-a-clock" and ws.get_item(crew.TODOS, task).title == "add a clock"
@@ -201,7 +177,6 @@ def test_a_job_is_titled_by_its_goal_and_has_its_own_budget(ws: Workspace) -> No
     assert entry["budget"] == 3 and entry["allowed"] == ["src/clock.py"]
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_ask_prints_the_gaps_and_still_queues(
     ws: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -210,12 +185,9 @@ def test_ask_prints_the_gaps_and_still_queues(
     assert "Not in your prompt: Files, Done when" in out and "queued" in out
 
 
-@pytest.mark.xfail(strict=True, reason="the coach is not written yet")
 def test_the_report_counts_gaps_and_rework_by_month(
     ws: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from keel import coach, crew_cli
-
     task = crew_cli.add_task(ws, "app", "add a clock")
     coach.sent(ws, "", "app", "full", "add a clock", "add a clock", task)
     folder = crew.documents_path(ws.root, task)

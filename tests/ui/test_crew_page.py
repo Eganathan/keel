@@ -602,7 +602,6 @@ def test_a_job_that_died_or_kept_failing_can_be_restarted(
     assert after["status"] == "retry" and after["failures"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="the server does not ask for a review yet")
 def test_a_new_job_needs_a_review_or_the_coach_off(
     live: Client, root: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

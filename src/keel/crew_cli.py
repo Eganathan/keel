@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import backlog, crew, crew_log, crew_phone, notify, roles, skills, team
+from keel import backlog, chat, coach, crew, crew_log, crew_phone, notify, roles, skills, team
 from keel.errors import KeelError
 from keel.model import Item
 from keel.projectkey import user_dir
@@ -69,6 +69,12 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     )
     run.add_argument("--project", dest="project_only", help="work only this project's tasks")
     sub.add_parser("status", parents=parents, help="what is queued, held or waiting for you")
+    sub.add_parser(
+        "prompts",
+        parents=parents,
+        help="by month: what your prompts left out, how much was redone and what a job cost",
+    )
+    sub.add_parser("chat-turn", parents=parents)  # started by the web page: one answer of the chat
     reply = sub.add_parser("answer", parents=parents, help="answer a waiting task")
     reply.add_argument("id")
     reply.add_argument("text", nargs="+")
@@ -144,6 +150,19 @@ def _status(workspace: Workspace, cfg: crew.Config) -> int:
         print("done, for you to check: " + ", ".join(done))
     if not chosen and not held and not done:
         print("The queue is empty: `keel crew add <todo>`.")
+    return 0
+
+
+def _prompts(workspace: Workspace) -> int:
+    rows = coach.report(workspace)
+    if not rows:
+        print("Nothing sent yet.")
+    for row in rows:
+        print(
+            f"{row['month']}  {row['prompts']} prompt(s), {row['missing']:g} missing each; {row['jobs']} job(s): "
+            f"{row['sendbacks']:g} send-backs, {row['followups']:g} follow-ups, {row['reverts']:g} reverts, "
+            f"${row['cost']:.2f} each"
+        )
     return 0
 
 
@@ -225,6 +244,7 @@ def _from_backlog(ws: Workspace, chosen: str, job: str, items: list[Item], flow:
     crew.forget(ws.root, item.id)  # an earlier job's progress: this one starts at its first step
     if flow:
         crew.remember(ws.root, item.id, flow=flow)
+    crew.remember(ws.root, item.id, **coach.terms(job))
     _write_request(ws, item.id, text)
     crew_log.add(ws.root, item.id, "you", text)
     _set_tag(ws, item.id, True)  # last: nothing runs it before it has its request
@@ -240,13 +260,14 @@ def add_task(
     if items := backlog.resolve(ws, job, reopen):
         return _from_backlog(ws, project, job, items, flow)
     check_project(ws, project)
-    words = re.sub(r"[^a-z0-9]+", "-", job.lower()).strip("-")[:40].rstrip("-") or "job"
+    named = coach.goal(job) or job
+    words = re.sub(r"[^a-z0-9]+", "-", named.lower()).strip("-")[:40].rstrip("-") or "job"
     task = f"{project}-{words}"
     taken = {item.id for item in ws.list_items(crew.TODOS)}
     number = 2
     while task in taken:
         task, number = f"{project}-{words}-{number}", number + 1
-    title = job if len(job) <= 80 else job[:79] + "…"
+    title = named if len(named) <= 80 else named[:79] + "…"
     Toolbox(ws, client=client).call(
         "add_item",
         {
@@ -260,6 +281,7 @@ def add_task(
     )
     if flow:
         crew.remember(ws.root, task, flow=flow)
+    crew.remember(ws.root, task, **coach.terms(job))
     _write_request(ws, task, Scrubber(ws).text(job) + "\n")  # the owner's exact words
     crew_log.add(ws.root, task, "you", job)
     return task
@@ -284,14 +306,20 @@ def _worth_staying(ws: Workspace, args: argparse.Namespace) -> bool:
 def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     ws = workspace()
     if args.command == "ask":
+        project, job = args.project.removeprefix("@"), " ".join(args.job)
+        # no model in a terminal: say what the prompt leaves out, and queue it all the same
+        items = coach.score(job, coach.facts(ws, project, job, args.flow or ""))
         try:
-            task = add_task(ws, args.project, " ".join(args.job), args.flow or "")
+            task = add_task(ws, args.project, job, args.flow or "")
         except backlog.Finished as refused:
             code, was = refused.item.id, refused.item.state
             raise KeelError(
                 f"{code} is {was}. Move it back first (keel move todos {code} "
                 f"{backlog.reopened(was)}), then ask again"
             ) from None
+        coach.sent(ws, "", project, args.flow or "", job, job, task)
+        if gaps := coach.missing(items):
+            print(f"Not in your prompt: {', '.join(coach.TITLES[g] for g in gaps)}.")
         print(f"{task}: queued for the crew.")
         if not args.run:
             print("Start it with `keel crew run`.")
@@ -310,6 +338,11 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
         return _skills(ws, cfg, args.act, args.args)
     if which == "status":
         return _status(ws, cfg)
+    if which == "prompts":
+        return _prompts(ws)
+    if which == "chat-turn":
+        chat.turn(ws)
+        return 0
     if which == "approve":
         if not crew.approve(ws, args.id, args.kind or ""):
             print(f"keel crew: {args.id} is not waiting for approval.", file=sys.stderr)

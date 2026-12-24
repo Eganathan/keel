@@ -476,6 +476,7 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
             return False
         workspace.move_through(TODOS, task, "in-progress")
         _learn(root, project=project, about="finished work", answer=text)
+        changes["followups"] = int(entry.get("followups", 0)) + 1
         changes.update(backs=0, back={}, recheck="", held_back="")
         if entry.get("flow") in {"research", "write"}:  # the same one answers again, or redrafts
             changes.update(step=0)
@@ -1053,16 +1054,21 @@ def limit_reset(text: str, now: datetime.datetime | None = None) -> float | None
     return at.timestamp() + 60
 
 
+def read_answer(printed: str) -> tuple[str, str, float, int, int]:
+    """(text, session, cost, tokens in, tokens out) of what `claude -p` printed."""
+    raw = _result(printed)
+    text = str(raw.get("result") or raw.get("subtype") or "")
+    session = str(raw.get("session_id") or "")
+    cost = float(raw.get("total_cost_usd") or 0)
+    usage = raw.get("usage") or {}
+    read = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    tokens_in = sum(int(usage.get(key) or 0) for key in read)
+    return text, session, cost, tokens_in, int(usage.get("output_tokens") or 0)
+
+
 def read_outcome(printed: str) -> Outcome:
     try:
-        raw = _result(printed)
-        text = str(raw.get("result") or raw.get("subtype") or "")
-        session = str(raw.get("session_id") or "")
-        cost = float(raw.get("total_cost_usd") or 0)
-        usage = raw.get("usage") or {}
-        read = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-        tokens_in = sum(int(usage.get(key) or 0) for key in read)
-        tokens_out = int(usage.get("output_tokens") or 0)
+        text, session, cost, tokens_in, tokens_out = read_answer(printed)
     except (ValueError, TypeError, AttributeError):
         return Outcome("failed", "the agent's answer could not be read")
     found = list(MARKER.finditer(text))
@@ -1164,10 +1170,17 @@ def _own_cost(
     return (replace(got, cost=got.cost - before) if got.cost >= before else got), billed
 
 
+def budgeted(cfg: Config, entry: dict[str, Any]) -> Config:
+    """A `Budget:` in the job's own words is that job's limit."""
+    own = entry.get("budget")
+    return cfg if own is None else replace(cfg, budget_usd=float(own))
+
+
 def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Tell) -> str:
     """Write one outcome down and say what the task is now."""
     root = workspace.root
     entry = load_state(root).get(item.id, {})
+    cfg = budgeted(cfg, entry)
     billed = dict(entry.get("billed") or {})
     got, billed = _own_cost(got, billed, str(entry.get("resumed", "")))
     spent = float(entry.get("cost", 0)) + got.cost
@@ -1226,6 +1239,8 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         extra["needs_verify"] = False
     if card and card.id == "worker" and got.moved:
         extra["changed"] = True
+    if got.moved:  # where the job's own commits end, so a later revert of them can be told
+        extra["last_commit"] = _git(folder_of, "rev-parse", "HEAD")
     said = {"done": text, "back": f"sent back to the worker: {text}"}.get(kind, f"{kind}: {text}")
     _record(workspace, item.id, card, entry, said, files, got, dirty)
     _turn(root, item.id, card, entry, got, kind, text)
@@ -1565,7 +1580,7 @@ def run_round(
                 evidence = evidence_path(workspace.root, item.id).resolve()
                 evidence.mkdir(parents=True, exist_ok=True)
             spent = float(entry.get("cost", 0))
-            line = command(cfg, text, session, spent, card, model, evidence)
+            line = command(budgeted(cfg, entry), text, session, spent, card, model, evidence)
             try:
                 item, _suggested = lifecycle.start(
                     workspace,
@@ -1622,27 +1637,13 @@ def run_round(
     return results
 
 
-def start_runner(workspace: Workspace, project: str) -> bool:
-    """A runner of its own for one project, kept after the caller (the web page) goes. False when one is at work."""
-    root = workspace.root
-    if busy(root, project):
-        return False
+def detach(root: Path, *args: str) -> subprocess.Popen[bytes]:
+    """A keel command of its own, kept after the caller (the web page) goes; its process."""
     log = root / "local" / "crew-run.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    line = [
-        sys.executable,
-        "-P",
-        "-m",
-        "keel",
-        "crew",
-        "run",
-        "--project",
-        project,
-        "-w",
-        str(root),
-    ]
+    line = [sys.executable, "-P", "-m", "keel", *args, "-w", str(root)]
     with log.open("a", encoding="utf-8") as out:
-        subprocess.Popen(
+        process = subprocess.Popen(
             line,
             stdin=subprocess.DEVNULL,
             stdout=out,
@@ -1650,4 +1651,12 @@ def start_runner(workspace: Workspace, project: str) -> bool:
             start_new_session=True,  # so Stop can end it and its agent together
             env={**os.environ, DETACHED: "1"},
         )
+    return process
+
+
+def start_runner(workspace: Workspace, project: str) -> bool:
+    """A runner of its own for one project. False when one is at work."""
+    if busy(workspace.root, project):
+        return False
+    detach(workspace.root, "crew", "run", "--project", project)
     return True

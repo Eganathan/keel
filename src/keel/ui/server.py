@@ -67,6 +67,7 @@ from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
 from keel.ui import (
     actions_api,
+    chat_api,
     crew_api,
     extensions_api,
     home_api,
@@ -901,6 +902,8 @@ GET_ROUTES.update(home_api.GET)
 POST_ROUTES.update(home_api.POST)
 GET_ROUTES.update(crew_api.GET)
 POST_ROUTES.update(crew_api.POST)
+GET_ROUTES.update(chat_api.GET)
+POST_ROUTES.update(chat_api.POST)
 
 
 NEEDS_LINK = """<!doctype html><meta charset="utf-8"><title>Keel needs its session link</title>
@@ -1086,7 +1089,8 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._text(400, "the body must be a JSON object")
             return
-        held = contextlib.nullcontext() if url.path in actions_api.UNLOCKED else _LOCK
+        unlocked = actions_api.UNLOCKED | crew_api.UNLOCKED
+        held = contextlib.nullcontext() if url.path in unlocked else _LOCK
         with held:
             self._run(lambda: handler(self.state, {}, body))
 
