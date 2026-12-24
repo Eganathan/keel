@@ -282,6 +282,9 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .msg.you { align-self: flex-end; max-width: 80%; background: var(--accent-soft); }
 .msg.agent { background: var(--panel); border: 1px solid var(--line); }
 .msg .who { display: block; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.thread { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
+.thread > .msg, .thread > .card { max-width: 84ch; margin: 0; }
+.thread-composer { position: sticky; bottom: 0; }
 .msg.tool { font: 11.5px var(--mono); color: var(--muted); padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg.keel { font-size: 12px; color: var(--muted); padding: 2px 10px; }
 .crew-doc > summary { cursor: pointer; font-weight: 600; }

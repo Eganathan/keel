@@ -214,20 +214,22 @@ function wireComposer(data, flow) {
     send.disabled = true;
     try {
       const job = { project: project.value, prompt: area.value, flow };
-      if (!coach.checked) return await startJob({ ...job, review: "off" });
+      if (!coach.checked) return await startJob({ ...job, review: "off" }, dropDraft);
       const box = document.getElementById("crew-review");
       box.innerHTML = UI.card({ html: `<p class="muted" role="status">Reading your prompt…</p>` });
       const seen = await api("/api/crew/review", job).catch((e) => { box.innerHTML = ""; throw e; });
       // what was typed while it looked is not what it looked at
-      if (box.isConnected && area.value === job.prompt && project.value === job.project) drawReview(box, job, seen);
+      if (box.isConnected && area.value === job.prompt && project.value === job.project) drawReview(box, job, seen, dropDraft);
       else if (box.isConnected) box.innerHTML = "";
     } finally { weigh(); }
   });
   sendOnEnter(area, send);
 }
 
-// the one way a job starts from this form, reviewed or not
-async function startJob(job) {
+const dropDraft = () => sessionStorage.removeItem("keel-crew-draft"); // the Crew form's, once it is a job
+
+// the one way a job starts from a page, reviewed or not
+async function startJob(job, started = () => {}) {
   let result = await api("/api/crew/new", job);
   if (result.confirm) { // a finished item: nothing was written, and what is typed stays unless you say yes
     const yes = await confirmDialog({ title: "Reopen it and start?", bodyHtml: esc(result.confirm), confirm: "Reopen and start", kind: "primary" });
@@ -235,7 +237,7 @@ async function startJob(job) {
     result = await api("/api/crew/new", { ...job, reopen: true });
   }
   localStorage.setItem("keel-crew-project", job.project);
-  sessionStorage.removeItem("keel-crew-draft");
+  started(result.id);
   told(result, "Sent");
   location.hash = `#/crew/${result.id}`;
 }
@@ -243,7 +245,7 @@ async function startJob(job) {
 const GIVEN = { said: ["you said it", "ok"], filled: ["Keel filled it", ""], missing: ["missing", "warn"] };
 
 // what the coach saw: what is missing, its rewrite for you to edit, and why it changed what it did
-function drawReview(box, job, seen) {
+function drawReview(box, job, seen, started) {
   const pills = seen.items.map((i) => UI.pill(`${i.title}: ${GIVEN[i.state][0]}`, GIVEN[i.state][1])).join(" ");
   const unknown = seen.items.flatMap((i) => i.unknown || []);
   const { last, before } = seen.trend || {};
@@ -251,17 +253,17 @@ function drawReview(box, job, seen) {
     ${seen.error ? `<p class="bad-text">${esc(seen.error)} Your own words are below, and you can still send them.</p>` : ""}
     <div class="row">${pills}</div>
     ${unknown.length ? `<p class="bad-text">Not in the project: ${unknown.map(esc).join(", ")}</p>` : ""}
-    <textarea id="crew-rewrite" rows="10" aria-label="The prompt to send"></textarea>
+    <textarea data-rewrite rows="10" aria-label="The prompt to send"></textarea>
     ${seen.reasons.length ? `<ul>${seen.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
     ${last == null ? "" : `<p class="muted">Missing items per prompt: ${last} over your last 10${before == null ? "" : `, ${before} over the 10 before`}.</p>`}
-    <div class="row"><span class="muted">A line left at ? is not sent.</span><span class="spacer"></span>${UI.button("Cancel", { id: "review-close" })}${UI.button("Send to the crew", { kind: "primary", icon: "send", id: "review-send", title: "Send (⌘ Enter)" })}</div>` });
-  const rewrite = document.getElementById("crew-rewrite"), go = document.getElementById("review-send");
+    <div class="row"><span class="muted">A line left at ? is not sent.</span><span class="spacer"></span>${UI.button("Cancel", { "data-close": true })}${UI.button("Send to the crew", { kind: "primary", icon: "send", "data-go": true, title: "Send (⌘ Enter)" })}</div>` });
+  const rewrite = box.querySelector("[data-rewrite]"), go = box.querySelector("[data-go]");
   rewrite.value = seen.rewrite;
-  document.getElementById("review-close").onclick = () => (box.innerHTML = "");
+  box.querySelector("[data-close]").onclick = () => (box.innerHTML = "");
   go.onclick = guard(async () => {
     if (!rewrite.value.trim()) return;
     go.disabled = true;
-    try { await startJob({ ...job, prompt: rewrite.value, review: seen.id }); } finally { go.disabled = false; }
+    try { await startJob({ ...job, prompt: rewrite.value, review: seen.id }, started); } finally { go.disabled = false; }
   });
   sendOnEnter(rewrite, go);
   rewrite.focus();
@@ -314,13 +316,7 @@ function drawTasks(all) {
 const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", writer: "Writer", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
 const TEAM_KINDS = [["research", "Question (researcher)"], ["write", "Article or document (writer)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, QA, and the designer if in the team)"]];
 
-function message(row) {
-  if (row.who === "you") return `<div class="msg you">${esc(row.text)}</div>`;
-  if (row.who === "tool") return `<div class="msg tool" title="${esc(row.text)}">⏺ ${esc(row.text)}</div>`;
-  const said = row.html ? `<div class="md">${row.html}</div>` : esc(row.text); // the server draws the Markdown
-  if (row.who === "keel") return `<div class="msg keel">${said}</div>`;
-  return `<div class="msg agent"><span class="who">${esc(WHO[row.who] || row.who)}</span>${said}</div>`;
-}
+const message = (row) => UI.message({ ...row, name: WHO[row.who] || row.who });
 
 const took = (seconds) => (seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`);
 const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] || 0), 0);

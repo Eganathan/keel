@@ -127,6 +127,22 @@ const UI = {
   step: (n, title, html, done = false) => `<li class="${cls("step", done && "done")}"><span class="num">${esc(n)}</span><div><h3>${esc(title)}</h3>${html}</div></li>`,
   steps: (list) => `<ol class="steps">${list.join("")}</ol>`,
 
+  // A conversation: what was said, in order, and a place to say more. Kept here until the design system has one.
+  thread: (id, empty = "") => `<div class="thread" id="${esc(id)}">${empty ? UI.empty(empty) : ""}</div>`,
+  // one message. who: you, tool (a step taken), keel (the program), anyone else is an agent, named by `name`.
+  // `html` is trusted Markdown the server drew; `text` is escaped here
+  message({ who, name = "", text = "", html = "" }) {
+    if (who === "you") return `<div class="msg you">${esc(text)}</div>`;
+    if (who === "tool") return `<div class="msg tool" title="${esc(text)}">⏺ ${esc(text)}</div>`;
+    const said = html ? `<div class="md">${html}</div>` : esc(text);
+    if (who === "keel") return `<div class="msg keel">${said}</div>`;
+    return `<div class="msg agent">${name ? `<span class="who">${esc(name)}</span>` : ""}${said}</div>`;
+  },
+  // the box a message is written in, held at the foot of the page: choices on the left, buttons on the right
+  composer({ id, label, placeholder = "", toolsHtml = "", actionsHtml = "" }) {
+    return UI.card({ class: "composer thread-composer", html: `<textarea id="${esc(id)}" placeholder="${esc(placeholder)}" aria-label="${esc(label)}"></textarea><div class="row">${toolsHtml}<span class="spacer"></span>${actionsHtml}</div>` });
+  },
+
   // A copyable code block; the page wires `[data-copy]` buttons
   code: (id, text) => `<pre id="${esc(id)}">${esc(text)}</pre><p>${UI.button("Copy", { "data-copy": id })}</p>`,
 };

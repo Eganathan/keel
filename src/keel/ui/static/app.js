@@ -151,6 +151,7 @@ function renderNav(key) {
     .join("");
   nav.innerHTML =
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
+    link("#/chat", "Chat", "", key === "chat") +
     link(L("crew"), "Crew", '<span class="count" id="crew-count" hidden></span>', key === "crew") +
     link("#/library", "Library", "", key === "library") +
     quickLinksNav(key) +
@@ -1611,6 +1612,7 @@ async function route() {
     else if (parts[0] === "new") await pageForm(parts[1], null, parts[2]);
     else if (parts[0] === "edit") await pageForm(parts[1], parts[2]);
     else if (parts[0] === "crew") await pageCrew(parts[1], parts[2]);
+    else if (parts[0] === "chat") await pageChat();
     else if (parts[0] === "library") await pageLibrary();
     else if (parts[0] === "import") await pageImport();
     else if (parts[0] === "connectors") await pageConnectors();
