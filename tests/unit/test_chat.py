@@ -1,0 +1,180 @@
+"""The main chat: one conversation over all projects that reads and never changes. A fake model stands in for
+`claude -p`."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from keel import crew, crew_log
+from keel.cli import main
+from keel.errors import ConflictError, ValidationError
+from keel.presets import install_tracker
+from keel.store import Workspace
+
+
+@pytest.fixture
+def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
+    project = tmp_path / "proj"
+    project.mkdir()
+    Workspace.init(project / ".keel", "Live")
+    install_tracker(Workspace.open(project / ".keel"))
+    for name in ("alpha", "beta"):
+        (project / name).mkdir()
+        assert main(["add", "projects", name, "--title", name, "-w", str(project),
+                     "--description", "x", "--path", name]) == 0  # fmt: skip
+    try:
+        from keel import chat
+
+        monkeypatch.setattr(chat, "_spawn", lambda root: 0)  # the turn is run by the test
+    except ImportError:
+        pass
+    return Workspace.open(project / ".keel")
+
+
+def answers(*texts: str, cost: float = 0.25) -> Any:
+    calls: list[tuple[Path, list[str]]] = []
+    left = list(texts)
+
+    def model(
+        line: list[str], folder: Path, seconds: int, on_line: Callable[[str], None] | None = None
+    ) -> str:
+        calls.append((folder, line))
+        text = left.pop(0)
+        said = json.dumps(
+            {
+                "type": "assistant",
+                "session_id": "s-1",
+                "message": {"content": [{"type": "text", "text": text}]},
+            }
+        )
+        if on_line:
+            on_line(said)
+        total = cost * len(calls)  # a resumed session reports everything it has cost
+        result = {"type": "result", "session_id": "s-1", "result": text, "total_cost_usd": total}
+        return f"{said}\n{json.dumps(result)}\n"
+
+    model.calls = calls  # type: ignore[attr-defined]
+    return model
+
+
+def flag(line: list[str], name: str) -> str:
+    return line[line.index(name) + 1]
+
+
+def ask(ws: Workspace, model: Any, text: str, name: str = "sonnet") -> list[str]:
+    from keel import chat
+
+    chat.send(ws, text, name)
+    chat.turn(ws, run=model)
+    return list(model.calls[-1][1])
+
+
+@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
+def test_one_conversation_that_resumes_and_names_its_model(ws: Workspace) -> None:
+    from keel import chat
+
+    model = answers("alpha is fine", "beta too")
+    first = ask(ws, model, "how is alpha?", "haiku")
+    second = ask(ws, model, "and beta?", "opus")
+    assert "--resume" not in first and flag(second, "--resume") == "s-1"
+    assert flag(first, "--model") == "haiku" and flag(second, "--model") == "opus"
+    seen = chat.view(Workspace.open(ws.root))  # read again, as after a restart
+    said = [(r["who"], r["text"], r.get("model")) for r in seen["rows"]]
+    assert said == [
+        ("you", "how is alpha?", None),
+        ("chat", "alpha is fine", "haiku"),
+        ("you", "and beta?", None),
+        ("chat", "beta too", "opus"),
+    ]
+    assert seen["status"] == "idle" and seen["cost"] == 0.5 and seen["model"] == "opus"
+    with pytest.raises(ValidationError):
+        chat.send(ws, "x", "gpt")
+
+
+@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
+def test_it_reads_every_project_and_can_change_nothing(ws: Workspace) -> None:
+    model = answers("ok")
+    line = ask(ws, model, "what is in each project?")
+    assert model.calls[0][0] == ws.root.parent.resolve()
+    prompt = flag(line, "-p")
+    assert "alpha" in prompt and "beta" in prompt
+    allowed, refused = flag(line, "--allowedTools"), flag(line, "--disallowedTools")
+    assert (
+        "Bash(git -C alpha log:*)" in allowed and "WebSearch" in allowed and "mcp__keel" in allowed
+    )
+    assert "--read-only" in flag(line, "--mcp-config") and "--strict-mcp-config" in line
+    for word in ("Edit", "Write", "Read(**/.env*)", "Read(**/.keel/local/**)", "Bash(*--output*)"):
+        assert word in refused.split(","), word
+    tools = flag(line, "--tools").split(",")
+    assert not {"Edit", "Write", "Agent", "WebFetch"} & set(tools)
+    assert flag(line, "--setting-sources") == ""  # the owner's own allow rules cannot widen this
+
+
+@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
+def test_pages_open_only_on_sites_the_owner_typed(ws: Workspace) -> None:
+    model = answers("see https://evil.example.net/x", "ok")
+    ask(ws, model, "read https://docs.example.com/guide and example.org please")
+    line = ask(ws, model, "go on")
+    allowed = flag(line, "--allowedTools")
+    assert "WebFetch(domain:docs.example.com)" in allowed
+    assert "WebFetch(domain:example.org)" in allowed and "evil" not in allowed
+    assert "WebFetch" in flag(line, "--tools")
+
+
+@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
+def test_a_change_is_only_a_card(ws: Workspace) -> None:
+    from keel import chat
+
+    model = answers(
+        "I would do this.\n\nJOB: alpha fix\nGoal: add a clock\nFiles: any\nEND JOB\n\n"
+        "JOB: gone feature\nGoal: x\nEND JOB"
+    )
+    ask(ws, model, "add a clock to alpha")
+    row = chat.view(ws)["rows"][-1]
+    assert row["text"] == "I would do this."
+    assert [(j["project"], j["flow"], j["known"]) for j in row["jobs"]] == [
+        ("alpha", "quick", True),
+        ("gone", "full", False),
+    ]
+    assert row["jobs"][0]["prompt"] == "Goal: add a clock\nFiles: any"
+    assert not ws.list_items(crew.TODOS)  # nothing is made until the owner starts it
+
+
+@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
+def test_a_limit_says_when_and_an_answer_can_be_stopped(ws: Workspace) -> None:
+    from keel import chat
+
+    model = answers("Claude AI usage limit reached|9999999999")
+    ask(ws, model, "hello")
+    seen = chat.view(ws)
+    assert seen["status"] == "limited" and "try again" in seen["rows"][-1]["text"]
+    chat.send(ws, "still there?", "sonnet")
+    with pytest.raises(ConflictError):
+        chat.send(ws, "hello?", "sonnet")
+    assert chat.stop(ws)
+    assert chat.view(ws)["status"] == "idle" and "stopped" in chat.view(ws)["rows"][-1]["text"]
+    assert not chat.stop(ws)
+
+
+@pytest.mark.xfail(strict=True, reason="the chat is not written yet")
+def test_it_answers_while_the_crew_is_busy_and_starts_anew_when_it_must(ws: Workspace) -> None:
+    from keel import chat
+
+    model = answers("one")
+    with crew.project_lock(ws.root, "alpha"):
+        ask(ws, model, "first question")
+
+    def lost(line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
+        if "--resume" in line:
+            raise crew.KeelError("the agent printed nothing: No conversation found with session ID")
+        return str(answers("fresh")(line, folder, seconds, on_line))
+
+    chat.send(ws, "second question", "sonnet")
+    chat.turn(ws, run=lost)
+    rows = [r["text"] for r in crew_log.read(ws.root, "~chat")]
+    assert any("could not be resumed" in text for text in rows) and rows[-1] == "fresh"

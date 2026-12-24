@@ -59,7 +59,8 @@ def ws_of(root: Path) -> Workspace:
 
 def new(live: Client, **body: Any) -> tuple[int, Any]:
     return live.post(
-        "/api/crew/new", {"project": "app", "prompt": "add a clock", "flow": "full", **body}
+        "/api/crew/new",
+        {"project": "app", "prompt": "add a clock", "flow": "full", "review": "off", **body},
     )
 
 
@@ -599,3 +600,29 @@ def test_a_job_that_died_or_kept_failing_can_be_restarted(
     assert live.post("/api/crew/run", {"id": task})[1]["started"]
     after = crew.load_state(ws.root)[task]
     assert after["status"] == "retry" and after["failures"] == 0
+
+
+@pytest.mark.xfail(strict=True, reason="the server does not ask for a review yet")
+def test_a_new_job_needs_a_review_or_the_coach_off(
+    live: Client, root: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def model(line: list[str], folder: Path, seconds: int, on_line: object = None) -> str:
+        return json.dumps({"result": "Goal: add a clock\nReasons:\n- said plainly"})
+
+    monkeypatch.setattr(crew, "run_claude", model)
+    live.post("/api/crew/guard", {"project": "app"})
+    bare = {"project": "app", "prompt": "add a clock", "flow": "full"}
+    status, refused = live.post("/api/crew/new", bare)
+    assert status == 400 and "review" in refused["error"] and not started
+    status, seen = live.post("/api/crew/review", bare)
+    assert status == 200 and seen["reasons"] == ["said plainly"] and not started
+    assert {i["name"] for i in seen["items"] if i["state"] == "missing"} >= {"files", "done"}
+    send = {**bare, "prompt": seen["rewrite"], "review": seen["id"]}
+    status, result = live.post("/api/crew/new", send)
+    assert status == 200 and started == ["app"]
+    assert "?" not in crew.request(ws_of(root).root, result["id"])
+    assert live.post("/api/crew/new", send)[0] == 409  # a double click makes one job
+    off = live.post("/api/crew/new", {**bare, "review": "off"})
+    assert off[0] == 200
+    rows = (ws_of(root).root / "crew" / "coach.jsonl").read_text().splitlines()
+    assert [json.loads(r)["kind"] for r in rows] == ["review", "sent", "sent"]
