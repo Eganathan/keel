@@ -65,7 +65,14 @@ from keel.secrets import SecretRef, keychain_has, keychain_supported, resolve
 from keel.setup import setup_status
 from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
-from keel.ui import actions_api, crew_api, extensions_api, home_api, modes_api
+from keel.ui import (
+    actions_api,
+    crew_api,
+    extensions_api,
+    home_api,
+    modes_api,
+    unattended_api,
+)
 
 STATIC = Path(__file__).parent / "static"
 HELP = Path(__file__).parent / "help"
@@ -888,6 +895,8 @@ GET_ROUTES.update(actions_api.GET)
 POST_ROUTES.update(actions_api.POST)
 GET_ROUTES.update(extensions_api.GET)
 POST_ROUTES.update(extensions_api.POST)
+GET_ROUTES.update(unattended_api.GET)
+POST_ROUTES.update(unattended_api.POST)
 GET_ROUTES.update(home_api.GET)
 POST_ROUTES.update(home_api.POST)
 GET_ROUTES.update(crew_api.GET)

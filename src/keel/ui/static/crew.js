@@ -3,7 +3,7 @@
 // is a click here. What the owner is typing is never redrawn under them.
 
 let crewTimer = null;
-const CREW_STATUS = { approval: ["Approve", "warn"], waiting: ["Question", "warn"], running: ["Working", "info"], queued: ["Waiting to start", ""], held: ["Cannot start", "bad"], done: ["Check it", "ok"], closed: ["Closed", ""] };
+const CREW_STATUS = { approval: ["Approve", "warn"], waiting: ["Question", "warn"], running: ["Working", "info"], limited: ["Waiting for the limit", "warn"], queued: ["Waiting to start", ""], held: ["Cannot start", "bad"], done: ["Check it", "ok"], closed: ["Closed", ""] };
 const crewPill = (status) => UI.pill(...(CREW_STATUS[status] || [status || "", ""]));
 // the roles of a job, in the colours they have on its page. A finished job shows everyone who worked on it;
 // one still going shows its plan, the current one ringed and the rest faded
@@ -198,7 +198,7 @@ function wireComposer(data, flow) {
 function showHalt(all) {
   const halt = document.getElementById("crew-halt"), project = document.getElementById("crew-project");
   if (!halt || !project) return;
-  halt.hidden = !all.some((t) => t.project === project.value && ["running", "queued", "held"].includes(t.status));
+  halt.hidden = !all.some((t) => t.project === project.value && ["running", "queued", "held", "limited"].includes(t.status));
 }
 
 function drawTasks(all) {
@@ -206,7 +206,7 @@ function drawTasks(all) {
   const tasks = all.filter((t) => !scope || t.project === scope); // inside a project: only its conversations
   const box = document.getElementById("crew-list");
   if (!box) return;
-  const groups = [["Needs you", ["approval", "waiting"]], ["Working", ["running"]], ["Waiting to start", ["queued", "held"]], ["Done, for you to check", ["done"]], ["Earlier", ["closed"]]];
+  const groups = [["Needs you", ["approval", "waiting"]], ["Working", ["running"]], ["Waiting to start", ["limited", "queued", "held"]], ["Done, for you to check", ["done"]], ["Earlier", ["closed"]]];
   const many = (...statuses) => tasks.filter((t) => statuses.includes(t.status)).length;
   // two lines: what it is; then which project, when, how long and what it cost, and who worked on it
   const row = (t) => {
@@ -240,7 +240,7 @@ const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] || 0), 
 
 const short = (text) => text.replace(/\/(?:Users|home|private)\/[^\s'"]*\/(?=[^\/\s'"]+)/g, "");
 
-const ENDS = { done: "Done, for you to check", closed: "Closed", waiting: "Waiting for you", approval: "Waiting for your yes", queued: "Waiting to start", held: "Waiting to start" };
+const ENDS = { done: "Done, for you to check", closed: "Closed", waiting: "Waiting for you", approval: "Waiting for your yes", queued: "Waiting to start", held: "Waiting to start", limited: "Waiting for Claude's limit" };
 
 // the job as one line from start to end: a row for what you wrote and for each role's turn, opened to see more
 function timeline(box) {

@@ -14,10 +14,11 @@ import shutil
 import signal
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import logbook, notify
+from keel import logbook, notify, unattended
 from keel.connectors import SendError
 from keel.errors import KeelError, ValidationError
 
@@ -199,7 +200,11 @@ def run_hook(_args: argparse.Namespace) -> int:
         payload = raw if isinstance(raw, dict) else {}
         config = notify.load_config(home)
         budget = (
-            notify.hook_budget_seconds(config, str(payload.get("hook_event_name")))
+            notify.hook_budget_seconds(
+                config,
+                str(payload.get("hook_event_name")),
+                unattended.chosen(home, str(payload.get("session_id") or "")),
+            )
             if config
             else 25
         )
@@ -377,6 +382,12 @@ def _add(args: argparse.Namespace, home: Path) -> int:
         print("Claude Code settings left alone (--no-hooks)")
         return 0
     return _install(config)
+
+
+def allow_permission_buttons(config: notify.Config) -> None:
+    """Make sure Claude Code asks Keel about permission prompts, for a session with Unattended mode. The hook says
+    nothing for other sessions while permission buttons are off."""
+    _install(replace(config, permissions=True))
 
 
 def _install(config: notify.Config) -> int:
@@ -732,7 +743,7 @@ def apply_changes(home: Path, config: notify.Config, changes: dict[str, Any]) ->
             notify.remove_hooks(existing),
             keel_command(),
             config.listen_minutes,
-            permissions=config.permissions,
+            permissions=config.permissions or unattended.load(home) is not None,
             midturn=config.midturn,
             python=sys.executable,
         )

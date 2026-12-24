@@ -35,7 +35,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -63,7 +63,7 @@ STATE = "telegram"
 LOG = "telegram.log"
 HOOK_MARK = "hook claude"
 EVENTS = ("Stop", "Notification", "StopFailure")
-HANDLED = (*EVENTS, "PermissionRequest")
+HANDLED = (*EVENTS, "PermissionRequest", "SessionEnd")
 PERMISSION_SECONDS = (
     300  # how long a permission prompt waits for a tap before the terminal asks as usual
 )
@@ -256,10 +256,17 @@ def background_active(payload: dict[str, Any]) -> bool:
     return newest > 0 and time.time() - newest < BACKGROUND_SECONDS
 
 
-def hook_budget_seconds(config: Config, event: str = "Stop") -> int:
-    """How long one hook run may take in all. Claude Code kills a hook at `listen_minutes * 60 + 60`; this ends first."""
+def _long_wait() -> int:
+    from keel import unattended
+
+    return unattended.LONG_WAIT
+
+
+def hook_budget_seconds(config: Config, event: str = "Stop", chosen: bool = False) -> int:
+    """How long one hook run may take in all. Claude Code kills a hook at `listen_minutes * 60 + 60`; this ends first.
+    `chosen`: the session has Unattended mode, so its permission prompt waits much longer."""
     if event == "PermissionRequest":
-        return PERMISSION_SECONDS + 20
+        return (_long_wait() if chosen else PERMISSION_SECONDS) + 20
     return config.listen_minutes * 60 + 30 if config.listen_minutes > 0 else 25
 
 
@@ -775,6 +782,18 @@ def _tap(config: Config, home: Path, api: Api, query: dict[str, Any]) -> bool:
     if not mine:
         return False
     parts = str(query.get("data", "")).split(":")
+    if parts[0] in {"crew", "mode"}:
+        from keel import crew_phone, unattended
+
+        where: dict[str, Any] = {"chat_id": chat}
+        if isinstance(message.get("message_thread_id"), int):
+            where["message_thread_id"] = message["message_thread_id"]
+        came = REPLY_TO.set(where)
+        try:
+            handler = crew_phone.tap if parts[0] == "crew" else unattended.tap
+            return handler(config, home, api, query)
+        finally:
+            REPLY_TO.reset(came)
     if (
         len(parts) != 3
         or parts[0] != "perm"
@@ -886,12 +905,21 @@ def _route_message(
         return False  # a topic Keel did not make: not its to answer
     if re.fullmatch(r"/stop(@\w+)?", text.strip(), re.I):
         return _stop_command(config, home, api, mid, topic)
+    if (
+        re.fullmatch(r"/status(@\w+)?", text, re.I)
+        and thread is None
+        and not message.get("reply_to_message")
+    ):
+        from keel import crew_phone, unattended
+
+        if unattended.is_on(home):  # else the word may be meant for another tool
+            crew_phone.status(config, home, api)
+            return True
     if topic is not None:  # the topic says which project: no guessing
         if text.startswith("/"):
             _command(config, home, api, topic, text, mid, "topic")
         else:
-            _queue(home, topic, text, mid)
-            _react(config, api, mid, "👀")
+            _deliver(config, home, api, topic, text, message, thread)
         return True
     written = message.get("date")
     key, text, how = _target(
@@ -911,9 +939,39 @@ def _route_message(
             return False
         _command(config, home, api, key, text, mid, how)
         return True
+    _deliver(config, home, api, key, text, message, thread)
+    return True
+
+
+def _deliver(
+    config: Config,
+    home: Path,
+    api: Api,
+    key: str,
+    text: str,
+    message: dict[str, Any],
+    thread: int | None,
+) -> None:
+    """Words for a crew job act at once; words for a Claude Code session wait in its inbox."""
+    mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
+    if key.startswith("crew-"):
+        from keel import crew_phone
+
+        replied = (message.get("reply_to_message") or {}).get("message_id")
+        written = message.get("date")
+        if crew_phone.said(
+            config,
+            home,
+            api,
+            key,
+            text,
+            mid,
+            None if replied == thread else replied,  # in a topic, "reply" to its first message
+            float(written) if isinstance(written, int | float) else None,
+        ):
+            return
     _queue(home, key, text, mid)
     _react(config, api, mid, "👀")
-    return True
 
 
 # -- linking a group: one topic per project --------------------------------------------------------------------------
@@ -1128,8 +1186,23 @@ def hold_awake(seconds: float) -> _Awake | None:
         return None
 
 
+def _here(config: Config, home: Path, session: str) -> bool:
+    """Whether the person is at this computer. A session with Unattended mode behind a closed lid is never theirs."""
+    from keel import unattended
+
+    if unattended.chosen(home, session) and unattended.lid_closed():
+        return False
+    return person_is_here(config)
+
+
 def wait_for_reply(
-    config: Config, home: Path, key: str, minutes: float, tick: float = 1.0, api: Api | None = None
+    config: Config,
+    home: Path,
+    key: str,
+    minutes: float,
+    tick: float = 1.0,
+    api: Api | None = None,
+    here: Callable[[Config], bool] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Wait up to `minutes` for something said to project `key`. Returns the texts and why it stopped: `reply`,
     `timeout`, or `back` (a person returned to the keyboard, so the session is theirs again). Registers as waiting so an
@@ -1189,7 +1262,7 @@ def wait_for_reply(
             )  # a setting changed while waiting takes effect at once
             if is_paused(home):
                 return [], "paused"
-            if person_is_here(config):
+            if (here or person_is_here)(config):
                 return [], "back"
             polled = poll_once(
                 config,
@@ -1377,7 +1450,13 @@ def handle(
     home = home or user_dir()
     event = str(payload.get("hook_event_name"))
     started = time.time()
+    session = str(payload.get("session_id") or "")
     try:
+        from keel import unattended
+
+        if event == "SessionEnd":
+            unattended.closed(home, session)
+            return None
         config = load_config(home)
         cwd = str(payload.get("cwd") or os.getcwd())
         if (
@@ -1389,6 +1468,7 @@ def handle(
             return None
         key = slug(project_of(cwd))
         stop_typing(home, key)  # a hook run means Claude's turn has ended (or needs the person)
+        unattended.saw(home, session, key)
         note(
             home,
             "info",
@@ -1398,13 +1478,16 @@ def handle(
         )
         api = open_api(config, home)
         if event == "PermissionRequest":
+            long = unattended.chosen(home, session)
+            usual = unattended.LONG_WAIT if long else PERMISSION_SECONDS
             return handle_permission(
                 config,
                 home,
                 payload,
                 api,
-                seconds=PERMISSION_SECONDS if permission_wait is None else permission_wait,
+                seconds=usual if permission_wait is None else permission_wait,
                 tick=tick,
+                session=session if long else "",
             )
         _ping(config, home, payload, api)
         note(home, "info", "ping sent", project=key, ms=round((time.time() - started) * 1000))
@@ -1425,7 +1508,7 @@ def handle(
         if background_active(payload):
             note(home, "info", "not waiting", project=key, why="background work is running")
             return None
-        if person_is_here(config):
+        if _here(config, home, session):
             note(
                 home,
                 "info",
@@ -1436,11 +1519,20 @@ def handle(
             )
             return None
         note(home, "info", "waiting for a reply", project=key, minutes=minutes)
-        items, outcome = wait_for_reply(config, home, key, minutes, tick=tick, api=api)
+        items, outcome = wait_for_reply(
+            config,
+            home,
+            key,
+            minutes,
+            tick=tick,
+            api=api,
+            here=lambda latest: _here(latest, home, session),
+        )
         if outcome == "back":
             note(home, "info", "you came back, stopped waiting", project=key)
         elif outcome == "timeout":
             note(home, "info", "no reply in time", project=key)
+            unattended.turn_off(home, session, "its wait for your reply ran out")
             with contextlib.suppress(KeelError):
                 send(
                     config,
@@ -1489,14 +1581,35 @@ def _edit(config: Config, api: Api, message_id: Any, text: str, chat_id: str | N
 
 
 def handle_permission(
-    config: Config, home: Path, payload: dict[str, Any], api: Api, *, seconds: float, tick: float
+    config: Config,
+    home: Path,
+    payload: dict[str, Any],
+    api: Api,
+    *,
+    seconds: float,
+    tick: float,
+    session: str = "",
 ) -> dict[str, Any] | None:
     """Ask on Telegram whether Claude may do what it is asking for, and answer Claude Code with the tap. Only while the
     person is away; at the keyboard, on timeout, on an error or on Esc it says nothing, so the normal prompt on the
-    Mac appears. Never allows anything by itself."""
+    Mac appears. Never allows anything by itself. `session` is given for one with Unattended mode: it asks even when
+    permission buttons are otherwise off, and goes back to the terminal when the lid is opened or the mode ends."""
+    from keel import unattended
+
     cwd = str(payload.get("cwd") or os.getcwd())
     key = slug(project_of(cwd))
-    if not config.permissions or person_is_here(config):
+    was_closed = False
+
+    def back() -> bool:
+        nonlocal was_closed
+        if not session:
+            return person_is_here(config)
+        closed = unattended.lid_closed()
+        opened = was_closed and closed is False
+        was_closed = was_closed or closed is True
+        return opened or (closed is not True and person_is_here(config))
+
+    if not (config.permissions or session) or back():
         return None
     request = secrets.token_hex(4)
     keyboard = {
@@ -1548,18 +1661,22 @@ def handle_permission(
                 )
                 note(home, "info", "permission expired", project=key)
                 return None
-            if person_is_here(config):
+            off = bool(session) and not unattended.chosen(home, session)
+            if off or back():
+                why = "Unattended mode is off" if off else "You are back"
                 _edit(
                     config,
                     api,
                     message_id,
-                    card + "\n\n↩️ You are back: answer it in the terminal",
+                    card + f"\n\n↩️ {why}: answer it in the terminal",
                     place["chat_id"],
                 )
                 note(home, "info", "permission handed back to the terminal", project=key)
                 return None
             wait = min(LONG_POLL, max(0, int(deadline - time.time()))) if tick >= 1 else 0
             polled = poll_once(config, home, timeout=wait, api=api)
+            if session:
+                unattended.saw(home, session, key)  # waiting is not silence
             if not polled or tick < 1:
                 time.sleep(min(tick, max(0.0, deadline - time.time())))
     finally:
@@ -1789,6 +1906,7 @@ def install_hooks(
         _drop_ours(hooks, "PermissionRequest")
     wanted = (
         *EVENTS,
+        "SessionEnd",
         *(["PermissionRequest"] if permissions else []),
         *(MIDTURN_EVENTS if midturn else ()),
     )
@@ -1796,22 +1914,26 @@ def install_hooks(
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise ValueError(f"settings.json has a {event} entry that is not a list of groups")
-        if any(
-            _is_ours(h.get("command"))
-            for g in groups
-            for h in g.get("hooks", [])
-            if isinstance(h, dict)
-        ):
-            continue
         timeout = (
             listen_minutes * 60 + 60
             if event == "Stop"
-            else PERMISSION_SECONDS + 30
+            else _long_wait() + 30
             if event == "PermissionRequest"
             else 10
             if event in MIDTURN_EVENTS
             else 20
         )
+        ours = [
+            h
+            for g in groups
+            for h in g.get("hooks", [])
+            if isinstance(h, dict) and _is_ours(h.get("command"))
+        ]
+        if ours:
+            if event == "PermissionRequest":  # an earlier install cut a long wait short
+                for hook in ours:
+                    hook["timeout"] = timeout
+            continue
         entry = fast if event in MIDTURN_EVENTS else command
         groups.append({"hooks": [{"type": "command", "command": entry, "timeout": timeout}]})
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"

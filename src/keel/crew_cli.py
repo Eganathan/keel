@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import crew, crew_log, notify, roles, skills, team
+from keel import crew, crew_log, crew_phone, notify, roles, skills, team
 from keel.errors import KeelError
 from keel.projectkey import user_dir
 from keel.projects import check_project
@@ -84,12 +84,9 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     )
 
 
-def _key(task: str) -> str:
-    return f"crew-{task}"
-
-
-def _telegram() -> tuple[crew.Tell, Callable[[list[str]], dict[str, str]]]:
-    """How to send a question and how to collect replies, using the machine's linked Telegram if there is one."""
+def _telegram(ws: Workspace) -> tuple[crew.Tell, Callable[[], None]]:
+    """How to send a job's news and how to take taps and replies, using the machine's linked Telegram if there is
+    one. What arrives is acted on as it is read (see `keel.crew_phone`)."""
     home = user_dir()
     config = notify.load_config(home)
 
@@ -97,19 +94,16 @@ def _telegram() -> tuple[crew.Tell, Callable[[list[str]], dict[str, str]]]:
         if config is None:
             return
         try:
-            notify.send(config, home, _key(task), text)
+            crew_phone.tell(config, home, ws, task, text)
         except KeelError as error:
             print(f"keel crew: the question was not sent ({error}).", file=sys.stderr)
 
-    def replies(waiting: list[str]) -> dict[str, str]:
-        if config is None or not waiting:
-            return {}
-        with contextlib.suppress(KeelError):
-            notify.poll_once(config, home)
-        found = {task: "\n".join(notify.take_inbox(home, _key(task))) for task in waiting}
-        return {task: text for task, text in found.items() if text}
+    def listen() -> None:
+        if config is not None:
+            with contextlib.suppress(KeelError):
+                notify.poll_once(config, home)
 
-    return tell, replies
+    return tell, listen
 
 
 def _tag(workspace: Workspace, ids: list[str], on: bool) -> int:
@@ -129,6 +123,8 @@ def _status(workspace: Workspace, cfg: crew.Config) -> int:
     for task, why in held.items():
         if why == "waiting":
             print(f"WAITING  {task}: {state[task].get('question', '')}")
+        elif why == "limited":
+            print(f"limited  {task}: {state[task].get('question', '')}")
         elif why == "approval":
             print(f"APPROVE  {task}: {state[task].get('question', '')} (keel crew approve {task})")
         else:
@@ -229,14 +225,18 @@ def add_task(ws: Workspace, name: str, job: str, flow: str = "", client: str = "
     return task
 
 
-def _phone_may_answer(ws: Workspace, args: argparse.Namespace) -> bool:
-    """A runner the page started stays while a question of its project may be answered from the phone."""
-    if notify.load_config(user_dir()) is None or time.monotonic() > args.until:
+def _worth_staying(ws: Workspace, args: argparse.Namespace) -> bool:
+    """A runner stays while a job waits for Claude's limit to reset, and one the page started also while a question of
+    its project may be answered from the phone."""
+    if time.monotonic() > args.until:
         return False
+    phone = bool(args.project_only) and notify.load_config(user_dir()) is not None
     for task, entry in crew.load_state(ws.root).items():
-        if entry.get("status") in {"waiting", "approval"}:
+        status = entry.get("status")
+        if status == "limited" or (phone and status in {"waiting", "approval"}):
             with contextlib.suppress(KeelError):
-                if ws.get_item(crew.TODOS, task).fields.get("project") == args.project_only:
+                project = ws.get_item(crew.TODOS, task).fields.get("project")
+                if args.project_only in {None, project}:
                     return True
     return False
 
@@ -277,20 +277,19 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
         return 0
     if not shutil.which("claude"):
         raise KeelError("the `claude` command is not on the path")
-    tell, replies = _telegram()
+    tell, listen = _telegram(ws)
     args.until = time.monotonic() + 12 * 3600
     # a runner for one project needs no lock of its own: each turn locks its project
     alone = contextlib.nullcontext() if args.project_only else _only_one(ws.root)
-    with alone:
+    with alone, crew_phone.running(args.project_only or "*"):
         while True:
             state = crew.load_state(ws.root)
-            waiting = [t for t, e in state.items() if e.get("status") == "waiting"]
-            for task, text in replies(waiting).items():
-                crew.reply(ws, task, text)
+            if any(e.get("status") in {"waiting", "approval", "limited"} for e in state.values()):
+                listen()
             results = crew.run_round(ws, cfg, crew.run_claude, tell, project=args.project_only)
             for task, status in results.items():
                 print(f"{task}: {status}", flush=True)
             if all(status.startswith("not started") for status in results.values()):
-                if not args.watch and not (args.project_only and _phone_may_answer(ws, args)):
+                if not args.watch and not _worth_staying(ws, args):
                     return _status(ws, cfg)
                 time.sleep(PAUSE)

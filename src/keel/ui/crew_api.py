@@ -29,7 +29,7 @@ from keel.gitinfo import is_repository, run_git, warm
 from keel.minimd import to_html
 from keel.model import Item
 from keel.projectkey import user_dir
-from keel.projects import check_project, item_folder, project_dir, project_paths
+from keel.projects import check_project, project_dir, project_paths
 from keel.store import Workspace
 from keel.tools import Audit
 
@@ -38,6 +38,7 @@ NEEDS_YOU = {
     "approval": 0,
     "waiting": 0,
     "running": 1,
+    "limited": 2,
     "queued": 2,
     "held": 3,
     "done": 4,
@@ -426,25 +427,6 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     }
 
 
-def _start(ws: Workspace, item: Item) -> dict[str, Any]:
-    """Start a runner for the task's project, or say why not."""
-    project = str(item.fields.get("project") or "")
-    cfg = crew.load_config(ws.root)
-    resuming = bool(crew.load_state(ws.root).get(item.id, {}).get("session"))
-    if why := crew.blocker(ws, item, resuming):
-        return {"started": False, "why": why}
-    at_work = sum(crew.busy(ws.root, pid) for pid in project_paths(ws))
-    if crew.busy(ws.root, project):
-        return {"started": False, "why": "an agent is at work there; this one follows"}
-    if at_work >= cfg.max_parallel:
-        return {
-            "started": False,
-            "why": f"{cfg.max_parallel} agents at once is the limit; start it later",
-        }
-    item_folder(ws, item)
-    return {"started": crew.start_runner(ws, project), "why": ""}
-
-
 def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project, job = _text(body, "project"), _text(body, "prompt")
@@ -454,7 +436,7 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     check_project(ws, project)
     task = crew_cli.add_task(ws, project, job, flow, client="ui")
     _audit(ws, "crew_new", task)
-    return {"id": task, **_start(ws, ws.get_item(crew.TODOS, task))}
+    return {"id": task, **crew.start(ws, ws.get_item(crew.TODOS, task))}
 
 
 def api_say(state: Any, _q: Query, body: Any) -> dict[str, Any]:
@@ -463,7 +445,7 @@ def api_say(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if not crew.answer(ws, item.id, _text(body, "text")):
         raise ConflictError("it is not waiting for you; if it is working, stop it first")
     _audit(ws, "crew_say", item.id)
-    return _start(ws, ws.get_item(crew.TODOS, item.id))
+    return crew.start(ws, ws.get_item(crew.TODOS, item.id))
 
 
 def api_approve(state: Any, _q: Query, body: Any) -> dict[str, Any]:
@@ -473,14 +455,14 @@ def api_approve(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if not crew.approve(ws, item.id, kind):
         raise ConflictError("there is nothing to approve")
     _audit(ws, "crew_approve", item.id)
-    return _start(ws, item)
+    return crew.start(ws, item)
 
 
 def api_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     item = _task(ws, _text(body, "id"))
     _audit(ws, "crew_run", item.id)
-    return _start(ws, item)
+    return crew.start(ws, item)
 
 
 def api_stop(state: Any, _q: Query, body: Any) -> dict[str, Any]:

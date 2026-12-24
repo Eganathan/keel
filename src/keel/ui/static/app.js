@@ -1237,6 +1237,28 @@ async function pageExtensions() {
   onChange(main, "[data-choice]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.choice, value: el.value }); toast("Saved"); }));
   onChange(main, "[data-number]", guard(async (el) => { await api("/api/extensions/set", { field: el.dataset.number, value: parseInt(el.value, 10) || 0 }); toast("Saved"); }));
   on(main, "[data-pause]", guard(async (el) => { await api("/api/extensions/pause", { paused: el.dataset.pause === "1" }); await pageExtensions(); }));
+  if (t.installed) await unattendedCard();
+}
+
+// Unattended mode (experimental): one switch for each running session; only a click here turns it on
+async function unattendedCard() {
+  const u = await api("/api/unattended");
+  const facts = [
+    u.on ? `${Math.floor(u.minutes_left / 60)} h ${u.minutes_left % 60} min left` : "",
+    u.battery === null ? "" : `battery ${u.battery}%`,
+    u.charging === null ? "" : u.charging ? "on power" : "on battery",
+  ].filter(Boolean).join(" · ");
+  const rows = u.sessions.map((s) => `<p><label class="row"><input type="checkbox" data-unattended="${esc(s.id)}" data-label="${esc(s.label)}" ${s.on ? "checked" : ""} ${u.offered ? "" : "disabled"}> ${esc(s.label)}</label></p>`).join("");
+  const card = UI.card({ html: `<div class="row"><strong>Unattended mode</strong> ${UI.pill("experimental", "warn")} ${UI.pill(u.on ? "on" : "off", u.on ? "ok" : "")}<span class="spacer"></span>${u.on ? UI.button("Turn off", { "data-unattended-off": true }) : ""}</div>
+    <p class="muted">Work goes on while you are away: what it needs reaches Telegram as buttons. Switch it on for the sessions you want. It ends when they end, at 15% battery without a charger, or after 12 hours.</p>
+    <p class="muted">${esc(u.supported)}</p>${facts ? `<p class="muted">${esc(facts)}</p>` : ""}${rows || UI.empty("No session is running. A Claude Code session appears here after its first message or stop, a crew job while it is going.")}` });
+  main.insertAdjacentHTML("beforeend", card);
+  onChange(main, "[data-unattended]", guard(async (el) => {
+    const turnOn = el.checked;
+    if (turnOn && !(await confirmDialog({ title: "Turn on Unattended mode?", bodyHtml: `Experimental. For “${esc(el.dataset.label)}”: questions, documents and permission prompts wait for you on Telegram, and this computer does not idle-sleep. ${esc(u.supported)} Do not put a running laptop in a bag.`, confirm: "Turn on", kind: "primary" }))) return pageExtensions();
+    try { await api("/api/unattended/set", { id: el.dataset.unattended, on: turnOn }); } finally { await pageExtensions(); }
+  }));
+  on(main, "[data-unattended-off]", guard(async () => { await api("/api/unattended/off", {}); await pageExtensions(); }));
 }
 
 // lists of tools published on the web, part of the library

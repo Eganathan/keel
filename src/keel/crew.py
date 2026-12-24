@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from keel import crew_log, guard, lifecycle, roles, shot, skills, smriti, team, to_verify
 from keel.errors import ConflictError, KeelError, ValidationError
@@ -53,6 +54,19 @@ TAG = "crew"
 DETACHED = "KEEL_CREW_DETACHED"  # set for a runner the web page started
 TODOS = "todos"
 MARKER = re.compile(r"^\W{0,3}CREW:\s*(DONE|QUESTION|FAILED|BACK)\b[:\s-]*", re.MULTILINE)
+# what `claude -p` answers, in place of the agent, when the account's session or weekly limit is used up
+LIMIT = re.compile(
+    r"\W{0,3}(?:Claude AI usage limit reached(?:\|(\d{9,11}))?"
+    r"|You['’](?:ve)? (?:hit|reached) your[\w -]{0,20}limit"
+    r"|(?:5-hour|session|weekly|usage) limit reached)",
+    re.IGNORECASE,
+)
+RESETS = re.compile(
+    r"resets(?: at)? (?:([A-Za-z]{3}) (\d{1,2})(?:,| at)? )?(\d{1,2})(?::(\d\d))?\s*([ap])m"
+    r"(?: \(([\w/+-]+)\))?",
+    re.IGNORECASE,
+)
+LIMIT_AGAIN = 1800  # when the answer names no time, try again after this long
 REVIEWERS = {"qa", "designer"}  # may send work back to the worker
 MAX_BACKS = 2  # after this many rounds the owner decides
 RUNNABLE = {"", "retry", "answered"}
@@ -151,6 +165,7 @@ class Outcome:
     seconds: float = 0.0
     tokens_in: int = 0  # everything read, cached or not
     tokens_out: int = 0
+    resume_at: float = 0.0  # a session limit: when to try again
 
 
 # An agent turn: (command, folder, timeout in seconds, what to do with each line as it comes) -> everything
@@ -392,7 +407,7 @@ def halt(workspace: Workspace, project: str) -> int:
         status = str(state.get(item.id, {}).get("status", ""))
         if status == "running" and busy(workspace.root, project):
             _quiet(workspace, item.id)
-        elif status not in RUNNABLE:
+        elif status not in RUNNABLE | {"limited"}:
             continue
         remember(workspace.root, item.id, status="waiting", question=HALTED)
         crew_log.add(workspace.root, item.id, "keel", HALTED)
@@ -541,6 +556,37 @@ def stop(workspace: Workspace, task: str) -> bool:
     return True
 
 
+def hold(workspace: Workspace, task: str) -> bool:
+    """Stop, said from the phone: a running job is ended, a queued one is held, one that already waits for the owner
+    stays as it is. False when its agent was started in a terminal and can only be stopped there."""
+    status = str(load_state(workspace.root).get(task, {}).get("status", ""))
+    if status == "running" and busy(workspace.root, _project(workspace, task)):
+        return stop(workspace, task)
+    if status in RUNNABLE | {"running", "limited"}:
+        remember(workspace.root, task, status="waiting", question=STOPPED)
+        crew_log.add(workspace.root, task, "keel", STOPPED)
+    return True
+
+
+def start(workspace: Workspace, item: Item) -> dict[str, Any]:
+    """Start a runner for the task's project, or say why not. The page and the phone both start work this way."""
+    project = str(item.fields.get("project") or "")
+    cfg = load_config(workspace.root)
+    resuming = bool(load_state(workspace.root).get(item.id, {}).get("session"))
+    if why := blocker(workspace, item, resuming):
+        return {"started": False, "why": why}
+    at_work = sum(busy(workspace.root, pid) for pid in project_paths(workspace))
+    if busy(workspace.root, project):
+        return {"started": False, "why": "an agent is at work there; this one follows"}
+    if at_work >= cfg.max_parallel:
+        return {
+            "started": False,
+            "why": f"{cfg.max_parallel} agents at once is the limit; start it later",
+        }
+    item_folder(workspace, item)
+    return {"started": start_runner(workspace, project), "why": ""}
+
+
 def _quiet(workspace: Workspace, task: str) -> None:
     """End its agent before the job is taken away; one started in a terminal can only be stopped there."""
     entry = load_state(workspace.root).get(task, {})
@@ -636,6 +682,8 @@ def pick(
         if status == "done":  # it is not in testing any more: the owner sent it back
             status = ""
         working = busy(workspace.root, where)
+        if status == "limited" and time.time() >= float(entry.get("resume_at", 0)):
+            status = "retry"
         if status == "running" and not working:
             status = "retry"  # its runner is gone
         if status not in RUNNABLE:
@@ -721,7 +769,7 @@ def asked_skills(root: Path, said: list[str], already: set[str]) -> list[str]:
     return found
 
 
-def _document(card: roles.Role, entry: dict[str, Any]) -> str:
+def document_name(card: roles.Role, entry: dict[str, Any]) -> str:
     """What a role that only writes leaves behind. A follow-up does not write over the first brief."""
     if card.id == "manager" and entry.get("followup"):
         return FOLLOW_UP_DOCUMENT
@@ -762,7 +810,7 @@ def prompt(
         parts.append("\n".join(smriti.lines(memory)))
     parts += owner_rules(workspace, rules or [])
     for name, text in documents(workspace.root, item.id).items():
-        if not card or name != _document(card, entry):
+        if not card or name != document_name(card, entry):
             parts.append(f"From the job folder, {name}:\n{text}")
     if past_steps := history(workspace.root, item.id):
         told = for_a_role(past_steps)[-HISTORY_CAP:]
@@ -897,6 +945,54 @@ def _result(printed: str) -> Any:
         raise
 
 
+def limit_reset(text: str, now: datetime.datetime | None = None) -> float | None:
+    """None when `text` is not a session-limit answer; else the time (epoch seconds) to try again. Only a short
+    answer that starts with the limit counts, so an agent writing about limits is not taken for one."""
+    found = LIMIT.match(text) if len(text) < 300 else None
+    if not found:
+        return None
+    now = now or datetime.datetime.now().astimezone()
+    later = now.timestamp() + LIMIT_AGAIN
+    if found.group(1):
+        named = float(found.group(1))
+        return named + 60 if named > now.timestamp() else later
+    said = RESETS.search(text)
+    if not said:
+        return later
+    month, day, hour, minute, half, zone = said.groups()
+    try:
+        local = now.astimezone(ZoneInfo(zone)) if zone else now
+        at = local.replace(
+            hour=int(hour) % 12 + (12 if half.lower() == "p" else 0),
+            minute=int(minute or 0),
+            second=0,
+            microsecond=0,
+        )
+        if month:
+            number = [
+                "jan",
+                "feb",
+                "mar",
+                "apr",
+                "may",
+                "jun",
+                "jul",
+                "aug",
+                "sep",
+                "oct",
+                "nov",
+                "dec",
+            ].index(month.lower())
+            at = at.replace(month=number + 1, day=int(day))
+            if at < local:
+                at = at.replace(year=at.year + 1)
+        elif at <= local:
+            at += datetime.timedelta(days=1)
+    except (ValueError, KeyError, OSError):
+        return later
+    return at.timestamp() + 60
+
+
 def read_outcome(printed: str) -> Outcome:
     try:
         raw = _result(printed)
@@ -910,6 +1006,8 @@ def read_outcome(printed: str) -> Outcome:
     except (ValueError, TypeError, AttributeError):
         return Outcome("failed", "the agent's answer could not be read")
     found = list(MARKER.finditer(text))
+    if not found and (again := limit_reset(text)) is not None:
+        return Outcome("limited", text.strip(), session, cost, resume_at=again)
     if not found:
         return Outcome("failed", f"no CREW line in the answer: {text[-300:]}", session, cost)
     last = found[-1]
@@ -1036,7 +1134,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
             how = (path / to_verify.NAME).read_text(encoding="utf-8").strip()
             scrubbed = f"## To verify\n\n{how}\n\n{scrubbed}"
         path.mkdir(parents=True, exist_ok=True)
-        (path / _document(card, entry)).write_text(scrubbed + "\n", encoding="utf-8")
+        (path / document_name(card, entry)).write_text(scrubbed + "\n", encoding="utf-8")
     base = str(entry.get("base", ""))
     files = _git(folder_of, "diff", "--name-only", f"{base}..HEAD").splitlines() if base else []
     dirty = bool(writes and _git(folder_of, "status", "--porcelain"))
@@ -1089,7 +1187,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
             status, ask = "waiting", problem
     elif kind == "done" and card and not card.writes and card.approval:
         status = "approval"
-        ask = f"{_document(card, entry)} is ready for your approval: {text}"
+        ask = f"{document_name(card, entry)} is ready for your approval: {text}"
     elif kind == "back":
         assert card is not None
         rounds = int(entry.get("backs", 0))
@@ -1135,6 +1233,9 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
                 status, ask = "waiting", problem
     elif kind == "question":
         status, ask = "waiting", text
+    elif kind == "limited":  # not a failure: the session is kept and carries on later
+        status = "limited"
+        extra["resume_at"] = got.resume_at
     elif over:
         status, ask = "waiting", f"The budget of ${cfg.budget_usd:.2f} is spent. {text} Go on?"
     elif failures >= cfg.max_failures:
@@ -1142,6 +1243,13 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     else:
         status = "retry"
     question = ask or (text if status == "retry" else "")
+    again = ""
+    if status == "limited":
+        when = datetime.datetime.fromtimestamp(got.resume_at).strftime("%H:%M on %d %b")
+        again = f"Claude's limit is used up. It carries on by itself: next try at {when}."
+        question = again
+    told = bool(entry.get("limit_told"))
+    extra["limit_told"] = status == "limited"
     remember(
         root,
         item.id,
@@ -1157,10 +1265,13 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         **extra,
     )
     outcome = said if kind == "back" else text
-    crew_log.add(root, item.id, "keel", ask or (f"{who}: {outcome}" if outcome else who))
+    said_now = again or ask or (f"{who}: {outcome}" if outcome else who)
+    crew_log.add(root, item.id, "keel", said_now)
     if added := [n for n in extra.get("stages", []) if n not in stages(entry)]:
         names = " and ".join(roles.ROLES[n].title for n in added)
         crew_log.add(root, item.id, "keel", f"Keel added to the team: {names}")
+    if again and not told:  # said once, not at every try
+        tell(item.id, f"Keel crew: {item.title}\n\n{again}")
     if status == "done":
         if entry.get("followup"):
             remember(root, item.id, followup=False)

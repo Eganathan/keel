@@ -56,6 +56,18 @@ def _count_step(home: Path, key: str, tool: str) -> None:
     path.write_text(json.dumps({"steps": steps, "tool": tool[:40]}), encoding="utf-8")
 
 
+def _alive_session(home: Path, key: str, session: str, start: bool) -> None:
+    """A sign of life for Unattended mode (see `keel.unattended`): a silent session ends. A prompt lists the session."""
+    if not session or not all(c.isalnum() or c in "._-" for c in session):
+        return
+    path = home / "unattended" / "seen" / f"{session}.json"
+    if path.exists():
+        path.touch()
+    elif start:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"project": key}), encoding="utf-8")
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -72,6 +84,7 @@ def main() -> int:
             return 0
         key = slug(project_of(cwd))
         event = payload.get("hook_event_name")
+        _alive_session(home, key, str(payload.get("session_id") or ""), event == "UserPromptSubmit")
         if event == "UserPromptSubmit":
             start_companion(home, key)
         elif event == "PostToolUse":
