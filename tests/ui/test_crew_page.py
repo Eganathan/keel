@@ -15,6 +15,7 @@ from tests.gitkit import git_identity, make_repo, run
 from tests.ui.test_server import Client, serve
 
 from keel import crew, crew_log, skills
+from keel.model import Item
 from keel.presets import install_tracker
 from keel.store import Workspace
 
@@ -509,3 +510,62 @@ def test_a_library_entry_can_be_renamed_and_its_role_keeps_it(
     assert entry["roles"] == ["Worker"]
     worker = next(r for r in live.get("/api/crew/roles")[1]["roles"] if r["id"] == "worker")
     assert [s["name"] for s in worker["skills"]] == ["shop-design"]
+
+
+BACKLOG = pytest.mark.xfail(strict=True, reason="@backlog: is not built yet")
+
+
+def todo(root: Path, code: str, title: str) -> None:
+    ws_of(root).add_item(
+        Item(
+            id=code,
+            collection="todos",
+            title=title,
+            description=f"text of {code}",
+            fields={"project": "app"},
+        )
+    )
+
+
+@BACKLOG
+def test_the_page_is_offered_open_items_and_looking_creates_nothing(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    todo(root, "app-login", "Fix login redirect")
+    data = live.get("/api/crew")[1]
+    offered = {"name": "app-login", "title": "Fix login redirect", "project": "app"}
+    assert data["backlog"] == [{**offered, "kind": "backlog"}]
+    assert data["tasks"] == [] and not started
+    assert "crew" not in ws_of(root).get_item("todos", "app-login").tags
+
+
+@BACKLOG
+def test_a_job_started_from_the_backlog(live: Client, root: Path, started: list[str]) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    todo(root, "app-login", "Fix login redirect")
+    status, result = new(live, prompt="@backlog:app-login keep the old address")
+    assert status == 200 and result["id"] == "app-login" and result["started"]
+    data = live.get("/api/crew")[1]
+    assert [t["id"] for t in data["tasks"]] == ["app-login"] and data["backlog"] == []
+    assert live.get("/api/crew/task?id=app-login")[1]["from_backlog"]
+    status, refused = new(live, prompt="@backlog:app-login")
+    assert status == 409 and "already a crew job" in refused["error"]
+
+    assert live.post("/api/crew/delete", {"id": "app-login"})[0] == 200
+    assert "crew" not in ws_of(root).get_item("todos", "app-login").tags
+
+
+@BACKLOG
+def test_a_finished_item_is_asked_about_before_it_is_reopened(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    todo(root, "app-old", "Old work")
+    for state in ("in-progress", "testing"):
+        ws_of(root).move_through("todos", "app-old", state)
+    status, result = new(live, prompt="@backlog:app-old")
+    assert status == 200 and "app-old is testing" in result["confirm"] and not started
+    assert "crew" not in ws_of(root).get_item("todos", "app-old").tags
+    status, result = new(live, prompt="@backlog:app-old", reopen=True)
+    assert status == 200 and result["started"]
+    assert ws_of(root).get_item("todos", "app-old").state == "in-progress"
