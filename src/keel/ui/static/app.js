@@ -1641,7 +1641,8 @@ document.getElementById("search").onsubmit = (event) => {
 };
 // One Keel per profile: when another `keel ui` is in use, nothing else shows until the owner picks one of the two
 async function claim() {
-  const { other } = await api("/api/server");
+  // a server started before this file was changed has no such address: carry on, do not stop at "not found"
+  const { other } = await api("/api/server").catch(() => ({}));
   if (!other) return;
   const since = other.since ? ` since ${new Date(other.since).toLocaleString()}` : "";
   main.innerHTML = UI.header({ title: "Keel is already open", lead: "One Keel runs for each profile. Pick which one stays." })
