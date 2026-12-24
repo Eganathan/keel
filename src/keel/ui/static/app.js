@@ -1639,5 +1639,23 @@ document.getElementById("search").onsubmit = (event) => {
   const query = document.getElementById("search-box").value.trim();
   if (query) location.hash = `#/search/${encodeURIComponent(query)}`;
 };
-window.addEventListener("hashchange", route);
-refreshState().then(route).catch((error) => (main.innerHTML = `<p>${esc(error.message)}</p>`));
+// One Keel per profile: when another `keel ui` is in use, nothing else shows until the owner picks one of the two
+async function claim() {
+  const { other } = await api("/api/server");
+  if (!other) return;
+  const since = other.since ? ` since ${new Date(other.since).toLocaleString()}` : "";
+  main.innerHTML = UI.header({ title: "Keel is already open", lead: "One Keel runs for each profile. Pick which one stays." })
+    + UI.card({ html: `<p>Another one has been running${esc(since)} on port ${esc(other.port)}, for <code>${esc(other.folder)}</code>.</p>
+      <p class="muted">Use here stops it, with any previews it started, and carries on in this window. Crew agents keep working.</p>
+      <div class="row"><span class="spacer"></span>${UI.button("Keep the other one", { id: "keep-other" })}${UI.button("Use here", { kind: "primary", id: "use-here" })}</div>` });
+  await new Promise((resolve) => {
+    document.getElementById("use-here").onclick = guard(async () => { await api("/api/server/use-here", {}); resolve(); });
+    document.getElementById("keep-other").onclick = guard(async () => {
+      await api("/api/server/leave", {});
+      main.innerHTML = UI.header({ title: "This one has stopped", lead: "Go back to the Keel window you already had open. You can close this tab." });
+    });
+  });
+}
+
+claim().then(() => { window.addEventListener("hashchange", route); return refreshState().then(route); })
+  .catch((error) => (main.innerHTML = `<p>${esc(error.message)}</p>`));

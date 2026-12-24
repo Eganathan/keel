@@ -14,33 +14,18 @@ function jobCard(job, key, flows) {
   return UI.card({ class: "composer", "data-job": key, html: `${head}
     <textarea rows="6" aria-label="Prompt for ${esc(job.project)}">${esc(job.prompt)}</textarea>
     <div class="row">${UI.field({ id: `flow-${key}`, label: "How to work", type: "select", optionsHtml: UI.options(flows, job.flow) })}<span class="spacer"></span>
-      ${UI.field({ id: `coach-${key}`, label: "Coach", type: "checkbox", value: sessionStorage.getItem("keel-crew-coach") !== "off" })}
-      ${UI.button("Start crew", { kind: "primary", icon: "play", "data-start": true })}</div>
-    <div data-review></div>` });
+      ${UI.button("Start crew", { kind: "primary", icon: "play", "data-start": true })}</div>` });
 }
 
 function wireJob(card, job) {
   const key = card.dataset.job, area = card.querySelector("textarea"), flow = card.querySelector("select");
-  const coach = card.querySelector("input[type=checkbox]"), box = card.querySelector("[data-review]"), start = card.querySelector("[data-start]");
-  const stale = () => (box.innerHTML = "");
-  area.oninput = flow.onchange = stale;
-  coach.onchange = () => {
-    sessionStorage.setItem("keel-crew-coach", coach.checked ? "on" : "off");
-    document.querySelectorAll('input[id^="coach-"]').forEach((other) => (other.checked = coach.checked)); // one setting
-    stale();
-  };
+  const start = card.querySelector("[data-start]");
   const remember = (id) => localStorage.setItem("keel-chat-started", JSON.stringify({ ...startedCards(), [key]: id }));
   start.onclick = guard(async () => {
     if (!area.value.trim()) return;
     start.disabled = true;
-    try {
-      const asked = { project: job.project, prompt: area.value, flow: flow.value };
-      if (!coach.checked) return await startJob({ ...asked, review: "off" }, remember);
-      box.innerHTML = `<p class="muted" role="status">Reading the prompt…</p>`;
-      const seen = await api("/api/crew/review", asked).catch((e) => { stale(); throw e; });
-      if (area.value === asked.prompt) drawReview(box, asked, seen, remember);
-      else stale();
-    } finally { start.disabled = false; }
+    try { await startJob({ project: job.project, prompt: area.value, flow: flow.value }, remember); }
+    finally { start.disabled = false; }
   });
 }
 

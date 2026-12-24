@@ -72,6 +72,7 @@ from keel.ui import (
     extensions_api,
     home_api,
     modes_api,
+    running,
     unattended_api,
 )
 
@@ -101,6 +102,8 @@ class State:
         self.folder = folder  # the workspace folder (it may not exist yet)
         self.create_in = create_in
         self.token = token
+        self.key = ""  # set when this server joins the one-per-profile rule
+        self.moved = False  # another window asked this one to stop
 
     @property
     def exists(self) -> bool:
@@ -1035,6 +1038,10 @@ class Handler(BaseHTTPRequestHandler):
                         {"Content-Disposition": f'inline; filename="{path.name}"'},
                     )
             return
+        if url.path == "/api/server":
+            if self._guard(api=True):
+                self._one_server(url.path)
+            return
         if url.path.startswith("/api/"):
             handler = GET_ROUTES.get(url.path)
             if not self._guard(api=True):
@@ -1064,9 +1071,46 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(200, target.read_bytes(), CONTENT_TYPES[target.suffix])
 
+    def _between_servers(self, act: str) -> None:
+        """Another `keel ui` of this profile asking whether this one is there, or to stop. No session: the key in the
+        note this one left is the pass, and it opens nothing else."""
+        self.close_connection = True
+        given = (self.headers.get("X-Keel-Key") or "").encode("utf-8")
+        if not (self._host_ok() and self.state.key and act in {"ping", "quit"}) or not (
+            hmac.compare_digest(given, self.state.key.encode("utf-8"))
+        ):
+            self._text(403, "no")
+            return
+        if act == "quit":
+            self.state.moved = True
+        self._json(200, {"ok": True})
+        if act == "quit":
+            running.stop(self.server)  # type: ignore[arg-type]
+
+    def _one_server(self, path: str) -> None:
+        """The page's side of it: who else is running, and which of the two stays."""
+        server: ThreadingHTTPServer = self.server  # type: ignore[assignment]
+        if path == "/api/server":
+            note = running.other(server)
+            shown = note and {name: note.get(name, "") for name in ("port", "folder", "since")}
+            self._json(200, {"other": shown})
+        elif path == "/api/server/use-here":
+            running.use_here(server)
+            self._json(200, {"ok": True})
+        else:  # keep the other one
+            self._json(200, {"ok": True})
+            running.stop(server)
+
     def do_POST(self) -> None:
         url = urlparse(self.path)
+        if url.path.startswith("/api/keel-ui/"):
+            self._between_servers(url.path.removeprefix("/api/keel-ui/"))
+            return
         if not self._guard(api=True):
+            return
+        if url.path in {"/api/server/use-here", "/api/server/leave"}:
+            self.close_connection = True  # there is nothing to read in them
+            self._one_server(url.path)
             return
         handler = POST_ROUTES.get(url.path)
         if handler is None:
@@ -1089,7 +1133,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._text(400, "the body must be a JSON object")
             return
-        unlocked = actions_api.UNLOCKED | crew_api.UNLOCKED
+        unlocked = actions_api.UNLOCKED
         held = contextlib.nullcontext() if url.path in unlocked else _LOCK
         with held:
             self._run(lambda: handler(self.state, {}, body))
@@ -1134,6 +1178,11 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
     if server is None:
         raise KeelError(f"no free port from {port} to {port + 19}: use --port")
     url = f"http://127.0.0.1:{server.server_port}/?t={token}"
+    if already := running.join(server):
+        print(
+            f"Keel is already running for this profile (port {already['port']}). The page asks whether to use it "
+            "here or keep that one."
+        )
     print(
         f"Keel is running at {url}\n(Open this exact link: it carries a one-time token.) Press Ctrl-C to stop.\n"
         "This terminal stays busy while it runs: use another one for other commands.",
@@ -1151,4 +1200,7 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
         pass
     finally:
         ship.stop_all()
+        running.leave(server)
         server.server_close()
+        if server.state.moved:  # type: ignore[attr-defined]
+            print("Keel is now open somewhere else: this one has stopped.")

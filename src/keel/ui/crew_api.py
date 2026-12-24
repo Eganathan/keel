@@ -14,12 +14,12 @@ from typing import Any
 
 from keel import (
     backlog,
-    coach,
     crew,
     crew_cli,
     crew_log,
     guard,
     guard_cli,
+    jobtext,
     notify,
     roles,
     ship,
@@ -451,7 +451,7 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
             folder, "-c", "core.quotepath=off", "diff", "--name-only", f"{base}..{last}"
         )
         names = names or ""
-        outside = coach.outside(names.splitlines(), entry["allowed"])
+        outside = jobtext.outside(names.splitlines(), entry["allowed"])
     for said in log:
         if said.get("who") not in {"you", "tool"}:  # agents write Markdown
             said["html"] = to_html(str(said.get("text", "")))
@@ -489,15 +489,6 @@ def api_task(state: Any, query: Query, _b: Any) -> dict[str, Any]:
     }
 
 
-def api_review(state: Any, _q: Query, body: Any) -> dict[str, Any]:
-    """The coach's look at a prompt before it becomes a job. It starts nothing."""
-    ws = state.workspace()
-    flow = str(body.get("flow") or "")
-    if flow not in crew.FLOWS:
-        raise ValidationError("flow is auto, research, quick, full, ui or empty")
-    return coach.review(ws, _text(body, "project"), _text(body, "prompt"), flow)
-
-
 def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     project, job = _text(body, "project"), _text(body, "prompt")
@@ -505,18 +496,11 @@ def api_new(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     if flow not in crew.FLOWS:
         raise ValidationError("flow is auto, research, quick, full, ui or empty")
     check_project(ws, project)
-    number, left_out = str(body.get("review") or ""), None
-    if number == "off":
-        number, left_out = "", coach.gaps(ws, project, job, flow)
-    else:  # a new job is reviewed first, unless the owner switched the coach off
-        job = coach.take(ws, number, project, job)
     reopen = body.get("reopen") is True
     try:
         task = crew_cli.add_task(ws, project, job, flow, client="ui", reopen=reopen)
     except backlog.Finished as asked:
         return {"confirm": str(asked)}  # nothing was written; the page asks, then sends again
-    theirs = str(ws.get_item(crew.TODOS, task).fields.get("project") or project)
-    coach.sent(ws, number, theirs, flow, job, task, left_out)
     _audit(ws, "crew_new", task)
     return {"id": task, **crew.start(ws, ws.get_item(crew.TODOS, task))}
 
@@ -794,8 +778,6 @@ def api_guard(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"lines": lines}
 
 
-UNLOCKED = frozenset({"/api/crew/review"})  # it waits for a model: the page must not wait with it
-
 GET = {
     "/api/crew": api_crew,
     "/api/crew/task": api_task,
@@ -806,7 +788,6 @@ GET = {
     "/api/crew/ship": api_ship_plan,
 }
 POST = {
-    "/api/crew/review": api_review,
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
     "/api/crew/approve": api_approve,

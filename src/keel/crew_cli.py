@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import backlog, chat, coach, crew, crew_log, crew_phone, notify, roles, skills, team
+from keel import backlog, chat, crew, crew_log, crew_phone, jobtext, notify, roles, skills, team
 from keel.errors import KeelError
 from keel.model import Item
 from keel.projectkey import user_dir
@@ -69,11 +69,6 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     )
     run.add_argument("--project", dest="project_only", help="work only this project's tasks")
     sub.add_parser("status", parents=parents, help="what is queued, held or waiting for you")
-    sub.add_parser(
-        "prompts",
-        parents=parents,
-        help="by month: what your prompts left out, how much was redone and what a job cost",
-    )
     sub.add_parser("chat-turn", parents=parents)  # started by the web page: one answer of the chat
     reply = sub.add_parser("answer", parents=parents, help="answer a waiting task")
     reply.add_argument("id")
@@ -153,19 +148,6 @@ def _status(workspace: Workspace, cfg: crew.Config) -> int:
     return 0
 
 
-def _prompts(workspace: Workspace) -> int:
-    rows = coach.report(workspace)
-    if not rows:
-        print("Nothing sent yet.")
-    for row in rows:
-        print(
-            f"{row['month']}  {row['prompts']} prompt(s), {row['missing']:g} missing each; {row['jobs']} job(s): "
-            f"{row['sendbacks']:g} send-backs, {row['followups']:g} follow-ups, {row['reverts']:g} reverts, "
-            f"${row['cost']:.2f} each"
-        )
-    return 0
-
-
 @contextlib.contextmanager
 def _only_one(root: Path) -> Any:
     lock = root / "local" / "crew.lock"
@@ -230,7 +212,7 @@ def _write_request(ws: Workspace, task: str, text: str) -> None:
 
 def _keep_terms(ws: Workspace, task: str, job: str) -> None:
     """The job's own `Files:` and `Budget:`, kept only when its words set them."""
-    if terms := {name: v for name, v in coach.terms(job).items() if v not in (None, [])}:
+    if terms := {name: v for name, v in jobtext.terms(job).items() if v not in (None, [])}:
         crew.remember(ws.root, task, **terms)
 
 
@@ -266,7 +248,7 @@ def add_task(
     if items := backlog.resolve(ws, job, reopen):
         return _from_backlog(ws, project, job, items, flow)
     check_project(ws, project)
-    named = coach.goal(job) or job
+    named = jobtext.goal(job) or job
     words = re.sub(r"[^a-z0-9]+", "-", named.lower()).strip("-")[:40].rstrip("-") or "job"
     task = f"{project}-{words}"
     taken = {item.id for item in ws.list_items(crew.TODOS)}
@@ -312,9 +294,7 @@ def _worth_staying(ws: Workspace, args: argparse.Namespace) -> bool:
 def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     ws = workspace()
     if args.command == "ask":
-        project, job = args.project.removeprefix("@"), " ".join(args.job)
-        # no model in a terminal: say what the prompt leaves out, and queue it all the same
-        left_out = coach.gaps(ws, project, job, args.flow or "")
+        job = " ".join(args.job)
         try:
             task = add_task(ws, args.project, job, args.flow or "")
         except backlog.Finished as refused:
@@ -323,9 +303,6 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
                 f"{code} is {was}. Move it back first (keel move todos {code} "
                 f"{backlog.reopened(was)}), then ask again"
             ) from None
-        coach.sent(ws, "", project, args.flow or "", job, task, left_out)
-        if left_out:
-            print(f"Not in your prompt: {', '.join(coach.TITLES[g] for g in left_out)}.")
         print(f"{task}: queued for the crew.")
         if not args.run:
             print("Start it with `keel crew run`.")
@@ -344,8 +321,6 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
         return _skills(ws, cfg, args.act, args.args)
     if which == "status":
         return _status(ws, cfg)
-    if which == "prompts":
-        return _prompts(ws)
     if which == "chat-turn":
         chat.turn(ws)
         return 0

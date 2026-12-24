@@ -64,8 +64,8 @@ async function pageCrew(task, code) {
           <span class="seg" role="group" aria-label="How to work">${FLOW_BUTTONS.map(([id, label, what]) => `<button type="button" data-flow="${id}" title="${esc(what)}">${label}</button>`).join("")}</span>
           <span class="spacer"></span>${UI.button("Stop everything", { kind: "danger-outline", id: "crew-halt", title: "Stop this project's agent and hold its queued jobs" })}${UI.button("Guard this project", { id: "crew-guard", title: "Git hooks that stop an agent pushing, branching or adding AI attribution" })}</div>
         <textarea id="crew-prompt" placeholder="What should be done?  @ for a project, skill, spec or backlog item, ⌘ Enter sends" aria-label="The job"></textarea>
-        <div class="row"><span class="spacer"></span>${UI.field({ id: "crew-coach", label: "Coach", type: "checkbox", value: sessionStorage.getItem("keel-crew-coach") !== "off", title: "Review what you wrote before it goes to the crew. Untick for easy jobs" })}${UI.button("Send", { icon: "send", iconOnly: true, id: "crew-send", title: "Send (⌘ Enter)" })}</div>` }) : UI.empty("Track a project that is a git repository first."))
-    + `<div id="crew-review"></div><div id="crew-list"></div>`;
+        <div class="row"><span class="spacer"></span>${UI.button("Send", { icon: "send", iconOnly: true, id: "crew-send", title: "Send (⌘ Enter)" })}</div>` }) : UI.empty("Track a project that is a git repository first."))
+    + `<div id="crew-list"></div>`;
   stopVoice();
   if (data.projects.length) wireComposer(data, flow);
   const area = document.getElementById("crew-prompt");
@@ -167,13 +167,8 @@ function wireComposer(data, flow) {
     send.disabled = !area.value.trim();
     send.classList.toggle("primary", !send.disabled);
   };
-  const coach = document.getElementById("crew-coach");
-  // a review is of one prompt for one project: change either and it is gone
-  const stale = () => (document.getElementById("crew-review").innerHTML = "");
-  coach.onchange = () => { sessionStorage.setItem("keel-crew-coach", coach.checked ? "on" : "off"); stale(); };
   area.oninput = () => {
     sessionStorage.setItem("keel-crew-draft", area.value);
-    stale();
     weigh();
   };
   weigh();
@@ -187,13 +182,12 @@ function wireComposer(data, flow) {
   });
   const showGuard = () => (protect.hidden = (data.projects.find((p) => p.id === project.value) || {}).ready !== false);
   project.onchange = () => {
-    stale();
     showGuard();
     showHalt(data.tasks);
   };
   showGuard();
   const mark = () => main.querySelectorAll("[data-flow]").forEach((b) => b.classList.toggle("on", b.dataset.flow === flow));
-  on(main, "[data-flow]", (b) => { flow = b.dataset.flow; localStorage.setItem("keel-crew-flow", flow); mark(); stale(); });
+  on(main, "[data-flow]", (b) => { flow = b.dataset.flow; localStorage.setItem("keel-crew-flow", flow); mark(); });
   mark();
   const halt = document.getElementById("crew-halt");
   halt.onclick = guard(async () => {
@@ -213,14 +207,7 @@ function wireComposer(data, flow) {
     if (!area.value.trim()) return;
     send.disabled = true;
     try {
-      const job = { project: project.value, prompt: area.value, flow };
-      if (!coach.checked) return await startJob({ ...job, review: "off" }, dropDraft);
-      const box = document.getElementById("crew-review");
-      box.innerHTML = UI.card({ html: `<p class="muted" role="status">Reading your prompt…</p>` });
-      const seen = await api("/api/crew/review", job).catch((e) => { box.innerHTML = ""; throw e; });
-      // what was typed while it looked is not what it looked at
-      if (box.isConnected && area.value === job.prompt && project.value === job.project) drawReview(box, job, seen, dropDraft);
-      else if (box.isConnected) box.innerHTML = "";
+      await startJob({ project: project.value, prompt: area.value, flow }, dropDraft);
     } finally { weigh(); }
   });
   sendOnEnter(area, send);
@@ -228,7 +215,7 @@ function wireComposer(data, flow) {
 
 const dropDraft = () => sessionStorage.removeItem("keel-crew-draft"); // the Crew form's, once it is a job
 
-// the one way a job starts from a page, reviewed or not
+// the one way a job starts from a page
 async function startJob(job, started = () => {}) {
   let result = await api("/api/crew/new", job);
   if (result.confirm) { // a finished item: nothing was written, and what is typed stays unless you say yes
@@ -240,33 +227,6 @@ async function startJob(job, started = () => {}) {
   started(result.id);
   told(result, "Sent");
   location.hash = `#/crew/${result.id}`;
-}
-
-const GIVEN = { said: ["you said it", "ok"], filled: ["Keel filled it", ""], missing: ["missing", "warn"] };
-
-// what the coach saw: what is missing, its rewrite for you to edit, and why it changed what it did
-function drawReview(box, job, seen, started) {
-  const pills = seen.items.map((i) => UI.pill(`${i.title}: ${GIVEN[i.state][0]}`, GIVEN[i.state][1])).join(" ");
-  const unknown = seen.items.flatMap((i) => i.unknown || []);
-  const { last, before } = seen.trend || {};
-  box.innerHTML = UI.card({ class: "composer", html: `<strong>Review before it goes to the crew</strong>
-    ${seen.error ? `<p class="bad-text">${esc(seen.error)} Your own words are below, and you can still send them.</p>` : ""}
-    <div class="row">${pills}</div>
-    ${unknown.length ? `<p class="bad-text">Not in the project: ${unknown.map(esc).join(", ")}</p>` : ""}
-    <textarea data-rewrite rows="10" aria-label="The prompt to send"></textarea>
-    ${seen.reasons.length ? `<ul>${seen.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
-    ${last == null ? "" : `<p class="muted">Missing items per prompt: ${last} over your last 10${before == null ? "" : `, ${before} over the 10 before`}.</p>`}
-    <div class="row"><span class="muted">A line left at ? is not sent.</span><span class="spacer"></span>${UI.button("Cancel", { "data-close": true })}${UI.button("Send to the crew", { kind: "primary", icon: "send", "data-go": true, title: "Send (⌘ Enter)" })}</div>` });
-  const rewrite = box.querySelector("[data-rewrite]"), go = box.querySelector("[data-go]");
-  rewrite.value = seen.rewrite;
-  box.querySelector("[data-close]").onclick = () => (box.innerHTML = "");
-  go.onclick = guard(async () => {
-    if (!rewrite.value.trim()) return;
-    go.disabled = true;
-    try { await startJob({ ...job, prompt: rewrite.value, review: seen.id }, started); } finally { go.disabled = false; }
-  });
-  sendOnEnter(rewrite, go);
-  rewrite.focus();
 }
 
 // offered only while the chosen project has something running or waiting to start

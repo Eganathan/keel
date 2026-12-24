@@ -12,6 +12,10 @@ Why bother: without it, an agent starts every session knowing nothing about your
 
 `keel ui` opens Keel in your browser (it listens on this machine only, behind a one-time session link). With no workspace it starts a setup wizard; with one it shows Home (the briefing), each collection and item, Setup (choose where the workspace lives and save and sync it, register projects, install the agent skills, AGENTS.md block and session hook with a preview of each change, copy the MCP command, run the doctor) and Help. Collections are fully editable in the page: add and edit items (secret fields take an `env:NAME` reference, never a value), move them along their workflow (a refused move shows the rule that blocked it), add sub-items, filter and search, view the lists as a table, cards, links or a tree, read and edit the Markdown docs that live in `.keel/docs`, and import a checklist or a folder of Markdown files (a preview first). Delete asks for confirmation, offers to take sub-items with it, and is audited; agents still cannot delete. The Controls page runs saved actions, starts and stops local servers, and switches actions and skills off and on (see [Actions](#actions-and-the-controls-page)). The Connectors page adds or removes a connector, switches sending off, confirm or on, and sends a message (with a preview in confirm mode); the Reports page makes a PDF from Markdown, opens it and sends it. An RSS reader is not built.
 
+One `keel ui` runs for each profile. If you start a second one, its page asks: **Use here** stops the other and
+carries on in the new window, **Keep the other one** closes the new one. Work and personal profiles each have their
+own page. A server started by an older Keel is not noticed: stop it with Ctrl+C in its terminal.
+
 ## Quick start (about ten minutes)
 
 You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/).
@@ -392,8 +396,7 @@ research. It stays when you reload the page or restart `keel ui`.
 - It reads the folder that holds your projects and Keel's records, and searches the web. It opens a web page only on
   a site whose address you typed in the chat.
 - It changes nothing and never reads `.env` files. When something should change, it shows a card with the project
-  and a prompt you can edit. **Start crew** on the card is the only thing that makes a job, through the same coach as
-  the Crew page.
+  and a prompt you can edit. **Start crew** on the card is the only thing that makes a job.
 - **Model** applies from your next message, and each answer says which one wrote it. Changing model in a long
   conversation costs more for that first answer.
 - **Stop** ends an answer. If your Claude limit is used up, it says when to try again.
@@ -438,33 +441,11 @@ you say yes. Deleting such a job keeps the item.
 A reference that matches nothing, or is only half typed, is refused and nothing starts. Your words stay in the
 form, so you can correct it.
 
-### The coach reads your prompt first
+### Limits in the job's own words
 
-A vague job costs you a second round. When you press Send on the Crew page, the coach shows the job back to you
-before any agent starts. It looks for eight things. Keel knows some of them already and writes them in; the others
-only you know.
-
-| It looks for | Write it as | Keel fills it |
-|---|---|---|
-| Goal | `Goal:`, or a first line that is one short sentence | no |
-| Files that may change | `Files:` with paths or `any`, or a path named in your words | no |
-| How you will check it | `Done when:`, or the backlog item's acceptance | no |
-| The command that proves it | `Check:` | when the project has a known check |
-| Budget | `Budget: $2` | from your crew settings |
-| Project, date, what must not happen | | yes |
-
-A question changes nothing, so it is not asked for files, a check or what must not happen. When something is
-missing, a cheap model (haiku, or `models.coach` in `crew/config.json`) tightens your wording and leaves `?` where
-it does not know. You edit that text and press **Send to the crew**; a line still at `?` is not sent. Nothing is
-missing: no model is called. Untick **Coach** to send as you wrote it; it stays off in that tab until you tick it.
-
-Two lines change how the job runs. `Budget:` is that job's spending limit. After the job, its page lists changed
-files that `Files:` did not name. Keel never runs the command after `Check:`; it runs the project's own check.
-
-`keel ask` only says what is missing, and queues the job all the same. `keel crew prompts` shows by month how much
-your prompts left out, how much was redone (send-backs, follow-ups, `git revert`) and what a job cost. What you
-send is kept in `crew/coach.jsonl`, with secrets removed; your last five edits are shown to the coach, so it picks
-up your wording.
+Two lines change how a job runs. `Budget: $2` is that job's spending limit. `Files:`, with paths or `any`, says what
+may change: after the job, its page lists changed files that the line did not name. A `Goal:` line becomes the job's
+title.
 
 ## Your memory in every briefing (Smriti)
 
@@ -554,7 +535,7 @@ It does not change your terminal. Start Claude Code through it, or anything else
 keel profile run claude
 ```
 
-`keel profile ls` lists them, `keel profile show` says what applies where you are, and `keel profile remove work` forgets one. In a new work folder, `keel init` makes its workspace; `keel ui` there serves that workspace alone, on the next free port if another page is open.
+`keel profile ls` lists them, `keel profile show` says what applies where you are, and `keel profile remove work` forgets one. In a new work folder, `keel init` makes its workspace; `keel ui` there serves that workspace alone.
 
 ## What is not there yet
 
