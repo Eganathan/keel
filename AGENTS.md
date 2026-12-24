@@ -12,7 +12,9 @@ uv run pytest
 bash scripts/check_secrets.sh
 ```
 
-All of them must pass before a change is done.
+All of them must pass before a change is done. The full test run takes about 11 minutes: run it in the background.
+
+Unattended mode is `unattended.py` (sessions, watcher) and `crew_phone.py` (crew buttons); tests fake its battery and lid. No power setting is changed until the owner has run `docs/lid-test.md`.
 
 ## Rules
 

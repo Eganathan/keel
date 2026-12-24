@@ -164,6 +164,27 @@ That checks the bot, finds your chat, sends a test message and adds three hooks 
 - **One poller per bot:** a bot's messages can only be read by one program at a time, so switch off any other Telegram listener that
   uses the same bot (or give Keel its own bot).
 
+## Answer the crew from your phone
+
+When a crew job needs you, its message carries buttons: **Read it** (sends the whole document), **Approve**, **Send back** (your next reply is the correction), **Stop job**; after two rounds of review, **Another round** or **Accept as is**; for a question, **Use your recommendation**, or reply in your own words. A tap works once and only for its own question, and only from your own chat. A reply counts only for the question that is open now.
+
+A message about Claude's session limit means the job is waiting: it keeps its session and carries on after the reset (or tries every 30 minutes when the reset time is not said).
+
+## Unattended mode (experimental)
+
+For work that goes on while you are away. On the web page, open **Settings → Telegram** and switch it on for the sessions you want: a crew job, or a Claude Code session (listed after its first message or stop). Only that click turns it on.
+
+While it is on:
+
+- permission prompts of a chosen Claude Code session wait up to 4 hours for Allow or Deny, even when permission buttons are otherwise off, and nothing is ever allowed by itself;
+- taps and replies are handled within seconds, and the computer does not idle-sleep;
+- Telegram says when the lid closes, the charger is unplugged, the battery is below 20% or the computer was asleep;
+- `/status` shows it, with **Turn off** and a **Stop** for each running job.
+
+It ends when the last chosen session ends, at 15% battery without a charger, after 12 hours, on **Turn off**, or 5 minutes after its background watcher dies. It changes no system setting.
+
+**What it cannot do yet:** a laptop with its lid closed may still sleep, and work pauses until you open it. Holding the lid needs an administrator's setting that is being tried first (`docs/lid-test.md`). Do not put a running laptop in a bag. Windows is not offered. Linux readings are not tried on a real laptop.
+
 ## A topic for each project in Telegram
 
 One chat for every project gets messy. Make a Telegram group, turn on Topics in its settings, add your bot to it as an admin with the Manage topics permission, then run `keel extensions link telegram` and send the code it prints (`/link 123456`) in the group. After that each project posts in its own topic, and what you type in a topic goes to that project, with no @name. Only your own messages count in the group. `keel extensions unlink telegram` goes back to the private chat.
