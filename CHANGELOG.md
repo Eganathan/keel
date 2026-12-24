@@ -4,6 +4,8 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **Restart:** a job whose agent stopped unexpectedly, or that failed too often, is listed under Needs you with a Restart button. In the timeline the marker pulses in place of the word "working".
+- **Working jobs stand out:** they are first in the crew list, as pulsing cards with who is working, for how long and the last step. A waiting job says which job it starts after, and has no Start button until then.
 - **The crew page pulses only for work that is really running:** the job's status, its current role, the open turn and the sidebar count. While Keel runs the project's check, the page says "Checking the work" with the command and the time.
 - Fixed: approving a job while another agent worked in the project warned about uncommitted changes that were the agent's own; it now says the job follows.
 - Fixed: a job whose runner had died could show as working while another job of the same project ran.

@@ -602,6 +602,27 @@ def hold(workspace: Workspace, task: str) -> bool:
     return True
 
 
+def broke(workspace: Workspace, entry: dict[str, Any], project: str) -> str:
+    """Why a job needs a restart: it failed too often, or nobody is left to carry it on. "" when neither."""
+    status = entry.get("status")
+    failures = int(entry.get("failures", 0))
+    if status == "waiting" and failures >= load_config(workspace.root).max_failures:
+        return f"It failed {failures} times."
+    if status in {"running", "retry"} and not busy(workspace.root, project):
+        return "The agent stopped unexpectedly." if status == "running" else "The last try failed."
+    return ""
+
+
+def restart(workspace: Workspace, task: str) -> None:
+    """A job that failed too often gets a fresh count, so that it may be started again."""
+    entry = load_state(workspace.root).get(task, {})
+    if entry.get("status") != "waiting":
+        return
+    if broke(workspace, entry, _project(workspace, task)):
+        remember(workspace.root, task, status="retry", failures=0, cost=0, question="")
+        crew_log.add(workspace.root, task, "you", "Restart.")
+
+
 def start(workspace: Workspace, item: Item) -> dict[str, Any]:
     """Start a runner for the task's project, or say why not. The page and the phone both start work this way."""
     project = str(item.fields.get("project") or "")

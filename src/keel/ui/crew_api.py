@@ -4,6 +4,7 @@ browser, and each is written to the audit log. No agent starts except by one of 
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime
 import json
 import re
@@ -36,6 +37,7 @@ from keel.tools import Audit
 
 Query = dict[str, list[str]]
 NEEDS_YOU = {
+    "broke": 0,
     "approval": 0,
     "waiting": 0,
     "running": 1,
@@ -114,6 +116,17 @@ def _timing(root: Path, task: str) -> tuple[str, int, tuple[str, ...]]:
         return "", 0, ()
 
 
+def _ahead(ws: Workspace, state: dict[str, dict[str, Any]], task: str, project: str) -> str:
+    """The title of the job at work in `project`: what a waiting job there is waiting for."""
+    for other, entry in state.items():
+        if other != task and crew.is_working(ws.root, entry, project):
+            with contextlib.suppress(KeelError):
+                item = ws.get_item(crew.TODOS, other)
+                if str(item.fields.get("project") or "") == project:
+                    return item.title
+    return ""
+
+
 def _row(
     ws: Workspace, item: Item, state: dict[str, dict[str, Any]], held: dict[str, str]
 ) -> dict[str, Any]:
@@ -124,6 +137,7 @@ def _row(
     step = min(int(entry.get("step", 0)), len(steps) - 1)
     project = str(item.fields.get("project") or "")
     status = str(entry.get("status", ""))
+    broke = "" if item.state in crew.CLOSED else crew.broke(ws, entry, project)
     why = ""
     if item.state in crew.CLOSED:
         status = "closed"
@@ -138,7 +152,10 @@ def _row(
         reason = held.get(item.id, "")
         if reason not in {"", "next", "running"}:
             status, why = "held", reason
+    if broke and status == "queued":
+        status = "broke"  # nobody will carry it on unless the owner says
     at, seconds, team = _timing(ws.root, item.id)
+    said = crew_log.read(ws.root, item.id)[-1:] if status == "running" else []
     return {
         "id": item.id,
         "at": at or str(item.state_since or ""),
@@ -152,6 +169,7 @@ def _row(
         "role": steps[step],
         "status": status,
         "why": why,
+        "broke": broke,
         "question": str(entry.get("question", "")),
         "cost": float(entry.get("total_cost", 0)),
         "kind": str(entry.get("kind", "")),
@@ -161,6 +179,8 @@ def _row(
         "pause": [p for p in entry.get("pause", []) if p in roles.ROLES],
         "held_back": status == "approval" and bool(entry.get("held_back")),
         "since": float(entry.get("since", 0)) if status == "running" else 0,
+        "latest": {"text": said[0]["text"][:200], "at": said[0]["at"]} if said else None,
+        "behind": _ahead(ws, state, item.id, project) if status == "queued" else "",
         "checking": str(entry.get("checking", "")) if status == "running" else "",
         "checking_since": float(entry.get("checking_since", 0)) if status == "running" else 0,
         "later": [{"id": n, "title": roles.ROLES[n].title} for n in names[step + 1 :]],
@@ -259,9 +279,10 @@ def api_counts(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
             continue
         entry = entries.get(item.id, {})
         status = str(entry.get("status", ""))
-        if crew.is_working(ws.root, entry, str(item.fields.get("project") or "")):
+        project = str(item.fields.get("project") or "")
+        if crew.is_working(ws.root, entry, project):
             found["working"] += 1
-        elif status in {"approval", "waiting"}:
+        elif status in {"approval", "waiting"} or crew.broke(ws, entry, project):
             found["needs"] += 1
         elif status == "done" and item.state in crew.FINISHED:
             found["check"] += 1
@@ -487,6 +508,7 @@ def api_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     item = _task(ws, _text(body, "id"))
     _audit(ws, "crew_run", item.id)
+    crew.restart(ws, item.id)
     return crew.start(ws, item)
 
 

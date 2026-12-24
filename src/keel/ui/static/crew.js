@@ -3,7 +3,7 @@
 // is a click here. What the owner is typing is never redrawn under them.
 
 let crewTimer = null;
-const CREW_STATUS = { approval: ["Approve", "warn"], waiting: ["Question", "warn"], running: ["Working", "info"], limited: ["Waiting for the limit", "warn"], queued: ["Waiting to start", ""], held: ["Cannot start", "bad"], done: ["Check it", "ok"], closed: ["Closed", ""] };
+const CREW_STATUS = { approval: ["Approve", "warn"], waiting: ["Question", "warn"], running: ["Working", "info"], limited: ["Waiting for the limit", "warn"], queued: ["Waiting to start", ""], broke: ["Failed", "bad"], held: ["Cannot start", "bad"], done: ["Check it", "ok"], closed: ["Closed", ""] };
 // "live" pulses: only for work that is really going on
 const crewPill = (status) => {
   const [text, tone] = CREW_STATUS[status] || [status || "", ""];
@@ -227,30 +227,40 @@ function wireComposer(data, flow) {
 function showHalt(all) {
   const halt = document.getElementById("crew-halt"), project = document.getElementById("crew-project");
   if (!halt || !project) return;
-  halt.hidden = !all.some((t) => t.project === project.value && ["running", "queued", "held", "limited"].includes(t.status));
+  halt.hidden = !all.some((t) => t.project === project.value && ["running", "queued", "held", "limited", "broke"].includes(t.status));
 }
 
+const after = (t) => `starts by itself after “${t.behind.length > 60 ? `${t.behind.slice(0, 60)}…` : t.behind}”`;
+
 function drawTasks(all) {
+  // the list is drawn again every few seconds: the pulse carries on where it was
+  document.documentElement.style.setProperty("--beat", `-${Date.now() % 1600}ms`);
   showHalt(all);
   const tasks = all.filter((t) => !scope || t.project === scope); // inside a project: only its conversations
   const box = document.getElementById("crew-list");
   if (!box) return;
-  const groups = [["Needs you", ["approval", "waiting"]], ["Working", ["running"]], ["Waiting to start", ["limited", "queued", "held"]], ["Done, for you to check", ["done"]], ["Earlier", ["closed"]]];
+  const groups = [["Working now", ["running"]], ["Needs you", ["broke", "approval", "waiting"]], ["Waiting to start", ["limited", "queued", "held"]], ["Done, for you to check", ["done"]], ["Earlier", ["closed"]]];
   const many = (...statuses) => tasks.filter((t) => statuses.includes(t.status)).length;
   // two lines: what it is; then which project, when, how long and what it cost, and who worked on it
   const row = (t) => {
     const facts = [esc(t.project), t.at ? day(t.at) : "", t.seconds ? took(t.seconds) : "", t.cost ? `$${t.cost.toFixed(2)}` : "", t.rating ? `rated ${t.rating}/5` : ""].filter(Boolean).join(" · ");
-    return `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="what"><span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${facts}${doing(t) ? ` · ${doing(t)}` : ""}</span></span>${stepChips(t)}</a>`;
+    return `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.broke ? "broke" : t.status)}<span class="what"><span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${facts}${t.behind ? ` · ${esc(after(t))}` : ""}${t.broke ? ` · ${esc(t.broke)}` : ""}</span></span>${stepChips(t)}</a>`;
+  };
+  // a job at work is a card of its own: who, for how long, and the last thing it did
+  const card = (t) => {
+    const facts = [esc(t.project), t.seconds ? took(t.seconds) : "", t.cost ? `$${t.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ");
+    const last = t.checking ? t.checking : t.latest ? `${took(Math.max(0, (Date.now() - Date.parse(t.latest.at)) / 1000))} ago: ${short(t.latest.text).replace(/\s+/g, " ").slice(0, 110)}` : "";
+    return `<a class="task now-working" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="what"><span class="t" title="${esc(t.title)}">${esc(t.title)}</span><span class="doing">${doing(t)}</span><span class="muted last">${esc(last)}</span><span class="muted">${facts}</span></span>${stepChips(t)}</a>`;
   };
   const doing = (t) => {
     if (t.status !== "running" || !t.since) return "";
     if (t.checking) return `checking the work for ${took(Date.now() / 1000 - t.checking_since)}`;
-    return `${esc(t.role)} working for ${took(Date.now() / 1000 - t.since)}`;
+    return `${esc(t.role)} · ${took(Date.now() / 1000 - t.since)}`;
   };
-  const line = tasks.length ? `<p class="muted">${many("running")} working · ${many("approval", "waiting")} need you · ${many("done")} to check</p>` : "";
+  const line = tasks.length ? `<p class="muted">${many("running")} working · ${many("broke", "approval", "waiting")} need you · ${many("done")} to check</p>` : "";
   box.innerHTML = line + (groups.map(([title, statuses]) => {
     const rows = tasks.filter((t) => statuses.includes(t.status));
-    return rows.length ? UI.section(`${title} (${rows.length})`) + `<div class="tasks">${rows.map(row).join("")}</div>` : "";
+    return rows.length ? UI.section(`${title} (${rows.length})`) + `<div class="tasks">${rows.map(statuses[0] === "running" ? card : row).join("")}</div>` : "";
   }).join("") || UI.empty("No jobs yet. Type one above."));
   crewCounts().catch(() => {});
   // while something can move by itself, look again
@@ -295,7 +305,7 @@ function timeline(box) {
   const roleOf = (title) => `role-${Object.keys(WHO).find((id) => WHO[id] === title) || "other"}`;
   const start = (row, title, model) => {
     const el = add(`<div class="tl tl-turn now ${roleOf(title)}" id="turn-${++count}">
-      ${head(`<button type="button" class="tag" title="Open or close the full reply">${esc(title)}</button>`, "working…", `Started ${moment(row.at)}`)}
+      ${head(`<button type="button" class="tag" title="Open or close the full reply">${esc(title)}</button>`, "", `Started ${moment(row.at)}`)}
       <div class="turn-out" title="Show all of it, or two lines"></div><div class="checks"></div>
       <div class="tl-foot"><details class="turn-more turn-steps" hidden><summary></summary><div></div></details>
       <details class="turn-more turn-said" hidden><summary>${UI.icon("reply")} reply</summary><div></div></details></div></div>`);
@@ -381,7 +391,7 @@ function timeline(box) {
       const current = status === "running" ? open[open.length - 1] : null;
       for (const el of open) {
         el.classList.toggle("live", el === current);
-        el.querySelector(".tl-when").textContent = el === current ? "working…" : "no reply";
+        el.querySelector(".tl-when").textContent = el === current ? "" : "no reply";
       }
     },
     last: () => last,
@@ -535,7 +545,7 @@ async function crewCounts() {
   const badge = document.getElementById("crew-count");
   if (!badge) return;
   const n = await api("/api/crew/counts");
-  const parts = [[n.needs, "need you"], [n.working, "working"], [n.check, "to check"]].filter(([count]) => count);
+  const parts = [[n.working, "working"], [n.needs, "need you"], [n.check, "to check"]].filter(([count]) => count);
   badge.textContent = parts.length ? parts[0].join(" ") : "";
   badge.title = parts.map((part) => part.join(" ")).join(", ");
   badge.hidden = !parts.length;
@@ -556,7 +566,7 @@ async function pageTask(id) {
     story.add(data.log, data.turns || [], data.upcoming || [], t.status);
     document.getElementById("task-roles").innerHTML = story.roles(t.project, t.cost);
     shown = data.total;
-    const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, data.preview, data.result]);
+    const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, t.behind, t.broke, data.preview, data.result]);
     const left = story.extras(data.records || [], data.documents);
     const text = left.map((d) => attachment(d.name, d.name, t.status === "approval", `<div class="fold-body">${d.html}</div>`)).join("");
     story.atEnd(data.changed ? `<details class="turn-more"><summary>${UI.icon("steps")} ${changedInShort(data.changed)}</summary><pre>${diffStat(data.changed)}</pre></details>` : "");
@@ -578,7 +588,8 @@ async function pageTask(id) {
     const live = document.getElementById("task-live");
     if (live) {
       live.classList.toggle("live", t.status === "running");
-      live.textContent = t.status === "running" ? working(t, story.last()) : "";
+      const waits = t.behind ? `This job ${after(t)}. Nothing to press.` : t.status === "broke" ? t.broke : ""; // a question says it itself
+      live.textContent = t.status === "running" ? working(t, story.last()) : waits;
     }
     // redrawn only when the mark changes, so words being typed are not wiped
     const mark = JSON.stringify([["done", "closed", "waiting"].includes(t.status), data.rated]);
@@ -602,7 +613,7 @@ function working(t, last) {
   const since = (ms) => took(Math.max(0, (Date.now() - ms) / 1000));
   if (t.checking) return `Checking the work: ${t.checking} · ${since(t.checking_since * 1000)}`;
   const doing = last ? `: ${short(last.text).replace(/\s+/g, " ").slice(0, 80)}` : "";
-  return [`${t.role} is working`, t.since ? since(t.since * 1000) : "", last && last.at ? `${since(Date.parse(last.at))} ago${doing}` : ""].filter(Boolean).join(" · ");
+  return [t.role, t.since ? since(t.since * 1000) : "", last && last.at ? `${since(Date.parse(last.at))} ago${doing}` : ""].filter(Boolean).join(" · ");
 }
 
 function drawRating(t, rated, refresh) {
@@ -767,7 +778,7 @@ async function showShots(id, box) {
 function drawTaskState(t, data, refresh) {
   document.getElementById("task-head").innerHTML = UI.header({
     title: t.title,
-    badgeHtml: crewPill(t.status),
+    badgeHtml: crewPill(t.broke ? "broke" : t.status),
     actionsHtml: `<a href="#/c/todos/${encodeURIComponent(t.id)}">open the item</a>`,
     leadHtml: t.why ? `<p class="lead bad-text">${esc(t.why)}</p>` : "",
   });
@@ -790,7 +801,7 @@ function drawTaskState(t, data, refresh) {
       ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: ship ? "" : "primary", icon: "check", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
       ${ship ? UI.button("Ship", { kind: "primary", icon: "ship", id: "task-ship", title: "Check again, then push" }) : ""}
       ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : "Approve", { kind: "primary", icon: "check", id: "task-approve" }) : ""}
-      ${t.status === "queued" || t.status === "held" ? UI.button("Start", { kind: "primary", icon: "play", id: "task-run" }) : ""}</div>`;
+      ${t.broke ? UI.button("Restart", { kind: "primary", icon: "play", id: "task-run" }) : (t.status === "queued" && !t.behind) || t.status === "held" ? UI.button("Start", { kind: "primary", icon: "play", id: "task-run" }) : ""}</div>`;
   const stays = `Anything it already changed or committed in ${esc(t.project)} stays.`;
   const takeAway = (buttonId, path, question, done) => {
     const button = document.getElementById(buttonId);

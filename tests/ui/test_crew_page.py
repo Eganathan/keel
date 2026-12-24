@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -563,3 +564,38 @@ def test_a_finished_item_is_asked_about_before_it_is_reopened(
     status, result = new(live, prompt="@backlog:app-old", reopen=True)
     assert status == 200 and result["started"]
     assert ws_of(root).get_item("todos", "app-old").state == "in-progress"
+
+
+def test_a_waiting_job_names_the_one_it_is_behind(live: Client, root: Path) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    first, second = new(live)[1]["id"], new(live, prompt="add a date")[1]["id"]
+    ws = ws_of(root)
+    crew.remember(ws.root, first, status="running", pid=os.getpid())
+    crew_log.add(ws.root, first, "tool", "Edit index.html")
+    with crew.project_lock(ws.root, "app"):
+        rows = {r["id"]: r for r in live.get("/api/crew")[1]["tasks"]}
+        one = live.get(f"/api/crew/task?id={second}")[1]["task"]
+    title = rows[first]["title"]
+    assert rows[first]["latest"]["text"] == "Edit index.html" and not rows[first]["behind"]
+    assert rows[second]["behind"] == one["behind"] == title
+
+
+def test_a_job_that_died_or_kept_failing_can_be_restarted(
+    live: Client, root: Path, started: list[str]
+) -> None:
+    live.post("/api/crew/guard", {"project": "app"})
+    task = new(live)[1]["id"]
+    ws = ws_of(root)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    crew.remember(ws.root, task, status="running", pid=gone.pid)
+    row = live.get("/api/crew")[1]["tasks"][0]
+    assert row["status"] == "broke" and row["broke"] == "The agent stopped unexpectedly."
+    assert live.get("/api/crew/counts")[1]["needs"] == 1
+
+    crew.remember(ws.root, task, status="waiting", failures=3, question="It failed 3 times.")
+    row = live.get("/api/crew")[1]["tasks"][0]
+    assert row["status"] == "waiting" and row["broke"] == "It failed 3 times."
+    assert live.post("/api/crew/run", {"id": task})[1]["started"]
+    after = crew.load_state(ws.root)[task]
+    assert after["status"] == "retry" and after["failures"] == 0

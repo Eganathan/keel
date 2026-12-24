@@ -265,6 +265,14 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .tasks a.task .what { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12px; font-variant-numeric: tabular-nums; }
 .tasks a.task .t { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tasks a.task .job-team { flex: none; max-width: 45%; margin: 0; justify-content: flex-end; }
+/* a job at work stands out from everything that is only listed */
+.tasks a.task.now-working { align-items: flex-start; gap: 14px; margin-bottom: 8px; padding: 14px 16px; border: 1px solid var(--info); border-radius: 12px; background: color-mix(in srgb, var(--info) 9%, transparent); animation: working-glow 1.6s ease-in-out infinite; animation-delay: var(--beat, 0s); }
+.tasks a.task.now-working .what { gap: 3px; }
+.tasks a.task.now-working .t { font-size: 15.5px; font-weight: 600; }
+.tasks a.task.now-working .doing { font-size: 13px; color: var(--info); }
+.tasks a.task.now-working .last { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes working-glow { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--info) 28%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tasks a.task.now-working { animation: none; } }
 .steps { display: inline-flex; gap: 3px; flex-wrap: wrap; font: 11px var(--mono); color: var(--muted); }
 .steps b { font-weight: 500; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; }
 .steps b.done { color: var(--ok); }
@@ -404,6 +412,7 @@ button[data-mic][aria-pressed="true"] { color: var(--bad); border-color: var(--b
 .pill.live::before, nav .count.live::before, #task-live.live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--info); animation: pulse 1.2s ease-in-out infinite; }
 .pill.live::before { margin-right: 0; }
 .crew-chip.live, .tl-turn.live::before { animation: pulse-ring 1.2s ease-in-out infinite; }
+.tl-turn.live::before { background: var(--info); border-color: var(--info); }
 @keyframes pulse { 50% { opacity: .2; transform: scale(.65); } }
 @keyframes pulse-ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--info) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .pill.live::before, nav .count.live::before, #task-live.live::before, .crew-chip.live, .tl-turn.live::before { animation: none; } }
