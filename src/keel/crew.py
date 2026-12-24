@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import hashlib
 import json
 import os
@@ -285,6 +286,21 @@ def busy(root: Path, project: str) -> bool:
         return not free
 
 
+def is_working(root: Path, entry: dict[str, Any], project: str) -> bool:
+    """True only while this job's own runner is alive and holds the project: another job may hold it instead."""
+    if entry.get("status") != "running" or not busy(root, project):
+        return False
+    pid = int(entry.get("pid", 0))
+    if pid > 1:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:  # alive, and someone else's
+            pass
+    return True
+
+
 def remember(root: Path, task: str, **changes: Any) -> None:
     with _locked(root / "local" / "crew-state.lock"):
         state = load_state(root)
@@ -420,10 +436,11 @@ def halt(workspace: Workspace, project: str) -> int:
     for item in tasks(workspace):
         if str(item.fields.get("project") or "") != project or item.state in FINISHED:
             continue
-        status = str(state.get(item.id, {}).get("status", ""))
-        if status == "running" and busy(workspace.root, project):
+        entry = state.get(item.id, {})
+        status = str(entry.get("status", ""))
+        if is_working(workspace.root, entry, project):
             _quiet(workspace, item.id)
-        elif status not in RUNNABLE | {"limited"}:
+        elif status not in RUNNABLE | {"running", "limited"}:
             continue
         remember(workspace.root, item.id, status="waiting", question=HALTED)
         crew_log.add(workspace.root, item.id, "keel", HALTED)
@@ -563,7 +580,7 @@ def stop(workspace: Workspace, task: str) -> bool:
     pid = int(entry.get("pid", 0))
     if entry.get("status") != "running" or not entry.get("detached") or pid <= 1:
         return False
-    if not busy(root, _project(workspace, task)):
+    if not is_working(root, entry, _project(workspace, task)):
         return False  # it has already ended, and its number may belong to another process now
     with contextlib.suppress(ProcessLookupError):
         os.killpg(pid, signal.SIGTERM)
@@ -575,8 +592,9 @@ def stop(workspace: Workspace, task: str) -> bool:
 def hold(workspace: Workspace, task: str) -> bool:
     """Stop, said from the phone: a running job is ended, a queued one is held, one that already waits for the owner
     stays as it is. False when its agent was started in a terminal and can only be stopped there."""
-    status = str(load_state(workspace.root).get(task, {}).get("status", ""))
-    if status == "running" and busy(workspace.root, _project(workspace, task)):
+    entry = load_state(workspace.root).get(task, {})
+    status = str(entry.get("status", ""))
+    if is_working(workspace.root, entry, _project(workspace, task)):
         return stop(workspace, task)
     if status in RUNNABLE | {"running", "limited"}:
         remember(workspace.root, task, status="waiting", question=STOPPED)
@@ -589,11 +607,12 @@ def start(workspace: Workspace, item: Item) -> dict[str, Any]:
     project = str(item.fields.get("project") or "")
     cfg = load_config(workspace.root)
     resuming = bool(load_state(workspace.root).get(item.id, {}).get("session"))
+    # asked first: what a working agent has not committed yet is its own, and no reason to warn
+    if busy(workspace.root, project):
+        return {"started": False, "why": "an agent is at work there; this one follows"}
     if why := blocker(workspace, item, resuming):
         return {"started": False, "why": why}
     at_work = sum(busy(workspace.root, pid) for pid in project_paths(workspace))
-    if busy(workspace.root, project):
-        return {"started": False, "why": "an agent is at work there; this one follows"}
     if at_work >= cfg.max_parallel:
         return {
             "started": False,
@@ -606,7 +625,7 @@ def start(workspace: Workspace, item: Item) -> dict[str, Any]:
 def _quiet(workspace: Workspace, task: str) -> None:
     """End its agent before the job is taken away; one started in a terminal can only be stopped there."""
     entry = load_state(workspace.root).get(task, {})
-    working = entry.get("status") == "running" and busy(workspace.root, _project(workspace, task))
+    working = is_working(workspace.root, entry, _project(workspace, task))
     if working and not stop(workspace, task):
         raise ConflictError("an agent started in a terminal is working on it: stop it there first")
 
@@ -700,7 +719,7 @@ def pick(
         working = busy(workspace.root, where)
         if status == "limited" and time.time() >= float(entry.get("resume_at", 0)):
             status = "retry"
-        if status == "running" and not working:
+        if status == "running" and not is_working(workspace.root, entry, where):
             status = "retry"  # its runner is gone
         if status not in RUNNABLE:
             held[item.id] = status
@@ -1055,6 +1074,13 @@ def turn(
 # -- recording what happened ----------------------------------------------------------------------------------------
 
 
+def _checking(root: Path, task: str, command: str) -> None:
+    """The project's check has started (or, with nothing, ended): the page shows it as work."""
+    remember(root, task, checking=command, checking_since=time.time() if command else 0)
+    if command:
+        crew_log.add(root, task, "tool", f"Checking: {command}")
+
+
 def _work(
     cfg: Config,
     line: list[str],
@@ -1064,6 +1090,7 @@ def _work(
     check: list[str],
     writes: bool,
     project: str = "",
+    checking: Callable[[str], None] = lambda _command: None,
 ) -> Outcome:
     """One turn and, when it changed the project, the project's own check, run by Keel."""
     before = _git(folder, "rev-parse", "HEAD")
@@ -1074,7 +1101,12 @@ def _work(
         return replace(got, kind="failed", text="it changed files, which this role may not")
     got = replace(got, moved=_git(folder, "rev-parse", "HEAD") != before)
     if got.kind == "done" and check and got.moved:
-        got = replace(got, checked=" ".join(check), broke=team.run_check(folder, check))
+        checking(" ".join(check))  # it takes minutes: say so while it runs
+        try:
+            broke = team.run_check(folder, check)
+        finally:
+            checking("")
+        got = replace(got, checked=" ".join(check), broke=broke)
     steps = ""
     if writes and got.kind == "done" and not got.broke:
         steps = to_verify.section(got.body, folder)
@@ -1535,6 +1567,7 @@ def run_round(
                 ran=model,
                 resumed=session,
                 since=time.time(),
+                checking="",
                 base=str(entry.get("base") or _git(folder, "rev-parse", "HEAD")),
             )
             who = card.id if card else "worker"
@@ -1557,7 +1590,8 @@ def run_round(
             if preview.get("command") and not allowed(workspace.root, "previews", project, preview):
                 mine = replace(cfg, previews={})
             job = (mine, line, folder, run, follow, check, writes)
-            running[pool.submit(_work, *job, str(item.fields.get("project") or ""))] = item
+            checking = functools.partial(_checking, workspace.root, item.id)
+            running[pool.submit(_work, *job, project, checking)] = item
         for future in as_completed(running):
             item = running[future]
             fresh = workspace.get_item(TODOS, item.id)

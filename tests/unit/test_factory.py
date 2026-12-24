@@ -4,6 +4,8 @@ stands in for `claude -p`; the workspace, git and the guard are real."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,7 @@ import pytest
 from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 from tests.unit.test_crew import quiet, says, status, ws  # noqa: F401
 
-from keel import crew, crew_log, roles, shot, skills
+from keel import crew, crew_log, roles, shot, skills, team
 from keel.errors import ValidationError
 from keel.store import Workspace
 
@@ -135,6 +137,17 @@ def test_two_runners_never_work_the_same_project(ws: Workspace) -> None:  # noqa
         chosen, held = crew.pick(ws, 3, project="alpha")
         assert chosen == [] and held["one"] == "running"
     assert not crew.busy(ws.root, "alpha")
+
+
+def test_a_job_whose_own_runner_is_gone_is_not_working(ws: Workspace) -> None:  # noqa: F811
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    crew.remember(ws.root, "one", status="running", pid=gone.pid)
+    with crew.project_lock(ws.root, "alpha"):  # another job of the project holds it
+        assert not crew.is_working(ws.root, crew.load_state(ws.root)["one"], "alpha")
+        assert crew.pick(ws, 3, project="alpha")[1]["one"] == "next"
+        crew.remember(ws.root, "one", pid=os.getpid())
+        assert crew.is_working(ws.root, crew.load_state(ws.root)["one"], "alpha")
 
 
 def test_the_steps_of_an_agent_are_recorded_as_they_happen(ws: Workspace) -> None:  # noqa: F811
@@ -719,3 +732,29 @@ def test_a_writer_drafts_alone_and_the_same_writer_takes_the_corrections(auto: W
     assert step(auto, again) == "done"
     assert flag(again.calls[0], "--resume") == "s-1"  # it remembers what it wrote
     assert "shorter, please" in flag(again.calls[0], "-p")
+
+
+def test_the_projects_check_shows_as_work_while_it_runs(
+    auto: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def check(folder: Path, command: list[str]) -> str:
+        seen.append((entry(auto)["checking"], crew_log.read(auto.root, "one")[-1]["text"]))
+        return ""
+
+    monkeypatch.setattr(team, "run_check", check)
+    crew.remember(auto.root, "one", flow="quick")
+    crew.allow(auto.root, "checks", "alpha", "true")
+    step(auto, committing("built.txt", says("CREW: DONE built")), checks={"alpha": "true"})
+    assert seen == [("true", "Checking: true")]
+    assert entry(auto)["checking"] == ""
+
+
+def test_a_working_agents_own_changes_are_not_a_warning(
+    ws: Workspace,  # noqa: F811
+) -> None:
+    (ws.root.parent / "alpha" / "half-done.txt").write_text("x")
+    with crew.project_lock(ws.root, "alpha"):
+        told = crew.start(ws, ws.get_item("todos", "one"))
+    assert told == {"started": False, "why": "an agent is at work there; this one follows"}

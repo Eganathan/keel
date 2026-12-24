@@ -400,6 +400,13 @@ button[data-mic][aria-pressed="true"] { color: var(--bad); border-color: var(--b
 @keyframes listening { 50% { background: color-mix(in srgb, var(--bad) 18%, transparent); } }
 .crew-chip.now { box-shadow: 0 0 0 1px var(--hue); }
 .crew-chip.later { opacity: .45; }
+/* pulsing means something is running right now, and nothing else does it */
+.pill.live::before, nav .count.live::before, #task-live.live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--info); animation: pulse 1.2s ease-in-out infinite; }
+.pill.live::before { margin-right: 0; }
+.crew-chip.live, .tl-turn.live::before { animation: pulse-ring 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .2; transform: scale(.65); } }
+@keyframes pulse-ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--info) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .pill.live::before, nav .count.live::before, #task-live.live::before, .crew-chip.live, .tl-turn.live::before { animation: none; } }
 .mentions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .mentions[hidden] { display: none; }
 /* a backlog suggestion carries its title: it reads as one line of text that wraps, never wider than the screen */

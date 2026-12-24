@@ -4,7 +4,11 @@
 
 let crewTimer = null;
 const CREW_STATUS = { approval: ["Approve", "warn"], waiting: ["Question", "warn"], running: ["Working", "info"], limited: ["Waiting for the limit", "warn"], queued: ["Waiting to start", ""], held: ["Cannot start", "bad"], done: ["Check it", "ok"], closed: ["Closed", ""] };
-const crewPill = (status) => UI.pill(...(CREW_STATUS[status] || [status || "", ""]));
+// "live" pulses: only for work that is really going on
+const crewPill = (status) => {
+  const [text, tone] = CREW_STATUS[status] || [status || "", ""];
+  return UI.pill(text, status === "running" ? `${tone} live` : tone);
+};
 // the roles of a job, in the colours they have on its page. A finished job shows everyone who worked on it;
 // one still going shows its plan, the current one ringed and the rest faded
 const stepChips = (t) => {
@@ -14,7 +18,7 @@ const stepChips = (t) => {
   return `<span class="job-team">${chips.map((s, i) => {
     const id = Object.keys(WHO).find((key) => WHO[key] === s) || "other";
     const step = i - before.length;
-    const at = over || step < 0 || ["done", "closed"].includes(t.status) || step < t.step ? "" : step === t.step ? "now" : "later";
+    const at = over || step < 0 || ["done", "closed"].includes(t.status) || step < t.step ? "" : step === t.step ? (t.status === "running" ? "now live" : "now") : "later";
     return `<span class="crew-chip role-${id} ${at}"><b>${esc(s)}</b></span>`;
   }).join("")}</span>`;
 };
@@ -238,7 +242,11 @@ function drawTasks(all) {
     const facts = [esc(t.project), t.at ? day(t.at) : "", t.seconds ? took(t.seconds) : "", t.cost ? `$${t.cost.toFixed(2)}` : "", t.rating ? `rated ${t.rating}/5` : ""].filter(Boolean).join(" · ");
     return `<a class="task" href="#/crew/${esc(t.id)}">${crewPill(t.status)}<span class="what"><span class="t" title="${esc(t.why || t.question || t.title)}">${esc(t.title)}</span><span class="muted">${facts}${doing(t) ? ` · ${doing(t)}` : ""}</span></span>${stepChips(t)}</a>`;
   };
-  const doing = (t) => t.status === "running" && t.since ? `${esc(t.role)} working for ${took(Date.now() / 1000 - t.since)}` : "";
+  const doing = (t) => {
+    if (t.status !== "running" || !t.since) return "";
+    if (t.checking) return `checking the work for ${took(Date.now() / 1000 - t.checking_since)}`;
+    return `${esc(t.role)} working for ${took(Date.now() / 1000 - t.since)}`;
+  };
   const line = tasks.length ? `<p class="muted">${many("running")} working · ${many("approval", "waiting")} need you · ${many("done")} to check</p>` : "";
   box.innerHTML = line + (groups.map(([title, statuses]) => {
     const rows = tasks.filter((t) => statuses.includes(t.status));
@@ -326,7 +334,7 @@ function timeline(box) {
     const about = `${clock(turn.at)} → ${clock(row.at)}, ${day(row.at)}${spent ? ` · $${spent.cost.toFixed(2)}` : ""}`;
     turn.el.querySelector(".tl-when").textContent = took(seconds);
     for (const el of turn.el.querySelectorAll(".tl-when, .tl-head")) el.title = about;
-    turn.el.classList.remove("now");
+    turn.el.classList.remove("now", "live");
     turn.el.dataset.to = Date.parse(row.at) / 1000;
     if (back) {
       sent += 1;
@@ -368,6 +376,13 @@ function timeline(box) {
       const next = upcoming.map((title) => `<div class="tl tl-next"><strong>${esc(title)}</strong> <span class="muted">next</span></div>`).join("");
       tail.innerHTML = `${next}<div class="tl tl-finish ${status === "running" ? "tl-next" : ""}">${head(`<strong>End</strong> <span class="muted">${esc(ENDS[status] || "")}</span>`, "", status === "running" ? "" : moment(latest))}</div>`;
       box.querySelector(".tl-start .tl-head").title = moment(first);
+      // a turn with no reply is at work only while the job is, and then only the latest one
+      const open = [...box.querySelectorAll(".tl-turn.now")];
+      const current = status === "running" ? open[open.length - 1] : null;
+      for (const el of open) {
+        el.classList.toggle("live", el === current);
+        el.querySelector(".tl-when").textContent = el === current ? "working…" : "no reply";
+      }
     },
     last: () => last,
     // said once, here: what the job has cost in money, time and tokens, then a chip for each role. The rest is a
@@ -524,6 +539,7 @@ async function crewCounts() {
   badge.textContent = parts.length ? parts[0].join(" ") : "";
   badge.title = parts.map((part) => part.join(" ")).join(", ");
   badge.hidden = !parts.length;
+  badge.classList.toggle("live", !!n.working);
   if (n.working) countTimer = setTimeout(() => crewCounts().catch(() => {}), 5000);
 }
 
@@ -560,7 +576,10 @@ async function pageTask(id) {
     watchShots(t.id);
     markCommits(main, (data.result?.commits || []).map((c) => c.hash));
     const live = document.getElementById("task-live");
-    if (live) live.textContent = t.status === "running" ? working(t, story.last()) : "";
+    if (live) {
+      live.classList.toggle("live", t.status === "running");
+      live.textContent = t.status === "running" ? working(t, story.last()) : "";
+    }
     // redrawn only when the mark changes, so words being typed are not wiped
     const mark = JSON.stringify([["done", "closed", "waiting"].includes(t.status), data.rated]);
     if (mark !== marked) { marked = mark; drawRating(t, data.rated, refresh); }
@@ -581,8 +600,9 @@ async function pageTask(id) {
 // "is it doing anything?": who, for how long, and when it last did something
 function working(t, last) {
   const since = (ms) => took(Math.max(0, (Date.now() - ms) / 1000));
+  if (t.checking) return `Checking the work: ${t.checking} · ${since(t.checking_since * 1000)}`;
   const doing = last ? `: ${short(last.text).replace(/\s+/g, " ").slice(0, 80)}` : "";
-  return [`● ${t.role} is working`, t.since ? since(t.since * 1000) : "", last && last.at ? `${since(Date.parse(last.at))} ago${doing}` : ""].filter(Boolean).join(" · ");
+  return [`${t.role} is working`, t.since ? since(t.since * 1000) : "", last && last.at ? `${since(Date.parse(last.at))} ago${doing}` : ""].filter(Boolean).join(" · ");
 }
 
 function drawRating(t, rated, refresh) {

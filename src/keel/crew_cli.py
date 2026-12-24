@@ -134,6 +134,9 @@ def _status(workspace: Workspace, cfg: crew.Config) -> int:
             print(f"limited  {task}: {state[task].get('question', '')}")
         elif why == "approval":
             print(f"APPROVE  {task}: {state[task].get('question', '')} (keel crew approve {task})")
+        elif why == "running":
+            check = state[task].get("checking")
+            print(f"working  {task}" + (f": checking, {check}" if check else ""))
         else:
             print(f"held     {task}: {why}")
     done = [t for t, e in state.items() if e.get("status") == "done"]

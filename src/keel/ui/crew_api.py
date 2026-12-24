@@ -127,8 +127,8 @@ def _row(
     why = ""
     if item.state in crew.CLOSED:
         status = "closed"
-    if status == "running" and not crew.busy(ws.root, project):
-        status = ""  # its runner is gone
+    if status == "running" and not crew.is_working(ws.root, entry, project):
+        status = "retry"  # its runner is gone: the next one picks it up
     if status == "done" and item.state not in crew.FINISHED:
         status = ""  # sent back
     if (
@@ -161,6 +161,8 @@ def _row(
         "pause": [p for p in entry.get("pause", []) if p in roles.ROLES],
         "held_back": status == "approval" and bool(entry.get("held_back")),
         "since": float(entry.get("since", 0)) if status == "running" else 0,
+        "checking": str(entry.get("checking", "")) if status == "running" else "",
+        "checking_since": float(entry.get("checking_since", 0)) if status == "running" else 0,
         "later": [{"id": n, "title": roles.ROLES[n].title} for n in names[step + 1 :]],
         "state": item.state,
     }
@@ -255,8 +257,9 @@ def api_counts(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
     for item in ws.list_items(crew.TODOS, skip_invalid=True):
         if crew.TAG not in item.tags or item.state in crew.CLOSED:
             continue
-        status = str(entries.get(item.id, {}).get("status", ""))
-        if status == "running" and crew.busy(ws.root, str(item.fields.get("project") or "")):
+        entry = entries.get(item.id, {})
+        status = str(entry.get("status", ""))
+        if crew.is_working(ws.root, entry, str(item.fields.get("project") or "")):
             found["working"] += 1
         elif status in {"approval", "waiting"}:
             found["needs"] += 1
