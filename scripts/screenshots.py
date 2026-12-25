@@ -329,6 +329,22 @@ def add_crew(ws: Workspace, hub: Path) -> None:
             ws.move_through(crew.TODOS, task, "testing")
 
 
+def add_costs(ws: Workspace) -> None:
+    """Made-up turns, so Home has a week of costs and one job behind an expensive day."""
+    tasks = sorted(crew.load_state(ws.root))
+    now = datetime.datetime.now().astimezone()
+    for ago, job, cost, outcome in (
+        (6, 1, 1.9, "done"), (5, 2, 2.4, "done"), (4, 1, 1.2, "done"), (2, 2, 2.8, "done"),
+        (1, 1, 2.1, "done"), (0, 1, 0.9, "done"), (0, 0, 3.1, "failed"), (0, 0, 2.6, "done"),
+    ):  # fmt: skip
+        path = crew.documents_path(ws.root, tasks[job]) / "turns.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        at = (now - datetime.timedelta(days=ago)).isoformat(timespec="seconds")
+        row = {"at": at, "role": "worker", "cost": cost, "seconds": 300, "outcome": outcome}
+        with path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(row) + "\n")
+
+
 def build(hub: Path) -> Workspace:
     for name in PROJECTS:
         (hub / "projects" / name).mkdir(parents=True)
@@ -492,7 +508,13 @@ def main() -> int:
         # never the real machine's settings: they would show in the pictures
         os.environ["KEEL_HOME"] = str(Path(folder) / "keel-home")
         os.environ["CLAUDE_CONFIG_DIR"] = str(Path(folder) / "claude-config")
+        named = Path(folder) / "gitconfig"
+        named.write_text(
+            "[user]\n\tname = Asha Rao\n\temail = asha@example.com\n", encoding="utf-8"
+        )
+        os.environ["GIT_CONFIG_GLOBAL"] = str(named)  # Home greets by git's name
         ws = build(hub)
+        add_costs(ws)
         os.environ["ACME_BOT_TOKEN"] = ":".join(
             ["1", "x" * 30]
         )  # a fake token, so the demo connector reads as ready

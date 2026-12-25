@@ -126,7 +126,7 @@
   <section id="see" aria-labelledby="see-h">
     <div class="section-heading"><h2 id="see-h">See it</h2></div>
     <p class="lead">The web page you get from <code>keel ui</code>. It runs on your machine and shows the same data your agent works with. These screens use made-up data.</p>
-    <figure class="shot wide"><img src="img/home.png" width="1360" height="860" loading="lazy" alt="The Keel home page: jobs and todos that need you, each with a button, then what is running and what is in progress"><figcaption><strong>Home.</strong> What needs you, with the button to deal with it. Then which agents are working and what is in progress.</figcaption></figure>
+    <figure class="shot wide"><img src="img/home.png" width="1360" height="860" loading="lazy" alt="The Keel home page: a greeting, counts of the work, the week's cost by day with a line naming the job behind an expensive day, then what needs you, each with a button, and what is running"><figcaption><strong>Home.</strong> What needs you, with the button to deal with it, and what your agents cost this week. If today is far above a usual day, it names the job.</figcaption></figure>
     <div class="shots">
       <figure class="shot"><img src="img/crew.png" width="1360" height="860" loading="lazy" alt="The Crew page: a box to type a job, one job at work, two that need you and one to check"><figcaption><strong>Crew.</strong> Type a job and agents work it. The page says who is working and which job needs you.</figcaption></figure>
       <figure class="shot"><img src="img/crew-job.png" width="1360" height="860" loading="lazy" alt="One crew job as a timeline: what was asked, the worker's turn, the QA turn and an Accept button"><figcaption><strong>A job.</strong> One line from what you asked to what you got, with every step to open.</figcaption></figure>
@@ -154,6 +154,7 @@
       <article class="panel card"><h3>Reports and messages</h3><p>PDF reports from Markdown using a browser you already have, and messages to Telegram, Cliq or email, with the secret kept as a reference and a preview before every send.</p></article>
       <article class="panel card"><h3>GitHub, and your own add-ons</h3><p>Read issues and pull requests beside your work, start a job from an issue, and have an agent that only reads review a pull request. GitHub, Discord, Smriti and Sabha are small programs you switch on. <a href="https://github.com/Eganathan/keel/blob/main/docs/addons.md">Write your own</a> in any language.</p></article>
       <article class="panel card"><h3>On your phone</h3><p>Open the same page through a private network such as Tailscale: scan a code once, then answer, start and follow jobs. Or let Telegram ping you when Claude Code stops, and reply to go on. Allowing everything, secrets and shipping stay at the computer.</p></article>
+      <article class="panel card"><h3>One goal, many tasks</h3><p>Say what you want to reach, across projects if need be. An agent splits it into jobs, you approve the plan once, they run in order, and another agent checks the result against your goal.</p></article>
       <article class="panel card"><h3>Numbers you can act on</h3><p>What the crew costs by role and by job, how often it fails or asks, and whether it beat plain Claude on a job you already finished. <strong>Look now</strong> asks Claude once for suggestions, each with its evidence, and waits for you.</p></article>
       <article class="panel card"><h3>One chat over every project</h3><p>Ask about all your projects in one conversation. It reads and never changes: when something should be done it proposes a job, and only your click starts it.</p></article>
     </div>
@@ -247,9 +248,14 @@ keel ui</code></pre></div>
           <li>Editing a collection's fields from the web page</li>
           <li><code>keel feedback</code> to report a problem on the repository</li>
         </ul></article>
-      <article class="panel card"><h3>Not yet</h3>
+      <article class="panel card"><h3>Coming next</h3>
         <ul class="plain">
-          <li>A crew that runs on agents other than Claude Code</li>
+          <li>Other models, such as Gemini, OpenAI and DeepSeek, as an add-on</li>
+          <li>A crew that runs on more than Claude</li>
+          <li>The way to a stable release: outside users, a security review, then fixes only</li>
+        </ul>
+        <h3 style="margin-top:1.25rem">Not yet</h3>
+        <ul class="plain">
           <li>Windows, and sprints with carry-over</li>
           <li>A session hook for agents other than Claude Code (they are told to call the briefing first)</li>
           <li>A hosted, multi-user version with a full audit trail</li>

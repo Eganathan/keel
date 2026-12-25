@@ -481,8 +481,6 @@ be taken back on the same page.
 
 ### One goal, many tasks
 
-*After 0.1.0a11: this is in the code on GitHub and comes with the next release.*
-
 For something bigger than one job, choose **Goal** in the Crew form, or run `keel crew plan shop "Let people download
 the product list"`. What happens:
 
