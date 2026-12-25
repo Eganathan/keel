@@ -55,6 +55,12 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         help="check an action: its files and script, and its own tests once approved",
     )
     checked.add_argument("id", help="the action id")
+    added = sub.add_parser(
+        "add",
+        parents=parents,
+        help="copy a starter action into .keel/actions/; it waits until you read and approve it",
+    )
+    added.add_argument("id", help=f"one of: {', '.join(actions.starters())}")
     made = sub.add_parser(
         "new", parents=parents, help="start a new action from a small one that already passes check"
     )
@@ -156,6 +162,13 @@ def run(args: argparse.Namespace, root: Path) -> int:
         for line in report.lines:
             print(f"{'ok  ' if line.ok else 'FAIL'} {line.text}")
         return 0 if report.ok else 1
+    if command == "add":
+        row = actions.add_starter(root, args.id)
+        print(
+            f"added .keel/actions/{row.id}/, not approved yet: read it with keel actions show {row.id}, "
+            f"then keel actions approve {row.id}"
+        )
+        return 0
     if command == "new":
         try:
             row = actions.scaffold(root, args.id, tuple(args.on))
@@ -277,6 +290,10 @@ def _approve(root: Path, action_id: str) -> int:
     print(actions.review_text(row.action))
     sha = actions.approve(root, action_id)
     print(f"\napproved {action_id} ({sha[:12]}); it stops again if either file changes")
+    if any(e.startswith(actions.CLAUDE) for e in row.action.on):
+        print(
+            "Claude Code calls Keel for it from .claude/settings.local.json: restart Claude Code or open /hooks once"
+        )
     return 0
 
 
@@ -327,4 +344,6 @@ def _run(root: Path, args: argparse.Namespace, as_json: bool) -> int:
         if isinstance(result.output, dict) and result.output.get("text"):
             print(result.output["text"], file=sys.stderr)
         print(f"{args.id} failed: {result.error}", file=sys.stderr)
+    for outcome in [] if as_json else result.chained:
+        print(f"then {outcome.action}: {outcome.warning or outcome.message or 'ran'}")
     return 0 if result.ok else 1

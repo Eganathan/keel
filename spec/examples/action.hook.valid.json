@@ -1,0 +1,9 @@
+{
+  "id": "log-edits",
+  "title": "Log edits",
+  "description": "Keeps a list of the files Claude Code changed.",
+  "tier": "write",
+  "run": "log.py",
+  "on": ["claude:post_tool_use"],
+  "match": ["tool=Edit|Write", "path=src/*"]
+}

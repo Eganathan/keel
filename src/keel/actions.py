@@ -17,10 +17,14 @@ approval, not a sandbox. Each argument also arrives as `KEEL_ARG_<NAME>`, so wra
 
 A `background` action keeps running (a server, a poller, a long job): see `keel.runs`. Any action can be switched
 off, apart from its approval: see `keel.switches`.
+
+`on:` makes an action a hook: it answers Keel's events, Claude Code's (`claude:<event>`, wired by `keel.hooks`) or
+another action finishing (`after_action:<id>`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import json
@@ -37,21 +41,47 @@ from pathlib import Path
 from typing import Any
 
 from keel import frontmatter, logbook, runs, switches
+from keel.carried import WHY, carried
 from keel.errors import ConflictError, KeelError, NotFoundError, ValidationError
+from keel.hookfast import tool_condition
+from keel.projectkey import user_dir
 from keel.spec import validate
 from keel.stamp import read_stamp, stamp
 from keel.switches import project_of as project_of
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 ACTIONS = "actions"
 APPROVALS = "actions.json"  # in local/: per machine, never committed
 USAGE = (
     "action-usage.json"  # in local/: how often each action ran, so unused ones can be found later
 )
+REFUSED = (
+    "refused-approvals.json"  # in the machine's Keel folder: approval files never to be believed
+)
+HOOK_COUNTS = "hook-counts.json"  # in local/: per event and action, fired, blocked, failed and time
 MAX_FILES = 40
 MAX_BYTES = 512_000
 MAX_OUTPUT = 64_000
 DEFAULT_TIMEOUT = 30
 MATCH_KEYS = ("collection", "project", "from", "to", "id")  # what a listener's `match` may test
+CLAUDE = "claude:"
+CLAUDE_EVENTS = (
+    "session_start",
+    "pre_tool_use",
+    "post_tool_use",
+    "prompt_submit",
+    "stop",
+    "notification",
+)
+TOOL_MATCH_KEYS = ("tool", "path")  # what `match` may test on a Claude Code tool event
+TOOL_EVENTS = (CLAUDE + "pre_tool_use", CLAUDE + "post_tool_use")
+CLAUDE_BLOCKING = (CLAUDE + "pre_tool_use", CLAUDE + "prompt_submit", CLAUDE + "stop")
+AFTER_ACTION = "after_action:"
+CHAIN_LIMIT = 3  # an action may set off another, and that another, this many steps and no further
 LISTENER_TIMEOUT = (
     10  # a listener never holds up an action longer than this, whatever its manifest says
 )
@@ -136,6 +166,7 @@ class RunResult:
     exit_code: int | None = None
     duration_ms: int = 0
     action: str = ""
+    chained: list[Outcome] = field(default_factory=list)  # what `after_action` hooks said, in order
 
 
 def _ignored(path: Path, base: Path) -> bool:
@@ -221,22 +252,7 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
     )
     if stray:
         raise ValidationError(f"a hint or choices for {', '.join(stray)}, which is not in args")
-    bad_key = next(
-        (
-            m.partition("=")[0]
-            for m in document.get("match", ())
-            if m.partition("=")[0] not in MATCH_KEYS
-        ),
-        None,
-    )
-    if bad_key is not None:
-        raise ValidationError(f"match: {bad_key!r} is not one of {', '.join(MATCH_KEYS)}")
-    if document.get("mode") == "block" and not any(
-        e.startswith("before_") for e in document.get("on", ())
-    ):
-        raise ValidationError(
-            "mode: a blocking action must listen to a before_ event (only a before_ event can be stopped)"
-        )
+    _check_hook(document)
     return Action(
         id=action_id,
         title=document["title"],
@@ -256,6 +272,32 @@ def parse(action_id: str, text: str, manifest: Path) -> Action:
         arg_help=document.get("arg_help", {}),
         choices={k: tuple(v) for k, v in document.get("choices", {}).items()},
     )
+
+
+def can_block(event: str) -> bool:
+    return event.startswith("before_") or event in CLAUDE_BLOCKING
+
+
+def _check_hook(document: dict[str, Any]) -> None:
+    """Refuse an `on`, `match` and `mode` that could never do what they say."""
+    events = document.get("on", ())
+    claude = [e for e in events if e.startswith(CLAUDE)]
+    for condition in document.get("match", ()):
+        key = condition.partition("=")[0]
+        if key in TOOL_MATCH_KEYS:
+            if not events or any(e not in TOOL_EVENTS for e in events):
+                raise ValidationError(f"match: {key!r} only goes with {', '.join(TOOL_EVENTS)}")
+        elif key not in MATCH_KEYS:
+            raise ValidationError(
+                f"match: {key!r} is not one of {', '.join(MATCH_KEYS + TOOL_MATCH_KEYS)}"
+            )
+        elif claude:
+            raise ValidationError(f"match: {key!r} is not something {claude[0]} has")
+    if document.get("mode") == "block" and not any(can_block(e) for e in events):
+        raise ValidationError(
+            "mode: a blocking action must listen to a before_ event or to one of "
+            f"{', '.join(CLAUDE_BLOCKING)} (nothing else can be stopped)"
+        )
 
 
 def _manifests(root: Path) -> list[tuple[str, Path]]:
@@ -292,8 +334,40 @@ def content_hash(action: Action) -> str:
 
 
 def approvals(root: Path) -> dict[str, Any]:
-    value = _read(_local(root, APPROVALS)).get("approved", {})
+    """This machine's approvals. A `local/` that git tracks came with the repository, so it approves nothing, and that
+    very file is remembered in the owner's own Keel folder as never to be believed, so untracking it changes nothing."""
+    try:
+        data = _local(root, APPROVALS).read_bytes()
+    except OSError:
+        return {}
+    digest = hashlib.sha256(data).hexdigest()
+    if carried(root):
+        _refuse(digest)
+        return {}
+    if digest in _refused():
+        return {}
+    try:
+        document = json.loads(data)
+    except ValueError:
+        return {}
+    value = document.get("approved", {}) if isinstance(document, dict) else {}
     return value if isinstance(value, dict) else {}
+
+
+def _refused_path() -> Path:
+    return user_dir() / REFUSED
+
+
+def _refused() -> list[str]:
+    value = _read(_refused_path()).get("approvals", [])
+    return value if isinstance(value, list) else []
+
+
+def _refuse(digest: str) -> None:
+    known = _refused()
+    if digest not in known:
+        with contextlib.suppress(OSError):
+            _write(_refused_path(), {"approvals": [*known, digest]})
 
 
 def usage(root: Path) -> dict[str, Any]:
@@ -358,6 +432,8 @@ def review_text(action: Action, limit: int = 80) -> str:
     lines = [f"{action.title} ({action.id}): {action.description}", f"declares tier: {action.tier}"]
     if action.on:
         lines.append(f"runs on: {', '.join(action.on)} ({action.mode})")
+    if action.match:
+        lines.append(f"only when: {', '.join(action.match)}")
     if action.background:
         lines.append("keeps running until it ends or is stopped")
     for path in action.files():
@@ -374,29 +450,70 @@ def approve(root: Path, action_id: str, *, by: str | None = None) -> str:
     approves: `draft_action` (the agent that wrote them), `keel actions approve`, the web page."""
     from keel.tools import actor_name
 
+    if carried(root):
+        approvals(root)  # remembers the file that came with the repository
+        raise ConflictError(WHY)
     row = get(root, action_id)
     if row.action is None:
         raise ValidationError(f"{action_id} is not a valid action: {row.problem}")
     if row.status == "no-script":
         raise ConflictError(f"{action_id} names a script that is not there")
     sha = content_hash(row.action)
-    document = _read(_local(root, APPROVALS))
-    approved = document.setdefault("approved", {})
+    approved = approvals(root)  # only what is believed is written back
+    document = {"approved": approved}
     approved[action_id] = {
         "sha": sha,
         "at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         "by": by or actor_name("cli"),
     }
     _write(_local(root, APPROVALS), document)
+    _rewire(root)
     return sha
 
 
 def revoke(root: Path, action_id: str) -> bool:
-    document = _read(_local(root, APPROVALS))
-    removed = document.get("approved", {}).pop(action_id, None) is not None
+    approved = approvals(root)
+    document = {"approved": approved}
+    removed = approved.pop(action_id, None) is not None
     if removed:
         _write(_local(root, APPROVALS), document)
+        _rewire(root)
     return removed
+
+
+def _rewire(root: Path) -> None:
+    """Keep Claude Code's settings in step with which actions are approved and on. It says nothing: a settings file
+    that cannot be understood is left alone, and `keel actions sync` says why."""
+    from keel import hooks  # imported here: hooks is built on this module
+
+    hooks.sync_claude(root)
+
+
+def count_hook(
+    root: Path, event: str, action_id: str, *, blocked: bool, failed: bool, ms: int
+) -> None:
+    """One more time an event ran an action: numbers only, nothing from the event. Never raises."""
+    path = _local(root, HOOK_COUNTS)
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(".lock").open("a") as lock:
+            if fcntl is not None:  # hooks of parallel tool calls finish together
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            document = _read(path)
+            key = f"{event} {action_id}"
+            before = document.get(key)
+            seen: dict[str, Any] = before if isinstance(before, dict) else {}
+            document[key] = {
+                "fired": int(seen.get("fired", 0)) + 1,
+                "blocked": int(seen.get("blocked", 0)) + int(blocked),
+                "failed": int(seen.get("failed", 0)) + int(failed),
+                "ms": int(seen.get("ms", 0)) + ms,
+            }
+            _write(path, document)
+
+
+def hook_counts(root: Path) -> dict[str, Any]:
+    return _read(_local(root, HOOK_COUNTS))
 
 
 def _count(root: Path, action_id: str, ok: bool) -> None:
@@ -419,6 +536,7 @@ def switch(root: Path, action_id: str, on: bool, *, person: bool, by: str) -> No
     switches.set_action(root, action_id, on, person=person, by=by)
     if not on:
         runs.stop(root, action_id)
+    _rewire(root)
 
 
 # -- running -------------------------------------------------------------------------------------------------------
@@ -456,6 +574,7 @@ def run(
     client: str = "cli",
     cap: int | None = None,
     record: bool = True,
+    chain: tuple[str, ...] = (),
 ) -> RunResult:
     """Run an approved action's script. Refuses anything not approved as it is now. Never raises for the script's own
     failure: that is a result with `ok` false, because an action must not be able to break the caller."""
@@ -534,7 +653,73 @@ def run(
         result = RunResult(False, None, f"stopped after {seconds} seconds", None)
     except OSError as error:
         result = RunResult(False, None, f"could not start: {error.strerror or error}", None)
-    return _finish(root, result, started, action_id, client, record)
+    result = _finish(root, result, started, action_id, client, record)
+    if record and result.ok:  # a check's test runs set nothing off
+        result.chained = _after(root, result, chain, client, cap)
+    return result
+
+
+def _after(
+    root: Path, done: RunResult, chain: tuple[str, ...], client: str, cap: int | None
+) -> list[Outcome]:
+    """Run the hooks on `after_action:<id>`. `chain` holds the actions that led here: a chain is at most
+    CHAIN_LIMIT steps and never runs the same action twice."""
+    if os.environ.get("KEEL_PLUGIN") or len(chain) >= CHAIN_LIMIT:
+        return []
+    from keel import hooks
+
+    if hooks.paused():
+        return []
+    event = AFTER_ACTION + done.action
+    document = {"event": event, "id": done.action, "output": done.output}
+    seen = (*chain, done.action)
+    outcomes: list[Outcome] = []
+    for row in listing(root):
+        action = row.action
+        if (
+            action is None
+            or row.status != "approved"
+            or row.id in seen
+            or not hears(action, event, document)
+        ):
+            continue
+        outcomes += _fire(root, action, event, document, client=client, cap=cap, chain=seen)
+    return outcomes
+
+
+def _fire(
+    root: Path,
+    action: Action,
+    event: str,
+    document: dict[str, Any],
+    *,
+    client: str,
+    cap: int | None,
+    chain: tuple[str, ...] = (),
+) -> list[Outcome]:
+    """Run one hook for an event, count it, and say what it (and whatever it set off) said."""
+    try:
+        result = run(
+            root,
+            action.id,
+            {},
+            {**document, "event": event},
+            client=client,
+            cap=cap,
+            chain=chain,
+        )
+    except (KeelError, ValueError) as error:  # it cannot start, or prints what is not text
+        result = RunResult(False, None, str(error), action=action.id)
+    outcome = _outcome(action, result, event, document)
+    count_hook(
+        root,
+        event,
+        action.id,
+        blocked=outcome.block,
+        failed=not result.ok,
+        ms=result.duration_ms,
+    )
+    return [outcome, *result.chained]
 
 
 def _start(
@@ -626,17 +811,20 @@ def _clip(text: Any, limit: int) -> str:
     return " ".join(str(text).split())[:limit]
 
 
-def _hears(action: Action, event: str, document: dict[str, Any]) -> bool:
+def hears(action: Action, event: str, document: dict[str, Any]) -> bool:
     if event not in action.on or action.script is None:
         return False
     for condition in action.match:
         key, _, wanted = condition.partition("=")
-        if str(document.get(key)) not in {w.strip() for w in wanted.split(",")}:
+        if key in TOOL_MATCH_KEYS:  # `tool=Edit|Write`, `path=src/*.py`
+            if not tool_condition(condition, document):
+                return False
+        elif str(document.get(key)) not in {w.strip() for w in wanted.split(",")}:
             return False
     return True
 
 
-def _outcome(action: Action, result: RunResult, event: str) -> Outcome:
+def _outcome(action: Action, result: RunResult, event: str, document: dict[str, Any]) -> Outcome:
     if not result.ok:  # a broken listener never stops anything: fail open, and say so
         return Outcome(
             action.id,
@@ -645,52 +833,61 @@ def _outcome(action: Action, result: RunResult, event: str) -> Outcome:
     said = result.output if isinstance(result.output, dict) else {}
     message = _clip(said["message"], MESSAGE_LIMIT) if said.get("message") else None
     reason = _clip(said["reason"], MESSAGE_LIMIT) if said.get("reason") else None
-    wants_block = bool(said.get("block")) and action.mode == "block" and event.startswith("before_")
+    wants_block = (
+        bool(said.get("block"))
+        and action.mode == "block"
+        and can_block(event)
+        and not document.get("stop_hook_active")  # one hold-up at a stop, never a loop
+    )
     if said.get("text") and not message:
         message = _clip(said["text"], MESSAGE_LIMIT)
     return Outcome(action.id, message, wants_block, reason or message if wants_block else reason)
 
 
 def dispatch(
-    root: Path, event: str, document: dict[str, Any], *, client: str = "cli"
+    root: Path,
+    event: str,
+    document: dict[str, Any],
+    *,
+    client: str = "cli",
+    cap: int | None = LISTENER_TIMEOUT,
 ) -> list[Outcome]:
     """Run every approved action that listens to `event` and matches `document`, in name order. Nothing here raises for
     an action's own failure. A script that is itself running as an action starts no listeners (no loops)."""
-    if os.environ.get("KEEL_PLUGIN"):
+    from keel import hooks
+
+    if os.environ.get("KEEL_PLUGIN") or hooks.paused():
         return []
     outcomes: list[Outcome] = []
     for row in listing(root):
         action = row.action
-        if action is None or row.status != "approved" or not _hears(action, event, document):
+        if action is None or row.status != "approved" or not hears(action, event, document):
             continue
-        outcomes.append(
-            _outcome(
-                action,
-                run(
-                    root,
-                    action.id,
-                    {},
-                    {**document, "event": event},
-                    client=client,
-                    cap=LISTENER_TIMEOUT,
-                ),
-                event,
-            )
-        )
+        outcomes += _fire(root, action, event, document, client=client, cap=cap)
     return outcomes
 
 
 def session_sections(root: Path, *, client: str = "hook") -> list[dict[str, Any]]:
     """The lines approved `session_start` actions add to the briefing. A failing one is left out; each is capped."""
-    if os.environ.get("KEEL_PLUGIN"):
+    from keel import hooks
+
+    if os.environ.get("KEEL_PLUGIN") or hooks.paused():
         return []
     sections: list[dict[str, Any]] = []
     for row in listing(root):
         action = row.action
-        if action is None or row.status != "approved" or not _hears(action, "session_start", {}):
+        if action is None or row.status != "approved" or not hears(action, "session_start", {}):
             continue
         result = run(
             root, action.id, {}, {"event": "session_start"}, client=client, cap=SESSION_TIMEOUT
+        )
+        count_hook(
+            root,
+            "session_start",
+            action.id,
+            blocked=False,
+            failed=not result.ok,
+            ms=result.duration_ms,
         )
         if not result.ok or not isinstance(result.output, dict):
             continue
@@ -922,7 +1119,9 @@ def sync_commands(root: Path, project: Path) -> list[str]:
             if mine is not None and mine.intact and _MARK in mine.body:
                 path.unlink()
                 done.append(f"removed {COMMANDS.as_posix()}/{path.name}")
-    return done
+    from keel import hooks
+
+    return done + hooks.sync_claude(root, project)
 
 
 def remove(root: Path, action_id: str) -> list[str]:
@@ -957,6 +1156,11 @@ def remove(root: Path, action_id: str) -> list[str]:
     counts = usage(root)
     if counts.pop(action_id, None) is not None:
         _write(_local(root, USAGE), counts)
+    fired = hook_counts(root)
+    kept = {k: v for k, v in fired.items() if k.split(" ")[-1] != action_id}
+    if kept != fired:
+        _write(_local(root, HOOK_COUNTS), kept)
+    _rewire(root)
     Audit(root / "local" / "audit.jsonl").record(
         "remove_action", True, ACTIONS, action_id, actor_name("cli"), ", ".join(removed)
     )
@@ -1097,6 +1301,16 @@ print(json.dumps({"text": "hello from __ID__"}))
 """
 
 
+HOOK_SCRIPT = """import json
+import sys
+
+document = json.load(sys.stdin)  # {"action", "args", "event", "workspace"}
+event = document.get("event") or {}  # what happened: data, never a command to run
+# Say something with {"message": "..."}; a blocking action also returns {"block": True, "reason": "..."}.
+print(json.dumps({}))
+"""
+
+
 def scaffold(root: Path, action_id: str, on: tuple[str, ...] = ()) -> Listed:
     """A small action that already passes `check` once approved: edit the files rather than start from nothing."""
     fields: dict[str, Any] = {
@@ -1113,9 +1327,38 @@ def scaffold(root: Path, action_id: str, on: tuple[str, ...] = ()) -> Listed:
         action_id,
         fields,
         "Say what to do with the result.",
-        SCAFFOLD_SCRIPT.replace("__ID__", action_id),
+        # a hook runs often: the new one stays quiet until it is given something to say
+        HOOK_SCRIPT if on else SCAFFOLD_SCRIPT.replace("__ID__", action_id),
         [{"name": "runs", "expect": {"ok": True}}],
     )
+
+
+def starters_dir() -> Path:
+    """The actions shipped with Keel: the packaged copy when installed, otherwise the repository's examples."""
+    packaged = Path(__file__).parent / "_examples" / "actions"
+    if packaged.is_dir():
+        return packaged
+    return Path(__file__).resolve().parents[2] / "examples" / "actions"
+
+
+def starters() -> list[str]:
+    base = starters_dir()
+    return sorted(p.name for p in base.glob("*") if (p / "action.md").is_file())
+
+
+def add_starter(root: Path, name: str) -> Listed:
+    """Copy a starter action into the workspace, never approved: it waits until a person has read it."""
+    if name not in starters():
+        raise NotFoundError(f"there is no starter action {name!r}: {', '.join(starters())}")
+    if any(i == name for i, _ in _manifests(root)) or (actions_dir(root) / name).exists():
+        raise ConflictError(f"action {name} already exists")
+    revoke(root, name)  # an approval left from files deleted by hand does not count for a new copy
+    shutil.copytree(
+        starters_dir() / name,
+        actions_dir(root) / name,
+        ignore=shutil.ignore_patterns("__pycache__", ".*"),
+    )
+    return get(root, name)
 
 
 @dataclass

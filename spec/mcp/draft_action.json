@@ -97,15 +97,10 @@
       "on": {
         "type": "array",
         "items": {
-          "enum": [
-            "before_move",
-            "after_move",
-            "after_add",
-            "after_update",
-            "session_start"
-          ]
+          "type": "string",
+          "pattern": "^(before_move|after_move|after_add|after_update|session_start|claude:(session_start|pre_tool_use|post_tool_use|prompt_submit|stop|notification)|after_action:[a-z0-9][a-z0-9-]{0,40})$"
         },
-        "description": "The events this listens for: before_move, after_move, after_add, after_update, session_start."
+        "description": "Events listened for: before_move, after_move, after_add, after_update, session_start; Claude Code's claude:session_start, claude:pre_tool_use, claude:post_tool_use, claude:prompt_submit, claude:stop, claude:notification; after_action:<id>."
       },
       "match": {
         "type": "array",
@@ -114,14 +109,14 @@
           "type": "string",
           "maxLength": 90
         },
-        "description": "Narrows a listener with key=value pairs: collection, project, from, to, id."
+        "description": "Narrows with key=value: collection, project, from, to, id; for claude tool events tool=Edit|Write, path=src/*."
       },
       "mode": {
         "enum": [
           "advise",
           "block"
         ],
-        "description": "advise (say something) or block (refuse the change; only before_move listeners)."
+        "description": "advise (say something) or block (refuse: before_move, claude:pre_tool_use, claude:prompt_submit, claude:stop)."
       },
       "tests": {
         "type": "array",

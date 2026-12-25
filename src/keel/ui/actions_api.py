@@ -1,5 +1,5 @@
-"""The Controls page's API: actions, what is running, and skills. Thin handlers over `keel.actions`, `keel.runs`
-and `keel.switches`, registered by `server.py`. These are a person's acts, made in their own browser: what is switched
+"""The Controls and Hooks pages' API: actions, what is running, skills and hooks. Thin handlers over `keel.actions`,
+`keel.runs`, `keel.switches` and `keel.hooks`, registered by `server.py`. These are a person's acts, made in their own browser: what is switched
 off here, only the person switches back on. Approving names the hash the person was shown, so what they read is what is
 approved. Each act is written to the audit log."""
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from keel import actions, runs, switches
+from keel import actions, hooks, runs, switches
 from keel.errors import ConflictError, ValidationError
 from keel.tools import Audit
 
@@ -160,7 +160,62 @@ def api_skill_switch(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
-GET = {"/api/actions": api_actions, "/api/actions/one": api_action, "/api/actions/log": api_log}
+def _starters(root: Path) -> list[dict[str, Any]]:
+    """The shipped actions that listen to something, and whether this workspace already has each."""
+    have = {r.id for r in actions.listing(root)}
+    found: list[dict[str, Any]] = []
+    for name in actions.starters():
+        manifest = actions.starters_dir() / name / "action.md"
+        action = actions.parse(name, manifest.read_text(encoding="utf-8"), manifest)
+        if action.on:
+            found.append(
+                {
+                    "id": name,
+                    "title": action.title,
+                    "description": action.description,
+                    "on": list(action.on),
+                    "added": name in have,
+                }
+            )
+    return found
+
+
+def api_hooks(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    root = state.workspace().root
+    return {**hooks.table(root), "starters": _starters(root)}
+
+
+def api_hooks_test(state: Any, query: Query, _b: Any) -> dict[str, Any]:
+    """What would run for a sample of this event. Nothing is run or written."""
+    return hooks.dry_run(state.workspace().root, _id(query, "event"))
+
+
+def api_hooks_pause(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    root = state.workspace().root
+    on = _on(body)  # on: the hooks run
+    if on:
+        hooks.resume(person=True)
+    else:
+        hooks.pause(by="ui", person=True)
+    _audit(root, "resume_hooks" if on else "pause_hooks", "all", "hooks")
+    return {"ok": True, "paused": hooks.paused()}
+
+
+def api_hooks_add(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Copy a starter in, not approved: the page shows its files next, and approving is a separate act."""
+    root = state.workspace().root
+    row = actions.add_starter(root, _id(body))
+    _audit(root, "add_action", row.id)
+    return {"ok": True, "id": row.id}
+
+
+GET = {
+    "/api/actions": api_actions,
+    "/api/actions/one": api_action,
+    "/api/actions/log": api_log,
+    "/api/hooks": api_hooks,
+    "/api/hooks/test": api_hooks_test,
+}
 POST = {
     "/api/actions/approve": api_action_approve,
     "/api/actions/switch": api_action_switch,
@@ -168,6 +223,8 @@ POST = {
     "/api/actions/run": api_action_run,
     "/api/actions/stop": api_action_stop,
     "/api/skills/switch": api_skill_switch,
+    "/api/hooks/pause": api_hooks_pause,
+    "/api/hooks/add": api_hooks_add,
 }
 # A run can take two minutes: these do not hold up the page's other writes (above all, Stop).
 UNLOCKED = frozenset({"/api/actions/run", "/api/actions/stop"})

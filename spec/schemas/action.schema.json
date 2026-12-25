@@ -72,19 +72,36 @@
       "type": "array",
       "uniqueItems": true,
       "items": {
-        "enum": ["before_move", "after_move", "after_add", "after_update", "session_start"]
+        "anyOf": [
+          {
+            "enum": [
+              "before_move",
+              "after_move",
+              "after_add",
+              "after_update",
+              "session_start",
+              "claude:session_start",
+              "claude:pre_tool_use",
+              "claude:post_tool_use",
+              "claude:prompt_submit",
+              "claude:stop",
+              "claude:notification"
+            ]
+          },
+          { "type": "string", "pattern": "^after_action:[a-z0-9][a-z0-9-]{0,40}$" }
+        ]
       },
-      "description": "Events the script listens to."
+      "description": "Events the script listens to: Keel's own, Claude Code's (claude:<event>, wired into .claude/settings.json for approved actions) and after_action:<id>, another action finishing (at most 3 steps in a chain)."
     },
     "match": {
       "type": "array",
       "maxItems": 10,
       "items": { "type": "string", "pattern": "^[a-z_]+=[^=\\s][^\\s]{0,80}$" },
-      "description": "Narrow the events, as key=value (collection, project, from, to)."
+      "description": "Narrow the events, as key=value: collection, project, from, to, id for Keel's events; tool and path (shell-style patterns, alternatives split by |) for claude:pre_tool_use and claude:post_tool_use."
     },
     "mode": {
       "enum": ["advise", "block"],
-      "description": "For a listener: advise only adds a message; block may stop the action. Default advise."
+      "description": "For a listener: advise only adds a message; block may stop the action, on a before_ event, claude:pre_tool_use, claude:prompt_submit or claude:stop. Default advise."
     }
   }
 }

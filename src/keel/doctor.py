@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from keel import actions, logbook, pai, private
+from keel import actions, hooks, logbook, pai, private
 from keel.assets import asset_problems
 from keel.carried import WHY, carried
 from keel.errors import ConflictError, KeelError, ValidationError
@@ -397,6 +397,9 @@ def diagnose(
         pass
     for issue in actions.problems(path):
         run.report.findings.append(Finding("warning", issue.code, issue.where, issue.message))
+    if slowed := hooks.slow(path):
+        named = ", ".join(f"{h['action']} on {h['event']} ({h['average_ms']} ms)" for h in slowed)
+        run.warn("hook-slow", None, f"hooks averaging over a second: {named}; see keel hooks")
     recent = logbook.workspace_log(path).count(
         level="error", since_hours=24
     ) + logbook.user_log().count(level="error", since_hours=24)
