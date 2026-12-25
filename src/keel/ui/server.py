@@ -1267,6 +1267,23 @@ def build_server(folder: Path, create_in: Path, port: int = 0) -> tuple[Threadin
     return server, token
 
 
+def over_ssh(port: int) -> str:
+    """How to open this page on the computer the person sits at, or "" when that is this one."""
+    at = os.environ.get("SSH_CONNECTION", "").split()  # client, its port, this address, its port
+    if len(at) != 4:
+        return ""
+    user = os.environ.get("USER") or "you"
+    door = "" if at[3] == "22" else f"-p {at[3]} "
+    return (
+        "You are on a server, so the link does not open from here. On your own computer:\n"
+        "  1. In a new terminal, and leave it open:\n"
+        f"     ssh {door}-L {port}:127.0.0.1:{port} {user}@{at[2]}\n"
+        "     (or with the name you always use for this server)\n"
+        "  2. Open the link above in your browser.\n"
+        "For your phone, see Settings, Phone.\n"
+    )
+
+
 def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool = True) -> None:
     """Run the UI until interrupted, opening the browser on the session link."""
     server: ThreadingHTTPServer | None = None
@@ -1280,6 +1297,7 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
     if server is None:
         raise KeelError(f"no free port from {port} to {port + 19}: use --port")
     url = f"http://127.0.0.1:{server.server_port}/?t={token}"
+    remote = over_ssh(server.server_port)
     if already := running.join(server):
         print(
             f"Keel is already running for this profile (port {already['port']}). The page asks whether to use it "
@@ -1287,10 +1305,11 @@ def serve(folder: Path, create_in: Path, *, port: int = 8765, open_browser: bool
         )
     print(
         f"Keel is running at {url}\n(Open this exact link: it carries a one-time token.) Press Ctrl-C to stop.\n"
+        f"{remote}"
         "This terminal stays busy while it runs: use another one for other commands.",
         flush=True,
     )
-    if open_browser:
+    if open_browser and not remote:
         webbrowser.open(url)
     if threading.current_thread() is threading.main_thread():
         for name in ("SIGTERM", "SIGHUP"):  # end like Ctrl-C does, so previews are stopped too

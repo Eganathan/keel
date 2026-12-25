@@ -18,6 +18,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - **One switch for the project:** a list at the top of the sidebar shows one project or all of them. What follows it is of that project, issues and pull requests too; Chat, Library and Numbers are under "For all projects".
 - **Nothing blurs while it loads:** the page stays as it is and a thin line runs under the header. Issues and pull requests show what was read last at once.
 - **Setting up an add-on says how:** the steps, the exact permissions, a link to GitHub's token page with them filled in, and one command to save the secret, under any name you choose, so that each use can have a token of its own. Keel then finds it by itself in the environment, in pai or in the keychain. A refusal by GitHub names the permission that is missing.
+- **On a server:** `keel ui` over SSH prints the line to run on your own computer to open the page. `keel --help` starts with the commands you need first.
 - **A new Home:** what needs you, with the button to deal with it, which agents are working, what is in progress and what finished lately, then one box for the next thing. A new workspace shows three steps instead.
 - **One box for everything:** press Cmd or Ctrl and K, or `/`, to go to a page, do something or find an item, with a preview beside the list. Words that match nothing can become a crew job or a todo.
 - **Settings on one page:** what each part is for and how it stands, in three groups, instead of eleven tabs.

@@ -162,7 +162,7 @@ def test_removing_an_action_forgets_its_switch(box: Toolbox) -> None:
 
 def test_the_example_action_in_the_guide_can_be_copied_as_it_is(tmp_path: Path) -> None:
     guide = (Path(__file__).resolve().parents[2] / "docs" / "guide.md").read_text(encoding="utf-8")
-    section = guide.split("## Actions and the Controls page")[1]
+    section = guide.split("## Actions and their page")[1]
     example = section.split("```\n")[1]
     action = actions.parse("preview", example, tmp_path / "preview.md")
     assert action.background and action.args == ("site",)

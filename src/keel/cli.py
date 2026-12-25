@@ -112,6 +112,28 @@ def _resolve_workspace(path: str | None) -> Workspace:
     return Workspace.open(_workspace_folder(path))
 
 
+START = """Keel: your projects, todos and notes, kept so that people and AI agents can both use them.
+
+Start here:
+  keel init                    make a workspace in this folder
+  keel ui                      open it in the browser (on a server: keel ui --help)
+  keel setup                   what is left to set up
+
+Every day:
+  keel briefing                what is in flight
+  keel list todos              the todos; keel show todos ID for one
+  keel add todos ID --title "..." --description "..."
+  keel move todos ID done      move one along
+  keel search WORDS            find anything
+
+Agents and tools:
+  keel crew add TODO           give a todo to the crew; keel crew ls shows its jobs
+  keel addons                  connect GitHub, a chat or a memory
+  keel doctor                  check that all is well
+
+More about one: keel COMMAND --help"""
+
+
 def _common() -> argparse.ArgumentParser:
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument(
@@ -172,12 +194,16 @@ def _shaped(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="keel",
-        description="Keel: agent-ready project workspaces.",
+        usage="keel COMMAND [options]",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=START,
         epilog="New to Keel (a person or an agent)? Run `keel agent-guide` for a one-page guide.",
     )
     parser.add_argument("--version", action="version", version=f"keel {__version__}")
     common, readable = _common(), _readable()
-    commands = parser.add_subparsers(dest="command")
+    commands = parser.add_subparsers(
+        dest="command", metavar="COMMAND", title="every command", prog="keel"
+    )
 
     init = commands.add_parser("init", help="create a workspace (default folder: .keel)")
     init.add_argument("path", nargs="?", default=".keel")
@@ -827,8 +853,15 @@ def build_parser() -> argparse.ArgumentParser:
         "terminal for other commands",
         description="Open the Keel web UI on this machine. It runs in the foreground and keeps this terminal busy "
         "until you press Ctrl+C, so use a separate terminal for other commands.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="On a server (a VPS) the link does not open by itself, because the page is not on the internet:\n"
+        "  1. On the server:         keel ui --no-open\n"
+        "  2. On your own computer:  ssh -L 8765:127.0.0.1:8765 you@your-server\n"
+        "     Leave that terminal open.\n"
+        "  3. Open the link that step 1 printed, in the browser of your own computer.\n"
+        "Everything also works without the page: keel --help",
     )
-    ui.add_argument("--port", type=int, default=8765)
+    ui.add_argument("--port", type=int, default=8765, help="another port (default 8765)")
     ui.add_argument("--no-open", action="store_true", help="do not open the browser")
 
     mcp = commands.add_parser(
