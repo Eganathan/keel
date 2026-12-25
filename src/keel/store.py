@@ -327,6 +327,41 @@ class Workspace:
         _write_json(self._collection_dir(collection_id) / "collection.json", document)
         return [f.name for f in new]
 
+    def update_collection(self, changed: Collection) -> Collection:
+        """Change a collection's words, view and fields. Nothing an item holds is lost: a field with values cannot be
+        removed or change type, and one that items lack cannot become required."""
+        before = self.get_collection(changed.id)
+        if (changed.workflow, changed.sensitive) != (before.workflow, before.sensitive):
+            raise ConflictError(
+                "the states and the sensitive mark of a collection cannot be changed"
+            )
+        document = changed.to_document()
+        validate("collection", document)
+        now = {f.name: f for f in changed.fields}
+        if len(now) != len(changed.fields):
+            raise ValidationError("invalid collection", ["field names must be unique"])
+        items = self.list_items(changed.id)
+        problems = []
+        for old in before.fields:
+            new = now.get(old.name)
+            used = sum(old.name in item.fields for item in items)
+            if used and (new is None or new.type != old.type):
+                what = "removed" if new is None else f"made {new.type}"
+                problems.append(
+                    f"{old.name} is filled in on {used} item(s), so it cannot be {what}"
+                )
+        needed = {f.name for f in before.fields if f.required}
+        for field in changed.fields:
+            lack = sum(field.name not in item.fields for item in items)
+            if field.required and field.name not in needed and lack:
+                problems.append(
+                    f"{field.name} is missing on {lack} item(s), so it cannot be required"
+                )
+        if problems:
+            raise ValidationError("the collection was not changed", problems)
+        _write_json(self._collection_dir(changed.id) / "collection.json", document)
+        return changed
+
     def resolve_collection(self, name: str) -> str:
         """The id of the collection called `name`: its id, or else its title (ignoring case), so that what a
         briefing shows ("Backlog") can be typed. A name that matches nothing lists the valid ids."""

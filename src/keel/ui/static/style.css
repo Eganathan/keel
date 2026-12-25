@@ -254,15 +254,21 @@ ul.pin-order .grip { color: var(--muted); letter-spacing: -2px; }
 .run-form .hint { display: block; }
 pre.run-log { max-height: 320px; overflow: auto; }
 
-/* while the next page loads: the old one dims and a bar runs, only if it takes more than a moment */
-main.loading { opacity: .45; transition: opacity .1s .15s; }
-main.loading::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: 2px; background: #2dd4bf; transform-origin: left; animation: loading 2.5s .15s cubic-bezier(.1,.7,.3,1) both; }
-@keyframes loading { from { transform: scaleX(0); } to { transform: scaleX(.95); } }
+/* something is being read: a line along the foot of the header, only if it takes more than a moment */
+#bar { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; opacity: 0; animation: shown 0s .15s forwards; }
+#bar::before { content: ""; position: absolute; inset: 0 60% 0 0; background: var(--accent); animation: sweep 1.1s ease-in-out infinite; }
+@keyframes shown { to { opacity: 1; } }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { #bar::before { inset: 0; animation: none; opacity: .6; } }
 
-/* folded parts of the sidebar */
-nav details.fold > summary { cursor: pointer; padding: 3px 8px; color: var(--muted); font-size: 12px; }
-nav details.fold > summary:hover { color: var(--accent); }
-nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+/* one project or all of them */
+#project-switch { margin: 2px 0 8px; width: 100%; min-width: 0; box-sizing: border-box; font-weight: 600; }
+#items td:nth-child(2) { min-width: 260px; }
+.field-grid { display: grid; grid-template-columns: minmax(110px, auto) 1fr 110px auto auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.form .field-grid input, .form .field-grid select, .form .field-grid label { width: 100%; min-width: 0; margin: 0; }
+.form .field-grid input[type=checkbox] { width: auto; }
+@media (max-width: 760px) { .field-grid { grid-template-columns: 1fr 1fr auto; border-bottom: 1px solid var(--line); padding-bottom: 10px; } .field-grid > :first-child { grid-column: 1 / -1; } .field-grid > input[data-flabel] { grid-column: 1; } .field-grid > select { grid-column: 2 / -1; } }
+
 
 /* crew: give a job, follow it, answer and approve */
 .composer textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 56px; margin: 8px 0; font: inherit; }
@@ -598,3 +604,7 @@ ol.steps { display: block; font: inherit; color: inherit; } /* numbered steps, n
   .home-acts { margin-left: auto; order: -1; }
   .home-row > .pill { order: -2; min-width: 0; }
 }
+
+.how li { margin: 0 0 10px; }
+.copy-line { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.copy-line code { overflow-x: auto; white-space: nowrap; }

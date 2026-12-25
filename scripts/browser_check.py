@@ -479,7 +479,7 @@ def run(url: str, fake, fake_base: str, hub: Path) -> None:  # type: ignore[no-u
             "android" in nav() and "ios" in nav() and "1 folder found" in nav(),
             "sidebar lists projects and the found folder",
         )
-        page.click("nav >> text=android")
+        page.select_option("#project-switch", "android")
         page.wait_for_selector("h1:has-text('android')")
         check("#/p/android/home" in page.url, "a project has its own address")
         page.click("nav >> text=Backlog")

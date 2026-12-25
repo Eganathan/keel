@@ -9,20 +9,24 @@ function noHost(title) {
   return true;
 }
 
+const lastRead = {}; // shown at once on the next visit, while it is read again
+
 // a page that lists what is open, by repository: `row(repo, item)` draws one, `wire(list, view)` its buttons
 async function hostPage({ kind, title, lead, none, row, wire }) {
   clearTimeout(crewTimer);
   if (noHost(title)) return;
-  const view = { data: await api(`/api/${kind}`) };
+  const view = { data: lastRead[kind] || (await api(`/api/${kind}`)) };
   main.innerHTML = UI.header({ title, lead, actionsHtml: `<span class="muted" id="host-when" role="status"></span>${UI.button("Refresh", { id: "host-refresh" })}` }) + `<div id="host-list"></div>`;
   const list = document.getElementById("host-list"), note = document.getElementById("host-when"), again = document.getElementById("host-refresh");
   const draw = () => {
-    const { repos, fetched_at: at } = view.data;
+    lastRead[kind] = view.data;
+    const { fetched_at: at } = view.data;
+    const repos = view.data.repos.filter((r) => !scope || r.projects.includes(scope));
     note.textContent = at ? `Read ${new Date(at * 1000).toLocaleTimeString()}` : "";
     list.innerHTML = repos.filter((r) => r.items.length || r.error).map((repo) => UI.section(`${repo.repo} (${repo.items.length})`)
       + (repo.error ? UI.card({ tone: "warn", html: `<p>Not read just now: ${esc(repo.error)}</p>` }) : "")
       + (repo.items.length ? UI.card({ html: repo.items.map((item) => row(repo, item)).join("") }) : "")).join("")
-      || UI.empty(!at ? "Reading…" : repos.length ? none : "None of your tracked projects is on a host your add-ons know.");
+      || UI.empty(!at ? "Reading…" : repos.length ? none : scope ? `${scope} is not on a host your add-ons know.` : "None of your tracked projects is on a host your add-ons know.");
     wire(list, view);
   };
   // after something was done: what is known now, without asking the host again
@@ -33,16 +37,17 @@ async function hostPage({ kind, title, lead, none, row, wire }) {
   };
   const refresh = async () => {
     again.disabled = true;
+    const over = loading();
     try {
       view.data = await api(`/api/${kind}/refresh`, {});
       if (!list.isConnected) return;
       draw();
       await refreshState(); // the sidebar's count
-    } finally { again.disabled = false; }
+    } finally { again.disabled = false; over(); }
   };
   again.onclick = guard(refresh);
   draw();
-  if (view.data.stale) await refresh();
+  if (view.data.stale || Date.now() / 1000 - view.data.fetched_at > 300) refresh().catch((error) => list.isConnected && toast(error.message, true)); // the page is there meanwhile
 }
 
 async function pageIssues() {

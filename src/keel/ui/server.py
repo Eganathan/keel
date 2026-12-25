@@ -80,6 +80,7 @@ from keel.ui import (
     actions_api,
     addons_api,
     chat_api,
+    collection_api,
     crew_api,
     extensions_api,
     home_api,
@@ -931,6 +932,7 @@ GET_ROUTES.update(home_api.GET)
 POST_ROUTES.update(home_api.POST)
 GET_ROUTES.update(crew_api.GET)
 GET_ROUTES.update(today_api.GET)
+POST_ROUTES.update(collection_api.POST)
 POST_ROUTES.update(crew_api.POST)
 GET_ROUTES.update(issues_api.GET)
 POST_ROUTES.update(issues_api.POST)
