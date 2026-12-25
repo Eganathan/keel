@@ -59,7 +59,9 @@ def request(method, path, body=None):
             said = "the token is not valid, or it has run out"
         needs = error.headers.get("X-Accepted-GitHub-Permissions")
         if error.code == 403 and needs:
-            said = f"the token may not do this: it needs {needs.replace('=', ' ').replace('_', ' ')}"
+            said = (
+                f"the token may not do this: it needs {needs.replace('=', ' ').replace('_', ' ')}"
+            )
         raise Refused(f"{said or 'it refused'} (HTTP {error.code})") from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise Refused("GitHub could not be reached") from None
