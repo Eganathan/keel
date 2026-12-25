@@ -278,7 +278,7 @@ function homeTodo(t) {
   return homeRow({ pillHtml: stateBadge({ collection: "todos", state: t.state }), title: t.title, href, factsHtml: [esc(t.project), t.since ? day(t.since) : ""].filter(Boolean).join(" · "), actsHtml: t.crew ? "" : acts });
 }
 
-// Home answers, from the top: what needs you, what is running, what finished lately; and takes the next thing to do
+// Home answers, from the top: what needs you, which agents are working, what is in progress, what finished lately; and takes the next thing to do
 async function pageHome(project) {
   if (document.readyState === "loading") await new Promise((done) => document.addEventListener("DOMContentLoaded", done, { once: true })); // it uses parts of crew.js and palette.js
   clearTimeout(crewTimer);
@@ -322,9 +322,10 @@ async function pageHome(project) {
     const { jobs, todos } = data;
     const mine = (rows) => rows.filter((t) => !t.crew); // a job of the crew is listed as a job
     const needs = jobs.filter(needsYou).map(homeJob).join("") + many(mine(todos.check), "to check") + (project ? "" : setupLine);
-    const running = jobs.filter((t) => !t.broke && ["running", "queued", "limited"].includes(t.status)).map(homeJob).join("") + many(mine(todos.doing), "in progress");
+    const running = jobs.filter((t) => !t.broke && ["running", "queued", "limited"].includes(t.status)).map(homeJob).join("");
+    const doing = many(mine(todos.doing), "in progress"); // someone said so: no agent of Keel's is at it
     const part = (title, rows, none) => UI.section(title) + (rows ? UI.card({ class: "home-list", html: rows }) : `<p class="muted">${none}</p>`);
-    const html = part("Needs you", needs, "Nothing needs you.") + part("Running now", running, "Nothing is running.") + part("Finished lately", todos.finished.slice(0, HOME_ROWS).map(homeTodo).join(""), "Nothing yet.");
+    const html = part("Needs you", needs, "Nothing needs you.") + part("Running now", running, "No agent is working.") + (doing ? part("In progress", doing) : "") + part("Finished lately", todos.finished.slice(0, HOME_ROWS).map(homeTodo).join(""), "Nothing yet.");
     if (box.drawn !== html && !(box.drawn && box.contains(document.activeElement))) { // not under a button about to be pressed
       box.innerHTML = box.drawn = html;
       wireJobs(box, () => data.jobs, again);
