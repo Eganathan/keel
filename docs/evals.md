@@ -59,6 +59,11 @@ bug-fix/
 | `check` | One command, run by Keel after the work. Exit 0 means passed. No shell: no `&&`, no pipes. |
 | `hidden` | Optional folder copied over the result before the check. |
 | `budget_usd` | The limit for one run of one way (default 2). |
+| `crew_check` | Optional: the project's check, as you would set it in the crew's settings. |
+
+Without `crew_check` the crew guesses one and runs it after each turn that commits. For a Python or Go project that is
+the whole test suite; if it takes more than 15 minutes, the crew counts it as failed and pays for another turn.
+`plain` has no such check.
 
 Three small examples are in `evals/`: a bug fix (`bug-fix`), a small feature with an edge case (`small-feature`),
 and a change that must not break something else (`keep-behaviour`). Their hidden tests fail before the work.

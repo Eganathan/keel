@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from tests.gitkit import git_identity, make_bare, make_repo, run  # noqa: F401
 
-from keel import crew, evals
+from keel import crew, evals, team
 from keel.cli import main
 from keel.errors import KeelError, ValidationError
 
@@ -195,6 +195,24 @@ def test_the_crew_ways_follow_their_flow_and_a_document_is_approved(tmp_path: Pa
     assert (full["passed"], full["turns"], full["answers"]) == (True, 3, 1)
     assert quick["stopped_by"] == full["stopped_by"] == "none"
     assert quick["cost_usd"] == pytest.approx(0.2) and quick["files"] == 1  # two fresh sessions
+
+
+def test_a_task_can_say_what_the_crew_checks_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Left to guess, the crew runs a project's whole test suite after each turn."""
+    task = make_task(tmp_path, crew_check=f"{PYTHON} -m unittest calc")
+    ran: list[list[str]] = []
+    check = team.run_check
+
+    def record(folder: Path, command: list[str]) -> str:
+        ran.append(command)
+        return check(folder, command)
+
+    monkeypatch.setattr(team, "run_check", record)
+    (row,) = evaluate(task, "quick", Agent(), tmp_path / "r.jsonl", confirm=yes)
+    assert row["passed"] and row["stopped_by"] == "none"
+    assert shlex.split(f"{PYTHON} -m unittest calc") in ran
 
 
 def test_questions_get_two_stand_in_answers_and_no_more(tmp_path: Path) -> None:

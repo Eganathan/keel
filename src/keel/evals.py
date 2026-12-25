@@ -44,7 +44,7 @@ MAX_ROUNDS = 25  # crew turns in one run, should money never run out
 BUDGET = 2.0
 FEW = 5  # below this many runs of a way, a difference is as likely chance as not
 PROJECT = "app"
-FIELDS = {"title", "request", "repo", "at", "check", "hidden", "budget_usd"}
+FIELDS = {"title", "request", "repo", "at", "check", "hidden", "budget_usd", "crew_check"}
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]*")
 Say = Callable[[str], None]
 # the owner's name, so no copy commits under a real address
@@ -62,6 +62,7 @@ class Task:
     check: list[str]
     hidden: Path | None
     budget: float
+    crew_check: str = ""  # the project's check in the crew's settings; "" is Keel's own guess
 
 
 @dataclass(frozen=True)
@@ -92,7 +93,7 @@ def load_task(folder: Path) -> Task:
         raise ValidationError("task.json must hold an object")
     if unknown := sorted(set(raw) - FIELDS):
         raise ValidationError(f"task.json has fields Keel does not know: {', '.join(unknown)}")
-    for name in ("title", "request", "repo", "check", "at", "hidden"):
+    for name in ("title", "request", "repo", "check", "at", "hidden", "crew_check"):
         needed = name in {"title", "request", "repo", "check"}
         value = raw.get(name, "")
         if not isinstance(value, str) or (needed and not value.strip()):
@@ -133,6 +134,7 @@ def load_task(folder: Path) -> Task:
         check=check,
         hidden=_inside(folder, hidden, "hidden") if hidden else None,
         budget=float(budget),
+        crew_check=raw.get("crew_check", "").strip(),
     )
 
 
@@ -379,6 +381,9 @@ def _crew(task: Task, way: Way, hub: Workspace, meter: Meter) -> tuple[str, int]
     job = crew_cli.add_task(hub, PROJECT, task.request, way.flow, client="eval")
     # a `Budget:` in the request's words must not raise the limit the owner said yes to
     crew.remember(hub.root, job, budget=None)
+    checks = {PROJECT: task.crew_check} if task.crew_check else {}
+    if checks:  # the owner's yes, kept in this run's own Keel home
+        crew.allow(hub.root, "checks", PROJECT, task.crew_check)
     models = {role: way.model for role in team.MODELS} if way.model else {}
     answers = questions = 0
     for _ in range(MAX_ROUNDS):
@@ -387,7 +392,7 @@ def _crew(task: Task, way: Way, hub: Workspace, meter: Meter) -> tuple[str, int]
             return "budget", answers
         spent = float(crew.load_state(hub.root).get(job, {}).get("cost", 0))
         # an answer restarts the crew's count, so the limit given to it is what this run has left
-        cfg = crew.Config(model=way.model, models=models, budget_usd=spent + left)
+        cfg = crew.Config(model=way.model, models=models, budget_usd=spent + left, checks=checks)
         results = crew.run_round(hub, cfg, meter, lambda _task, _message: None)
         status = results.get(job, "")
         if meter.limited or status == "limited":  # nothing about the way of working
@@ -500,6 +505,7 @@ def _plan(task: Task, commit: str, ways: list[Way], times: int) -> str:
             else f"Project  {task.repo} ({where})",
             f"Ways     {', '.join(w.name for w in ways)}; {times} time(s) each: {len(ways) * times} run(s)",
             f"Check    {shlex.join(task.check)}{hidden}",
+            *([f"Crew     checks its turns with: {task.crew_check}"] if task.crew_check else []),
             f"Cost     at most about ${most:.2f}: ${task.budget:.2f} for each run "
             "(the last call of a run can go a little over)",
             "The agents and the check run on this computer, as you.",
