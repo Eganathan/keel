@@ -34,10 +34,10 @@
 <p>One <code>keel ui</code> runs for each profile. If you start a second one, its page asks: <strong>Use here</strong> stops the other and carries on in the new window, <strong>Keep the other one</strong> closes the new one. Work and personal profiles each have their own page. A server started by an older Keel is not noticed: stop it with Ctrl+C in its terminal.</p>
 <h3>On your phone</h3>
 <p>Keel listens on your computer only. To open the same page on a phone, bring a private https address to it, then add the phone under <strong>Settings</strong>, <strong>Phone</strong>:</p>
-<ol><li>Put <a href="https://tailscale.com/download">Tailscale</a> on the computer and the phone, signed in to the same account, and run</li></ol>
-<p><code>tailscale serve --bg 8765</code> once. It prints an address only your own devices can open.</p>
-<ol><li>Enter that address on the Phone page and press <strong>Check</strong>.</li><li>Press <strong>Add a phone</strong> and scan the code. It works once, for five minutes. Then choose <em>Add to Home Screen</em>.</li></ol>
-<p>Another https tunnel of your own works too, if it passes the host name on. The computer must be on, with <code>keel ui</code> running.</p>
+<ol><li>The page looks at what is on this computer and shows the next step only: install <a href="https://tailscale.com/download">Tailscale</a>, start</li></ol>
+<p>it, sign in (the same account on the phone), then <code>tailscale serve --bg 8765</code>. Only your own devices can open the address it makes.</p>
+<ol><li>Press <strong>Use this address</strong>, then <strong>Check</strong>.</li><li>Press <strong>Add a phone</strong> and scan the code. It works once, for five minutes. Then choose <em>Add to Home Screen</em>.</li></ol>
+<p>Tailscale&#x27;s program is open source, its sign-in service is not. The page also shows a way that is open source throughout, with a server of your own, OpenSSH and Caddy. Any https tunnel works if it passes the host name on. The computer must be on, with <code>keel ui</code> running.</p>
 <p>A phone sees the work, answers and starts jobs, allows the commands a job asks for, chats, and adds and moves items. It cannot allow everything, change add-ons, secrets or settings, ship or merge. Its key lasts 90 days, is kept here only as a hash, and stops working the moment you press <strong>Remove</strong>.</p>
 <h2 id="quick-start-about-ten-minutes">Quick start (about ten minutes)</h2>
 <p>You need Python 3.11 or newer and <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>.</p>
@@ -286,6 +286,18 @@ keel ask @website '@backlog:"Fix login redirect"'
 <ul><li>The plan lists the commands the work will run. <strong>Approve and allow</strong> covers them before the work starts.</li><li>A command that is refused later is asked about where you see the job, and on the phone: <strong>Allow and go on</strong>.</li><li><strong>Allow everything</strong>, for one project or for all under <strong>Crew</strong>, <strong>Roles and platforms</strong>, stops the asking. Agents then</li></ul>
 <p>run any command as you, on your computer. Use it for work whose words come from you, not from strangers&#x27; issues.</p>
 <p>Whatever you allow, the guard still refuses pushes, new branches and changes to itself, and agents that only read stay that way. The guard is a rail, not a sandbox. What you allowed is kept in your own Keel folder, never in the workspace, and can be taken back on the same page.</p>
+<h3>One goal, many tasks</h3>
+<p><em>After 0.1.0a11: this is in the code on GitHub and comes with the next release.</em></p>
+<p>For something bigger than one job, choose <strong>Goal</strong> in the Crew form, or run <code>keel crew plan shop &quot;Let people download the product list&quot;</code>. What happens:</p>
+<ol><li><strong>It plans.</strong> An agent reads the projects, changes nothing, and splits the goal into at most six jobs. It says</li></ol>
+<p>which wait for which, and what it assumed where only you could know.</p>
+<ol><li><strong>You approve once.</strong> Untick a job, change its words or how it is worked on, or say what to change and let it plan</li></ol>
+<p>again. Nothing runs before you press <strong>Start</strong>. The plan lists the commands its jobs need, so the same yes allows them.</p>
+<ol><li><strong>The jobs run in order.</strong> Each starts by itself when the ones it needs are finished, and is told what they left</li></ol>
+<p>behind. You are asked only for permissions and decisions that are yours. A job that failed or was dropped holds the ones that need it; you can start those without it.</p>
+<ol><li><strong>The result is checked.</strong> When all are through, another reading agent compares the files with your goal. It says</li></ol>
+<p><strong>Reached</strong>, or what is missing with the jobs that would finish it, again for your yes.</p>
+<p><strong>Stop</strong> holds everything that is not finished, and <strong>Go on</strong> carries on from there. Nothing is ever pushed. With Telegram linked, you hear when the plan is ready and how it ended.</p>
 <h2 id="your-github-issues">Your GitHub issues</h2>
 <p>An issue that sits only on GitHub is easy to miss, whoever filed it. The <strong>Issues</strong> page of <code>keel ui</code> lists the open issues of every tracked project that has a GitHub repository, and of the workspace&#x27;s own. <code>keel issues</code> prints the same, and the briefing has one line with the counts, so your agent knows they are there.</p>
 <p>Turn on the GitHub add-on first (Settings, Add-ons, or <code>keel addons on github</code>). It uses the token you give it, or your <code>gh</code> sign-in when you give none. Nothing is copied into your records: the list is read again when it is more than five minutes old or when you press <strong>Refresh</strong>, so a closed issue simply drops off.</p>

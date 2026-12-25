@@ -21,12 +21,14 @@ own page. A server started by an older Keel is not noticed: stop it with Ctrl+C 
 Keel listens on your computer only. To open the same page on a phone, bring a private https address to it, then add the
 phone under **Settings**, **Phone**:
 
-1. Put [Tailscale](https://tailscale.com/download) on the computer and the phone, signed in to the same account, and run
-   `tailscale serve --bg 8765` once. It prints an address only your own devices can open.
-2. Enter that address on the Phone page and press **Check**.
+1. The page looks at what is on this computer and shows the next step only: install [Tailscale](https://tailscale.com/download), start
+   it, sign in (the same account on the phone), then `tailscale serve --bg 8765`. Only your own devices can open the
+   address it makes.
+2. Press **Use this address**, then **Check**.
 3. Press **Add a phone** and scan the code. It works once, for five minutes. Then choose *Add to Home Screen*.
 
-Another https tunnel of your own works too, if it passes the host name on. The computer must be on, with `keel ui` running.
+Tailscale's program is open source, its sign-in service is not. The page also shows a way that is open source
+throughout, with a server of your own, OpenSSH and Caddy. Any https tunnel works if it passes the host name on. The computer must be on, with `keel ui` running.
 
 A phone sees the work, answers and starts jobs, allows the commands a job asks for, chats, and adds and moves items. It
 cannot allow everything, change add-ons, secrets or settings, ship or merge. Its key lasts 90 days, is kept here only as a
@@ -476,6 +478,27 @@ anything else they need your yes, once for each project:
 Whatever you allow, the guard still refuses pushes, new branches and changes to itself, and agents that only read stay that
 way. The guard is a rail, not a sandbox. What you allowed is kept in your own Keel folder, never in the workspace, and can
 be taken back on the same page.
+
+### One goal, many tasks
+
+*After 0.1.0a11: this is in the code on GitHub and comes with the next release.*
+
+For something bigger than one job, choose **Goal** in the Crew form, or run `keel crew plan shop "Let people download
+the product list"`. What happens:
+
+1. **It plans.** An agent reads the projects, changes nothing, and splits the goal into at most six jobs. It says
+   which wait for which, and what it assumed where only you could know.
+2. **You approve once.** Untick a job, change its words or how it is worked on, or say what to change and let it plan
+   again. Nothing runs before you press **Start**. The plan lists the commands
+   its jobs need, so the same yes allows them.
+3. **The jobs run in order.** Each starts by itself when the ones it needs are finished, and is told what they left
+   behind. You are asked only for permissions and decisions that are yours. A job that failed or was dropped holds
+   the ones that need it; you can start those without it.
+4. **The result is checked.** When all are through, another reading agent compares the files with your goal. It says
+   **Reached**, or what is missing with the jobs that would finish it, again for your yes.
+
+**Stop** holds everything that is not finished, and **Go on** carries on from there. Nothing is ever pushed. With
+Telegram linked, you hear when the plan is ready and how it ended.
 
 ## Your GitHub issues
 
