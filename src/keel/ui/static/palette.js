@@ -10,8 +10,10 @@ const PAGE_ABOUT = {
   issues: "Open issues of your projects", pulls: "Open pull requests of your projects",
   library: "What your agents follow on a job", modes: "How an agent works: plan, build, review", "tool-lists": "The tools an agent can find",
   numbers: "What the work costs, what failed, and what could be better",
+  settings: "Everything you can set, in one place",
   addons: "Connect GitHub, Discord and other programs", connectors: "Send messages and reports to Telegram, Cliq or email", phone: "Open Keel on your phone",
-  extensions: "Messages and permission buttons in Telegram while you are away", reports: "PDF reports", secrets: "Tokens, passwords and keys: where each one is kept",
+  extensions: "Messages and permission buttons in Telegram while you are away", reports: "PDF reports",
+  secrets: "Tokens, passwords and keys: where each one is kept", // words about a page: secret-scan: allow
   controls: "Actions you can run, and what is running", hooks: "Run something by itself when something happens", links: "The links pinned in the sidebar",
   setup: "Set up agents, projects and where the workspace lives; the health check", import: "Bring in a checklist or a folder of documents", help: "How Keel works",
 };
@@ -72,7 +74,7 @@ function jobAct(t) {
 
 const jobAsks = (t) => (t.permit && t.permit.commands.length ? `<div class="permit"><strong>It asks to run</strong>${t.permit.commands.map((c) => `<code>${esc(c)}</code>`).join("")}</div>` : "");
 const jobFacts = (t) => [esc(t.project), t.at ? day(t.at) : "", t.seconds ? took(t.seconds) : "", t.cost ? `$${t.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ");
-const jobButton = (t) => { const act = jobAct(t); return act ? UI.button(act[1], { kind: "primary", "data-job": t.id, "data-act": act[0] }) : ""; };
+const jobButton = (t) => { const act = jobAct(t); return act ? UI.button(act[1], { kind: jobStatus(t) === "held" ? "" : "primary", "data-job": t.id, "data-act": act[0] }) : ""; };
 
 async function doJob(t, act) {
   const said = {

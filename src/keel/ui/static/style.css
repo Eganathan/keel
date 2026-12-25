@@ -572,3 +572,29 @@ dialog.palette[open] { display: flex; flex-direction: column; }
 .setting:hover, .setting:focus-visible { background: var(--bg-2); border-radius: 8px; }
 .setting-what { flex: 1; min-width: 0; } .setting-what .muted { display: block; font-size: 13px; }
 .setting .pill { max-width: 45%; white-space: normal; text-align: right; }
+
+/* home */
+.home-list { padding: 2px 14px; }
+.home-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.home-row:first-child { border-top: 0; }
+.home-row > .pill { flex: none; min-width: 134px; justify-content: center; }
+.home-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.home-what > a { color: var(--ink); font-weight: 550; text-decoration: none; }
+.home-what > a:hover { color: var(--accent); }
+.home-what > .muted, .home-why { display: block; font-size: 12px; }
+.home-why { color: var(--ink-2); }
+.home-acts { display: flex; gap: 8px; }
+.home-acts button, .home-acts .button { padding: 4px 12px; }
+.home-more { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+/* the box stays at the foot of the window: one line, so that it covers little */
+.home-ask { position: sticky; bottom: 0; padding: 6px 0 10px; background: linear-gradient(transparent, var(--bg) 14px); }
+.home-ask .composer { position: static; display: flex; gap: 10px; align-items: center; margin: 0; padding: 8px 10px; border-color: var(--line-2); }
+.home-ask textarea { flex: 1; min-width: 0; height: 36px; min-height: 36px; margin: 0; padding: 7px 11px; }
+.home-ask .row { flex-wrap: nowrap; }
+ol.steps { display: block; font: inherit; color: inherit; } /* numbered steps, not a job's roles */
+@media (max-width: 600px) {
+  .home-row { flex-wrap: wrap; gap: 4px 10px; }
+  .home-what { flex-basis: 100%; }
+  .home-acts { margin-left: auto; order: -1; }
+  .home-row > .pill { order: -2; min-width: 0; }
+}

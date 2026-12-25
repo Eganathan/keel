@@ -230,32 +230,13 @@ async function renderHealth(force = false) {
 
 // -- pages ---------------------------------------------------------------------------------------------------
 
-function stateBlock(section) {
-  const rows = section.states
-    .map((s) => {
-      const items = (s.items || []).map((i) => `<li><a href="${L("c/")}${esc(section.collection)}/${esc(i.id)}">${esc(i.title)}</a></li>`).join("");
-      return `<div><strong>${esc(s.title)}</strong> ${UI.pill(s.count)}${items ? `<ul>${items}</ul>` : ""}</div>`;
-    })
-    .join("");
-  const unassigned = section.unassigned ? ` <span class="muted">(${section.unassigned} without a project)</span>` : "";
-  return UI.card({ titleHtml: `<h3>${esc(section.title)}${unassigned}</h3>`, html: rows });
-}
-
-function pendingCard(pending) {
-  const list = [
-    ...pending.unregistered.map((u) => `Folder <code>${esc(u.path)}</code> is not registered${u.stack ? ` (${esc(u.stack)})` : ""}`),
-    ...pending.stale_docs.map((d) => `Doc <code>${esc(d.id)}</code> is stale: ${esc(d.reason)}`),
-  ];
-  return UI.card({ tone: "warn", html: `<strong>Onboarding is pending.</strong><ul>${list.map((l) => `<li>${l}</li>`).join("")}</ul>${UI.button("Open setup", { kind: "primary", href: "#/setup" })}` });
-}
-
-// What is left to set up, from the same checklist the agent reads
-async function setupCard() {
+// What is left to set up, from the same checklist the agent reads: one line, kept so that it does not jump in late
+let setupLine = "";
+async function readSetup() {
   const status = await api("/api/setup/checklist");
   const open = status.steps.filter((step) => step.state !== "done");
-  if (!open.length) return "";
-  const list = open.map((step) => `<li><strong>${esc(step.title)}</strong>: ${esc(step.detail)}</li>`).join("");
-  return UI.card({ tone: "warn", html: `<strong>Finish setting up.</strong> <span class="muted">Agents ${status.mode === "auto" ? "decide and report" : "ask you first"} (<a href="#/setup">change</a>).</span><ul>${list}</ul>${UI.button("Open setup", { kind: "primary", href: "#/setup" })}` });
+  setupLine = open.length ? homeRow({ pillHtml: UI.pill("Set up", "warn"), title: `${open.length} setup step${open.length === 1 ? "" : "s"} left`, href: "#/setup", factsHtml: esc(open.map((step) => step.title).join(" · ")), actsHtml: UI.button("Open setup", { href: "#/setup" }) }) : "";
+  return status.steps;
 }
 
 // One project: its details, what is in flight, and its docs
@@ -276,39 +257,106 @@ async function projectPanel(id) {
   return UI.card({ html: details }) + UI.section("Docs") + docList;
 }
 
+// one line of Home: what it is, a little about it, and the button to deal with it
+const homeRow = ({ pillHtml = "", title, href, factsHtml = "", extraHtml = "", actsHtml = "" }) =>
+  `<div class="home-row">${pillHtml}<div class="home-what"><a href="${esc(href)}">${esc(title)}</a>${factsHtml ? `<span class="muted">${factsHtml}</span>` : ""}${extraHtml}</div>${actsHtml ? `<div class="home-acts">${actsHtml}</div>` : ""}</div>`;
+const HOME_ROWS = 5; // of the backlog in each part; the board has the rest
+
+function homeJob(t) {
+  const running = t.status === "running" && !t.broke;
+  const now = running && t.since ? `${esc(t.role)} for ${took(Date.now() / 1000 - t.since)}${t.latest ? `: ${esc(short(t.latest.text).slice(0, 110))}` : ""}` : "";
+  const why = esc(t.broke || t.why || (needsYou(t) ? gist(t.question) : "") || (t.behind ? after(t) : ""));
+  return homeRow({
+    pillHtml: crewPill(jobStatus(t)), title: t.title, href: `#/crew/${encodeURIComponent(t.id)}`, factsHtml: jobFacts(t),
+    extraHtml: `${now || why ? `<span class="home-why">${now || why}</span>` : ""}${jobAsks(t)}`, actsHtml: jobButton(t),
+  });
+}
+
+function homeTodo(t) {
+  const href = t.crew ? `#/crew/${encodeURIComponent(t.id)}` : `${L("c/todos/")}${encodeURIComponent(t.id)}`;
+  const acts = { testing: UI.button("Mark done", { "data-finish": t.id }), "in-progress": crewLink(t) }[t.state] || "";
+  return homeRow({ pillHtml: stateBadge({ collection: "todos", state: t.state }), title: t.title, href, factsHtml: [esc(t.project), t.since ? day(t.since) : ""].filter(Boolean).join(" · "), actsHtml: t.crew ? "" : acts });
+}
+
+// Home answers, from the top: what needs you, what is running, what finished lately; and takes the next thing to do
 async function pageHome(project) {
-  // ask for everything the page needs at once, then draw
-  const setup = project ? Promise.resolve("") : setupCard();
-  const panel = project ? projectPanel(project) : Promise.resolve("");
-  const briefing = await call("briefing", project ? { project } : { all_projects: true });
-  const pending = briefing.onboarding;
-  const projects = briefing.projects || [];
-  const sum = (key) => projects.reduce((n, p) => n + (p[key] || 0), 0);
-  const attention = pending ? pending.unregistered.length + pending.stale_docs.length : 0;
-  const tiles = projects.length && !project
-    ? UI.tiles([[projects.length, "Projects", "accent"], [sum("in_flight"), "In flight", "info"], [sum("open"), "Open", "ok"], [attention, "Needs attention", attention ? "warn" : "ok"]])
-    : "";
-  const table = projects.length && !project
-    ? UI.section("Projects") + UI.table(["Project", "In flight", "Open", "Git"], projects.map((p) => ({
-        class: "link", "data-project": p.project,
-        cells: [esc(p.project), p.in_flight, p.open, p.git ? `${esc(p.git.branch)}, ${p.git.uncommitted} uncommitted` : '<span class="muted">not a repository</span>'],
-      })))
-    : "";
-  const sections = briefing.collections.filter((c) => c.states.some((s) => s.count) || c.unassigned).map(stateBlock).join("");
-  const mine = project ? projects.find((p) => p.project === project) : null;
-  const projectTiles = mine ? UI.tiles([[mine.in_flight, "In flight", "info"], [mine.open, "Open", "ok"], [mine.git ? mine.git.uncommitted : "-", "Uncommitted", mine.git && mine.git.uncommitted ? "warn" : "ok"]]) : "";
+  if (document.readyState === "loading") await new Promise((done) => document.addEventListener("DOMContentLoaded", done, { once: true })); // it uses parts of crew.js and palette.js
+  clearTimeout(crewTimer);
+  const only = project ? `?project=${encodeURIComponent(project)}` : "";
+  const read = async () => {
+    const [jobs, todos] = await Promise.all([metaOf("todos") ? api("/api/crew") : { tasks: [] }, api(`/api/today${only}`)]);
+    return { jobs: jobs.tasks.filter((t) => !project || t.project === project), todos };
+  };
+  const panel = project ? projectPanel(project) : null;
+  let data = await read();
+  const tracked = (info.projects || []).some((p) => p.state === "tracked");
+  const started = data.todos.any || data.jobs.length > 0;
+  const fresh = !project && !(tracked && started);
+
   main.innerHTML = UI.header({
-      title: project ? project : info.workspace.name,
-      lead: project ? "Everything for this project. The sidebar keeps this filter while you move around." : "What is in flight across the workspace",
+      title: project || info.workspace.name,
       actionsHtml: project ? UI.button("Edit", { href: `#/edit/projects/${encodeURIComponent(project)}` }) + UI.button("Stop tracking", { kind: "danger-outline", id: "untrack" }) : "",
     })
-    + `<div id="setup-slot"></div>`
-    + tiles + projectTiles + (pending && !project ? pendingCard(pending) : "")
-    + (sections || UI.empty(project ? "Nothing is in flight for this project yet." : "Nothing is in flight yet. Add a todo from the Todos collection."))
-    + (project ? await panel : table);
-  // the checklist is slower than the rest: it takes its place when it is ready
-  setup.then((card) => { const slot = document.getElementById("setup-slot"); if (slot) slot.innerHTML = card; }).catch(() => {});
-  on(main, "tr[data-project]", (tr) => (location.hash = `#/p/${encodeURIComponent(tr.dataset["project"])}/home`));
+    + (fresh ? "" : `<div id="home-now"></div>`)
+    + (panel ? UI.section("About this project") + (await panel) : "")
+    + (fresh ? `<div id="home-steps"></div>` : "")
+    + (tracked && metaOf("todos") ? `<div class="home-ask">${UI.composer({ id: "home-ask", label: "What do you want done?", placeholder: "What do you want done?", actionsHtml: UI.button("To the crew", { icon: "send", iconOnly: true, id: "home-send", title: "Open the crew's form with these words (⌘ Enter)" }) })}</div>` : "");
+
+  const area = document.getElementById("home-ask");
+  if (area) {
+    // the same draft as the Crew form's, so words are never in two places
+    const send = document.getElementById("home-send");
+    const weigh = () => { send.disabled = !area.value.trim(); send.classList.toggle("primary", !send.disabled); };
+    area.value = sessionStorage.getItem("keel-crew-draft") || "";
+    area.oninput = () => { sessionStorage.setItem("keel-crew-draft", area.value); weigh(); };
+    weigh();
+    voiceButton(area, send);
+    sendOnEnter(area, send);
+    send.onclick = () => askCrew();
+  }
+
+  const box = document.getElementById("home-now");
+  const many = (rows, state) => rows.slice(0, HOME_ROWS).map(homeTodo).join("") + (rows.length > HOME_ROWS ? `<p class="home-more"><a href="${L("board/todos")}">${rows.length - HOME_ROWS} more ${state}</a></p>` : "");
+  const draw = () => {
+    if (!box || !box.isConnected) return;
+    const { jobs, todos } = data;
+    const mine = (rows) => rows.filter((t) => !t.crew); // a job of the crew is listed as a job
+    const needs = jobs.filter(needsYou).map(homeJob).join("") + many(mine(todos.check), "to check") + (project ? "" : setupLine);
+    const running = jobs.filter((t) => !t.broke && ["running", "queued", "limited"].includes(t.status)).map(homeJob).join("") + many(mine(todos.doing), "in progress");
+    const part = (title, rows, none) => UI.section(title) + (rows ? UI.card({ class: "home-list", html: rows }) : `<p class="muted">${none}</p>`);
+    const html = part("Needs you", needs, "Nothing needs you.") + part("Running now", running, "Nothing is running.") + part("Finished lately", todos.finished.slice(0, HOME_ROWS).map(homeTodo).join(""), "Nothing yet.");
+    if (box.drawn !== html && !(box.drawn && box.contains(document.activeElement))) { // not under a button about to be pressed
+      box.innerHTML = box.drawn = html;
+      wireJobs(box, () => data.jobs, again);
+      on(box, "[data-finish]", guard(async (b) => {
+        b.disabled = true;
+        try {
+          await call("move_item", { collection: "todos", id: b.dataset.finish, to_state: "done" });
+          toast("Marked done"); await again();
+        } finally { b.disabled = false; }
+      }));
+    }
+    if (jobs.some((t) => ["running", "queued"].includes(t.status))) later(box, look, 4000); // something can move by itself
+  };
+  const look = async () => { data = await read(); draw(); };
+  const again = async () => { document.activeElement?.blur(); await look(); await refreshState(); };
+  draw();
+
+  const steps = (list) => {
+    const slot = document.getElementById("home-steps");
+    if (!slot) return;
+    const agent = list.some((step) => step.id === "agent-files" && step.state === "done");
+    slot.innerHTML = UI.card({ html: UI.steps([
+      UI.step(1, "Pick your projects", `<p>The folders you work in. Keel only reads them.</p>${tracked ? "" : UI.button("Pick folders", { kind: "primary", id: "home-pick" })}`, tracked),
+      UI.step(2, "Connect your agent", `<p>So that it knows your todos and notes in every session.</p>${agent ? "" : UI.button("Open setup", { kind: tracked ? "primary" : "", href: "#/setup" })}`, agent),
+      UI.step(3, "Say what you want done", `<p>${tracked ? "Write it below for the crew, or keep it as a todo." : "Write it down as a todo. With a project picked, the crew can do it too."}</p>${metaOf("todos") ? UI.button("New todo", { href: "#/new/todos" }) : ""}`, started),
+    ]) });
+    const pick = document.getElementById("home-pick");
+    if (pick) pick.onclick = () => document.getElementById("add-project").click();
+  };
+  if (fresh) steps([]);
+  if (!project) readSetup().then((list) => (fresh ? steps(list) : draw())).catch(() => {});
+
   const stop = document.getElementById("untrack");
   if (stop) stop.onclick = guard(async () => {
     const answer = await confirmDialog({ title: "Stop tracking this project?", bodyHtml: `“${esc(project)}” leaves the sidebar and the briefing. Its todos, docs and history stay, and its folder is not touched. You can track it again from the folder picker.`, confirm: "Stop tracking" });

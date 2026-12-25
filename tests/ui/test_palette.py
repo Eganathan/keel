@@ -68,3 +68,27 @@ def test_a_job_brings_what_its_preview_needs_without_its_conversation(
     } <= set(row)
     seen = live.get(f"/api/crew/task?id={task}&since=999999999")[1]
     assert seen["log"] == [] and "<strong>this</strong>" in seen["question_html"]
+
+
+def test_home_reads_what_is_going_on_in_one_answer(live: Client, root: Path) -> None:  # noqa: F811
+    assert live.get("/api/today")[1] == {"doing": [], "check": [], "finished": [], "any": False}
+    for name, moves in {
+        "idle": [],
+        "busy": ["in-progress"],
+        "look": ["in-progress", "testing"],
+        "over": ["in-progress", "testing", "done"],
+    }.items():
+        fields = {"project": "app"} if name != "over" else {}
+        todo = {"collection": "todos", "id": name, "title": name, "description": "x"}
+        added = {"tool": "add_item", "arguments": {**todo, "fields": fields}}
+        assert live.post("/api/call", added)[0] == 200
+        for to in moves:
+            move = {"collection": "todos", "id": name, "to_state": to}
+            assert live.post("/api/call", {"tool": "move_item", "arguments": move})[0] == 200
+    seen = live.get("/api/today")[1]
+    ids = {part: [row["id"] for row in seen[part]] for part in ("doing", "check", "finished")}
+    assert ids == {"doing": ["busy"], "check": ["look"], "finished": ["over"]} and seen["any"]
+    assert not seen["doing"][0]["crew"] and seen["doing"][0]["since"]
+    inside = live.get("/api/today?project=app")[1]
+    assert inside["finished"] == [] and len(inside["check"]) == 1
+    assert live.get("/api/today?project=nowhere")[0] in {400, 404}
