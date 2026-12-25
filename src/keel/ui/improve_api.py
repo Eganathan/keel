@@ -6,7 +6,7 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
-from keel import crew, evals, improve
+from keel import crew, eval_jobs, evals, improve
 from keel.errors import ConflictError, ValidationError
 from keel.tools import Audit
 
@@ -27,12 +27,15 @@ def api_numbers(state: Any, q: Query, _b: Any) -> dict[str, Any]:
         "looks": improve.looks(ws)[:5],
         "working": improve.working(ws),
         "evals": _evals(ws),
+        "again": eval_jobs.jobs(ws),
+        "running": eval_jobs.working(ws),
         "most": improve.BUDGET,
     }
 
 
 def api_working(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
-    return improve.working(state.workspace())
+    ws = state.workspace()
+    return {**improve.working(ws), "eval": eval_jobs.working(ws)}
 
 
 def api_act(state: Any, _q: Query, body: Any) -> dict[str, Any]:
@@ -42,6 +45,15 @@ def api_act(state: Any, _q: Query, body: Any) -> dict[str, Any]:
         if improve.working(ws)["on"]:
             raise ConflictError("a look is already under way")
         crew.detach(ws.root, "improve", "look")
+    elif act == "eval":
+        ways, times, budget = body.get("ways"), body.get("times"), body.get("budget")
+        if not isinstance(ways, list) or not all(isinstance(w, str) for w in ways):
+            raise ValidationError("choose the ways to compare")
+        if not isinstance(budget, int | float) or isinstance(budget, bool):
+            raise ValidationError("how much may a run cost?")
+        eval_jobs.start(ws, str(body.get("job") or ""), ways, times, float(budget))
+    elif act == "eval-stop":
+        eval_jobs.stop()
     elif act == "question":
         result["text"] = improve.asked(ws)
     elif act == "take":

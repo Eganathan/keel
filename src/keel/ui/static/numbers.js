@@ -6,6 +6,32 @@ const NUMBER_ABOUT = { keel: ["Keel itself", "info"], project: ["A project", "ac
 const money = (n) => (n === null || n === undefined ? "–" : `$${Number(n).toFixed(2)}`);
 const bigNumber = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
+// a finished job done again in copies of the project, and what each way came to
+function compareHtml(data) {
+  const now = data.running;
+  const row = (e) => [esc(e.task), esc(e.way), `${esc(e.passed)} of ${esc(e.runs)}`, money(e.cost_usd), e.minutes === null ? "–" : esc(e.minutes)];
+  return `<p class="muted">Pick a finished job. Agents do it again from the same starting point, in copies, and the job's own tests say who got it right. They never see those tests.</p>`
+    + (data.evals.length ? UI.table(["Task", "Way", "Passed", "Cost", "Minutes"], data.evals.map(row)) + (data.evals.some((e) => !e.enough) ? '<p class="muted">Fewer than five runs of a way are too few to conclude from.</p>' : "") : "")
+    + `<pre id="eval-said" ${now.said.length ? "" : "hidden"}>${esc(now.said.join("\n"))}</pre><div class="row"><span class="spacer"></span>${now.on ? UI.button("Stop", { kind: "danger-outline", id: "eval-stop" }) : UI.button("Compare a job", { kind: data.looks.length ? "primary" : "", id: "eval-new", disabled: !data.again.length })}</div>${data.again.length ? "" : '<p class="muted">Nothing to compare yet: it needs a finished job that committed something.</p>'}`;
+}
+
+function askCompare(jobs, run) {
+  const ways = [["plain:sonnet", "Plain Claude, one session", true], ["quick:sonnet", "Crew: worker, then QA", true], ["full:sonnet", "Crew: planner, worker, QA", false], ["auto", "Crew: the manager decides, its own models", false]];
+  const dialog = sheet(`<h3>Compare a job</h3>${UI.field({ id: "eval-job", label: "The job", type: "select", optionsHtml: UI.options(jobs.map((j) => [j.id, `${j.project}: ${j.title}`])) })}
+    <fieldset><legend>Ways</legend>${ways.map(([id, label, on]) => `<label class="check"><input type="checkbox" value="${id}" ${on ? "checked" : ""}> ${esc(label)}</label>`).join("")}</fieldset>
+    <div class="row"><label>Times each <select id="eval-times">${UI.options([1, 2, 3, 5].map((n) => [n, n]), 1)}</select></label><label>Most for a run <select id="eval-budget">${UI.options([1, 2, 5, 10].map((n) => [n, `$${n}`]), 2)}</select></label></div>
+    <p id="eval-most" role="status"></p><div class="row"><span class="spacer"></span>${UI.button("Cancel", { "data-no": true })}${UI.button("Run", { kind: "primary", id: "eval-go" })}</div>`);
+  const read = () => ({ job: dialog.querySelector("#eval-job").value, ways: [...dialog.querySelectorAll("input:checked")].map((x) => x.value), times: Number(dialog.querySelector("#eval-times").value), budget: Number(dialog.querySelector("#eval-budget").value) });
+  const say = () => {
+    const r = read();
+    dialog.querySelector("#eval-most").textContent = r.ways.length < 2 ? "Choose at least two ways." : `At most about $${r.ways.length * r.times * r.budget}. The agents run on this computer, as you, in copies of the project.`;
+    dialog.querySelector("#eval-go").disabled = r.ways.length < 2;
+  };
+  dialog.onchange = say;
+  say();
+  dialog.querySelector("#eval-go").onclick = guard(async () => { await run(read()); dialog.close(); });
+}
+
 async function pageNumbers(days = "30") {
   clearTimeout(crewTimer);
   const data = await api(`/api/improve?days=${encodeURIComponent(days)}`);
@@ -27,7 +53,7 @@ async function pageNumbers(days = "30") {
     + (now.roles.length ? UI.section("The crew, by role") + UI.table(["Role", "Turns", "Not done", "Cost", "Minutes"], now.roles.map((r) => [esc(r.role), r.turns, r.not_done || "–", money(r.cost), r.minutes])) : "")
     + (now.dear.length ? UI.section("What cost most") + UI.table(["Job", "Cost"], now.dear.map((d) => [`<a href="#/crew/${encodeURIComponent(d.task)}">${esc(d.task)}</a>`, money(d.cost)])) : "")
     + UI.section("Your conversations with an agent") + UI.card({ html: UI.kv([["Sessions", esc(talk.sessions)], ["Your messages", esc(talk.prompts)], ["Read from cache", `${bigNumber(talk.cached_tokens)} tokens`], ["Read new", `${bigNumber(talk.input_tokens)} tokens`], ["Written", `${bigNumber(talk.output_tokens)} tokens`]]) + (data.findings.length ? `<ul>${data.findings.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : "") })
-    + (data.evals.length ? UI.section("The same task, done in different ways") + UI.table(["Task", "Way", "Passed", "Cost", "Minutes"], data.evals.map((e) => [esc(e.task), esc(e.way), `${esc(e.passed)} of ${esc(e.runs)}`, money(e.cost_usd), e.minutes === null ? "–" : esc(e.minutes)])) + (data.evals.some((e) => !e.enough) ? '<p class="muted">Fewer than five runs of a way are too few to conclude from.</p>' : "") : "");
+    + UI.section("Is it worth it? The same job, done in different ways") + UI.card({ html: compareHtml(data) });
   const redraw = () => pageNumbers(String(data.days));
   const act = (body) => api("/api/improve/act", body);
   const which = (b) => ({ look: b.dataset.look, index: Number(b.dataset.index) });
@@ -35,9 +61,15 @@ async function pageNumbers(days = "30") {
   const wait = () => { crewTimer = setTimeout(guard(async () => {
     const button = document.getElementById("look-now");
     if (!button) return; // another page now
-    (await api("/api/improve/working")).on ? wait() : await redraw();
+    const now = await api("/api/improve/working");
+    const said = document.getElementById("eval-said");
+    if (said) { said.hidden = !now.eval.said.length; said.textContent = now.eval.said.join("\n"); }
+    now.on || now.eval.on ? wait() : await redraw();
   }), 3000); };
-  if (data.working.on) wait();
+  if (data.working.on || data.running.on) wait();
+  const compare = document.getElementById("eval-new"), halt = document.getElementById("eval-stop");
+  if (compare) compare.onclick = guard(() => askCompare(data.again, async (body) => { await act({ act: "eval", ...body }); toast("Comparing"); await redraw(); }));
+  if (halt) halt.onclick = guard(async () => { await act({ act: "eval-stop" }); await redraw(); });
   document.getElementById("look-now").onclick = guard(async (e) => { e.target.disabled = true; e.target.textContent = "Looking…"; await act({ act: "look" }); wait(); });
   document.getElementById("look-other").onclick = guard(async () => {
     const { text } = await act({ act: "question" });

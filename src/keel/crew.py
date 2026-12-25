@@ -1792,9 +1792,9 @@ def run_round(
     return results
 
 
-def detach(root: Path, *args: str) -> subprocess.Popen[bytes]:
+def detach(root: Path, *args: str, log: Path | None = None) -> subprocess.Popen[bytes]:
     """A keel command of its own, kept after the caller (the web page) goes; its process."""
-    log = root / "local" / "crew-run.log"
+    log = log or root / "local" / "crew-run.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     line = [sys.executable, "-P", "-m", "keel", *args, "-w", str(root)]
     with log.open("a", encoding="utf-8") as out:

@@ -121,6 +121,8 @@ def refused(method: str, path: str, body: dict[str, Any] | None = None, reads: b
     if fine and body is not None:
         if path == "/api/call":
             fine = reads or body.get("tool") in TOOLS
+        elif path == "/api/improve/act":
+            fine = not str(body.get("act")).startswith("eval")
         elif path == "/api/crew/permit":
             fine = body.get("everything") is not True
     return "" if fine else "This is done at the computer, not from a phone."

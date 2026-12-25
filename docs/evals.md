@@ -18,6 +18,13 @@ it can cost (the task's budget × ways × times), then asks `y/N`. `--yes` skips
 | `--keep` | Leaves each copy of the project and prints where, so you can read both results. |
 | `--out path` | Results file or folder (default: `evals/results.jsonl` in your workspace). |
 
+## From a finished job, with one click
+
+On the **Numbers** page, **Compare a job** makes the task for you from a job the crew has finished: its words, the commit
+it started from, the project's check, and the tests the job added as the hidden files. You choose the ways, how often, and
+the most a run may cost, and see the total before anything starts. A job that added no tests is checked only by the tests
+the project already had, which says less.
+
 ## The ways
 
 | Way | What runs |
