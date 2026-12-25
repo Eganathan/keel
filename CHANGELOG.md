@@ -4,7 +4,9 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
-To be released as 0.1.0a11.
+(nothing yet)
+
+## [0.1.0a11] - 2026-12-25
 
 - **Add-ons:** what connects Keel to another service is now a small program you choose to install, in any language. Keel comes with GitHub, Discord, Smriti and Sabha; `docs/addons.md` shows how to write your own. An add-on runs only when asked something, only after you allowed its files, and again only after you allowed a change to them. Turn them on under Settings, Add-ons, or with `keel addons`.
 - **Changed: GitHub is an add-on.** Issues and pull requests need it turned on once. It uses a token you give it, or the `gh` sign-in you already have; without a code add-on the two pages are not in the menu.
