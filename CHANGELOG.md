@@ -4,6 +4,10 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+(nothing yet)
+
+## [0.1.0a12] - 2026-12-25
+
 - **One goal, many tasks:** choose **Goal** on the Crew page and say what you want to reach. An agent that only reads splits it into a few jobs in order; you correct the plan and approve it once. Each job starts when those it needs are finished and is told what they left behind, across projects too. At the end another reading agent compares the result with your goal: reached, or what is missing with the jobs that would finish it. The plan lists the commands its jobs need, so your one yes allows them. Also `keel crew plan <project> "<goal>"`.
 - **Home greets you:** the time of day, the date and clock, what waits for your word, and four numbers: open, in progress, to check and done this week. Beside them is what the crew cost this week, with a bar for each day; when today is far above a usual day, it names the job it went to.
 - **Sidebar:** its groups have room between them, and Settings and a link to Keel's site stay in view at the bottom.

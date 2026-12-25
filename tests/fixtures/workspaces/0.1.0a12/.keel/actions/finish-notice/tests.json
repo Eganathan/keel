@@ -1,0 +1,7 @@
+[
+  {
+    "name": "says nothing back to Claude",
+    "event": { "event": "claude:stop" },
+    "expect": { "ok": true, "output": {} }
+  }
+]

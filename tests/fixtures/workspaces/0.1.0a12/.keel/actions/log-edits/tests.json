@@ -1,0 +1,7 @@
+[
+  {
+    "name": "keeps quiet",
+    "event": { "event": "claude:post_tool_use", "tool": "Edit", "relative_path": "a.py" },
+    "expect": { "ok": true, "output": {} }
+  }
+]
