@@ -37,7 +37,19 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from keel import backlog, crew_log, guard, lifecycle, roles, shot, skills, smriti, team, to_verify
+from keel import (
+    backlog,
+    crew_log,
+    guard,
+    lifecycle,
+    platforms,
+    roles,
+    shot,
+    skills,
+    smriti,
+    team,
+    to_verify,
+)
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.model import Item
 from keel.projectkey import user_dir
@@ -116,10 +128,8 @@ DEFAULT_TOOLS = [
     "Bash(hugo:*)",
     "Bash(keel shot:*)",
 ]
+# Read, Glob and Grep work in the project without being named; naming them would open every file on the machine
 READ_ONLY_TOOLS = [
-    "Read",
-    "Glob",
-    "Grep",
     "Bash(ls:*)",
     "Bash(git status:*)",
     "Bash(git diff:*)",
@@ -151,6 +161,12 @@ class Config:
     checks: dict[str, str] = field(
         default_factory=dict
     )  # project -> the command that proves it works
+    platforms: dict[str, str] = field(
+        default_factory=dict
+    )  # project -> its platform, when its files do not say it right
+    catalogues: list[str] = field(
+        default_factory=lambda: [f"{platforms.SITE}/llms.txt"]
+    )  # lists of skills and specs to browse in the Library
 
 
 @dataclass
@@ -206,6 +222,34 @@ def allow(root: Path, kind: str, project: str, value: Any) -> None:
         path = user_dir() / ALLOWED
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps([*marks, mark]) + "\n", encoding="utf-8")
+
+
+def project_check(root: Path, cfg: Config, project: str, folder: Path) -> tuple[str, bool]:
+    """The command that checks this project, and whether it waits for the owner's yes on this machine. One Keel
+    only suggests waits too. "" when Keel knows the check by itself, or there is none."""
+    wanted = cfg.checks.get(project, "")
+    if not wanted and not team.check_command(folder, ""):
+        wanted = platforms.suggested_check(folder)
+    return wanted, bool(wanted) and not allowed(root, "checks", project, wanted)
+
+
+def trusted(root: Path, cfg: Config) -> Config:
+    """Settings that widen what an agent may do travel with the repository, so they count only after the owner's
+    yes on this machine (`keel crew allow`)."""
+    base = Config()
+    asked = widened(cfg)
+    if not asked or allowed(root, "permissions", "", asked):
+        return cfg
+    return replace(cfg, permission_mode=base.permission_mode, allowed_tools=base.allowed_tools)
+
+
+def widened(cfg: Config) -> list[Any]:
+    base = Config()
+    if cfg.permission_mode == base.permission_mode and set(cfg.allowed_tools) <= set(
+        base.allowed_tools
+    ):
+        return []
+    return [cfg.permission_mode, cfg.allowed_tools]
 
 
 def config_path(root: Path) -> Path:
@@ -1491,8 +1535,8 @@ def _record(
             )
         elif files and entry.get("held"):
             lines.append(
-                f"- ✗ `{entry['held']}` was not run: it is in crew/config.json and not allowed on this machine "
-                "yet. Ship asks you."
+                f"- ✗ `{entry['held']}` was not run: it is not allowed on this machine yet. Allow it under "
+                "Crew, Roles and platforms."
             )
         elif files:
             lines.append(
@@ -1560,6 +1604,7 @@ def run_round(
 ) -> dict[str, str]:
     """Run one agent for each project that has work, together, and record each as it ends."""
     chosen, _ = pick(workspace, cfg.max_parallel, project)
+    cfg = trusted(workspace.root, cfg)
     results: dict[str, str] = {}
     if not chosen:
         return results
@@ -1575,7 +1620,10 @@ def run_round(
             entry = load_state(workspace.root).get(item.id, {})
             folder = item_folder(workspace, item)
             card = role_of(workspace.root, entry)
-            text = prompt(workspace, item, entry, cfg.rules, cfg.skills)
+            role = card.id if card else "worker"
+            kind = platforms.of(folder, cfg.platforms.get(where, ""))
+            standing = platforms.addresses(workspace.root, role, kind, cfg.skills.get(role, []))
+            text = prompt(workspace, item, entry, cfg.rules, {**cfg.skills, role: standing})
             model = cfg.model
             if card:
                 named = dict(entry.get("models") or {})
@@ -1588,7 +1636,10 @@ def run_round(
                 evidence = evidence_path(workspace.root, item.id).resolve()
                 evidence.mkdir(parents=True, exist_ok=True)
             spent = float(entry.get("cost", 0))
-            line = command(budgeted(cfg, entry), text, session, spent, card, model, evidence)
+            wanted, held = project_check(workspace.root, cfg, where, folder)
+            may = replace(cfg, allowed_tools=[*cfg.allowed_tools, *platforms.tools_for(wanted)])
+            mine = cfg if held or not wanted else may
+            line = command(budgeted(mine, entry), text, session, spent, card, model, evidence)
             try:
                 item, _suggested = lifecycle.start(
                     workspace,
@@ -1622,8 +1673,6 @@ def run_round(
             follow = _follow(workspace, item.id, who, scrub)
             writes = card is None or card.writes
             project = str(item.fields.get("project") or "")
-            wanted = cfg.checks.get(project, "")
-            held = bool(wanted) and not allowed(workspace.root, "checks", project, wanted)
             check = team.check_command(folder, wanted) if writes and not held else []
             if writes and held:
                 remember(workspace.root, item.id, held=wanted)
@@ -1667,4 +1716,27 @@ def start_runner(workspace: Workspace, project: str) -> bool:
     if busy(workspace.root, project):
         return False
     detach(workspace.root, "crew", "run", "--project", project)
+    return True
+
+
+def _runner_file(root: Path, project: str) -> Path:
+    return root / "local" / f"crew-runner-{project}.pid"
+
+
+def take_over(root: Path, project: str) -> None:
+    """The newest runner of a project is the one that waits for answers."""
+    file = _runner_file(root, project)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(str(os.getpid()), encoding="utf-8")
+
+
+def replaced(root: Path, project: str) -> bool:
+    """Whether a newer runner of this project is alive, so an idle older one may go."""
+    try:
+        other = int(_runner_file(root, project).read_text(encoding="utf-8"))
+        if other in {os.getpid(), 0}:
+            return False
+        os.kill(other, 0)
+    except (OSError, ValueError):
+        return False
     return True

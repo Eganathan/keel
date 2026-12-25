@@ -19,6 +19,7 @@ import shlex
 import shutil
 import signal
 import sys
+import tempfile
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -480,9 +481,11 @@ def api_doc_save(state: State, _q: dict[str, list[str]], body: Any) -> dict[str,
     if not isinstance(text, str) or len(text) > MAX_DOC:
         raise ApiError(400, "markdown must be text of at most 500 KB")
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f".tmp-{target.name}")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(target)
+    number, temporary = tempfile.mkstemp(dir=target.parent, prefix=".tmp-", suffix=".md")
+    with os.fdopen(number, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, target)
     Audit(workspace.root / "local" / "audit.jsonl").record(
         "save_doc", True, str(body.get("collection")), str(body.get("id")), "ui"
     )
@@ -1115,6 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
             self._between_servers(url.path.removeprefix("/api/keel-ui/"))
             return
         if not self._guard(api=True):
+            self.close_connection = True  # the body was not read, and is not the next request
             return
         if url.path in {"/api/server/use-here", "/api/server/leave"}:
             self.close_connection = True  # there is nothing to read in them
@@ -1122,6 +1126,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         handler = POST_ROUTES.get(url.path)
         if handler is None:
+            self.close_connection = True
             self._text(404, "not found")
             return
         if "json" not in (self.headers.get("Content-Type") or ""):

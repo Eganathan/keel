@@ -16,11 +16,23 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from keel import backlog, chat, crew, crew_log, crew_phone, jobtext, notify, roles, skills, team
+from keel import (
+    backlog,
+    chat,
+    crew,
+    crew_log,
+    crew_phone,
+    jobtext,
+    notify,
+    platforms,
+    roles,
+    skills,
+    team,
+)
 from keel.errors import KeelError
 from keel.model import Item
 from keel.projectkey import user_dir
-from keel.projects import check_project
+from keel.projects import check_project, project_dir, project_paths
 from keel.scrub import Scrubber
 from keel.store import Workspace
 from keel.tools import Toolbox
@@ -69,6 +81,25 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
     )
     run.add_argument("--project", dest="project_only", help="work only this project's tasks")
     sub.add_parser("status", parents=parents, help="what is queued, held or waiting for you")
+    ls = sub.add_parser("ls", parents=parents, help="every job: its state, date and cost")
+    ls.add_argument("--project", dest="ls_project", help="only this project's jobs")
+    ls.add_argument("--all", action="store_true", help="finished and dropped jobs too")
+    show = sub.add_parser("show", parents=parents, help="one job: what each role did and said")
+    show.add_argument("id")
+    platform = sub.add_parser(
+        "platform",
+        parents=parents,
+        help="each project's platform and check, and the standard skills and specs",
+        description="With no words: list them. `fetch` saves the standard skills and specs your projects need; "
+        "`<project> <platform>` chooses one (`auto` goes back to what the files say).",
+    )
+    platform.add_argument("words", nargs="*")
+    allow = sub.add_parser(
+        "allow",
+        parents=parents,
+        help="allow a project's check command, or the workspace's own crew permissions, on this machine",
+    )
+    allow.add_argument("project", nargs="?", default="")
     sub.add_parser("chat-turn", parents=parents)  # started by the web page: one answer of the chat
     reply = sub.add_parser("answer", parents=parents, help="answer a waiting task")
     reply.add_argument("id")
@@ -140,7 +171,11 @@ def _status(workspace: Workspace, cfg: crew.Config) -> int:
             print(f"working  {task}" + (f": checking, {check}" if check else ""))
         else:
             print(f"held     {task}: {why}")
-    done = [t for t, e in state.items() if e.get("status") == "done"]
+    done = [
+        i.id
+        for i in workspace.list_items(crew.TODOS, skip_invalid=True)
+        if state.get(i.id, {}).get("status") == "done" and i.state not in crew.CLOSED
+    ]
     if done:
         print("done, for you to check: " + ", ".join(done))
     if not chosen and not held and not done:
@@ -201,6 +236,106 @@ def _skills(ws: Workspace, cfg: crew.Config, act: str | None, words: list[str]) 
         print(
             "No skills. Add one: keel crew skills add qa https://example.com/skills/testing/skill.md"
         )
+    return 0
+
+
+def _plain(text: str) -> str:
+    """An agent's words for a terminal: nothing that moves the cursor or changes its colours."""
+    return re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+
+
+def _ls(ws: Workspace, project: str, every: bool) -> int:
+    state = crew.load_state(ws.root)
+    rows = []
+    for item in ws.list_items(crew.TODOS, skip_invalid=True):
+        if crew.TAG not in item.tags or (item.state in crew.CLOSED and not every):
+            continue
+        where = str(item.fields.get("project") or "")
+        if project and where != project:
+            continue
+        entry = state.get(item.id, {})
+        at = float(entry.get("since") or 0)
+        when = datetime.datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M") if at else "-"
+        said = str(entry.get("status") or "queued")
+        if said == "running" and not crew.is_working(ws.root, entry, where):
+            said = "stopped"
+        if item.state in crew.CLOSED:
+            said = item.state
+        rows.append((when, said, f"${float(entry.get('cost', 0)):.2f}", where, item.id))
+    for when, said, cost, where, task in sorted(rows, reverse=True):
+        print(f"{when:16}  {said:9}  {cost:>7}  {where:16}  {task}")
+    if not rows:
+        print("No crew jobs." if every else "No open crew jobs (--all shows finished ones).")
+    return 0
+
+
+def _show(ws: Workspace, task: str) -> int:
+    item = ws.get_item(crew.TODOS, task)
+    if crew.TAG not in item.tags:
+        raise KeelError(f"{task} is not one of the crew's jobs")
+    entry = crew.load_state(ws.root).get(task, {})
+    print(_plain(f"{task}: {item.title}"))
+    print(f"{item.state} · {entry.get('status') or 'queued'} · ${float(entry.get('cost', 0)):.2f}")
+    if question := str(entry.get("question") or ""):
+        print(_plain(f"\n{question}"))
+    past = crew.history(ws.root, task).strip()
+    print("\n" + (_plain(past) if past else "Nothing has run yet."))
+    return 0
+
+
+def _folders(ws: Workspace) -> dict[str, Path]:
+    base = project_dir(ws)
+    return {p: base / where for p, where in project_paths(ws).items() if (base / where).is_dir()}
+
+
+def _platform(ws: Workspace, cfg: crew.Config, words: list[str]) -> int:
+    folders = _folders(ws)
+    if words == ["fetch"]:
+        kinds = [platforms.of(f, cfg.platforms.get(p, "")) for p, f in folders.items()]
+        got, failed = platforms.fetch_standard(ws.root, kinds)
+        print(f"Saved: {', '.join(got)}" if got else "Nothing new to save.")
+        for line in failed:
+            print(f"not saved: {line}", file=sys.stderr)
+        return 1 if failed else 0
+    if words:
+        if len(words) != 2 or words[0] not in folders:
+            raise KeelError("keel crew platform <project> <platform>")
+        project, kind = words
+        if kind != "auto" and kind not in platforms.PLATFORMS:
+            raise KeelError(f"a platform is one of: {', '.join(platforms.PLATFORMS)}, auto")
+        rest = {p: k for p, k in cfg.platforms.items() if p != project}
+        crew.save_setting(ws.root, "platforms", rest if kind == "auto" else {**rest, project: kind})
+        print(f"{project}: {kind}")
+        return 0
+    for project, folder in sorted(folders.items()):
+        kind = platforms.of(folder, cfg.platforms.get(project, "")) or "-"
+        wanted, held = crew.project_check(ws.root, cfg, project, folder)
+        check = wanted or " ".join(team.check_command(folder, "")) or "no check"
+        wait = f"  (not allowed yet: keel crew allow {project})" if held else ""
+        print(f"{project:18}  {kind:8}  {check}{wait}")
+    return 0
+
+
+def _allow(ws: Workspace, cfg: crew.Config, project: str) -> int:
+    if os.environ.get("KEEL_ACTOR") == crew.TAG:
+        raise KeelError("only the owner allows a command")
+    if not project:
+        if not (asked := crew.widened(cfg)):
+            print("crew/config.json asks for nothing beyond Keel's own permissions.")
+            return 0
+        crew.allow(ws.root, "permissions", "", asked)
+        print(f"Allowed on this machine: mode {asked[0]}; {', '.join(asked[1])}")
+        return 0
+    folders = _folders(ws)
+    if project not in folders:
+        raise KeelError(f"there is no project called {project}")
+    wanted, _ = crew.project_check(ws.root, cfg, project, folders[project])
+    if not wanted:
+        print(f"{project} has no command waiting for a yes.")
+        return 0
+    crew.allow(ws.root, "checks", project, wanted)
+    print(f"{project}: Keel may run `{wanted}` on this machine, and its crew may run:")
+    print(f"  {', '.join(platforms.tools_for(wanted)) or 'nothing more'}")
     return 0
 
 
@@ -280,6 +415,8 @@ def _worth_staying(ws: Workspace, args: argparse.Namespace) -> bool:
     its project may be answered from the phone."""
     if time.monotonic() > args.until:
         return False
+    if args.project_only and crew.replaced(ws.root, args.project_only):
+        return False  # one waiting runner for each project
     phone = bool(args.project_only) and notify.load_config(user_dir()) is not None
     for task, entry in crew.load_state(ws.root).items():
         status = entry.get("status")
@@ -321,6 +458,14 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
         return _skills(ws, cfg, args.act, args.args)
     if which == "status":
         return _status(ws, cfg)
+    if which == "ls":
+        return _ls(ws, args.ls_project or "", args.all)
+    if which == "show":
+        return _show(ws, args.id)
+    if which == "platform":
+        return _platform(ws, cfg, args.words)
+    if which == "allow":
+        return _allow(ws, cfg, args.project)
     if which == "chat-turn":
         chat.turn(ws)
         return 0
@@ -342,6 +487,8 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
     args.until = time.monotonic() + 12 * 3600
     # a runner for one project needs no lock of its own: each turn locks its project
     alone = contextlib.nullcontext() if args.project_only else _only_one(ws.root)
+    if args.project_only:
+        crew.take_over(ws.root, args.project_only)
     with alone, crew_phone.running(args.project_only or "*"):
         while True:
             state = crew.load_state(ws.root)

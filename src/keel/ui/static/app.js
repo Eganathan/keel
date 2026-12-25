@@ -122,6 +122,13 @@ function showTheme() {
 SYSTEM_LIGHT.addEventListener("change", showTheme);
 showTheme();
 document.getElementById("to-settings").innerHTML = UI.icon("gear");
+// on a narrow screen the sidebar is behind a button, and going somewhere closes it
+const menuOpen = (open) => {
+  document.getElementById("nav").classList.toggle("open", open);
+  document.getElementById("menu").setAttribute("aria-expanded", String(open));
+};
+document.getElementById("menu").onclick = () => menuOpen(!document.getElementById("nav").classList.contains("open"));
+window.addEventListener("hashchange", () => menuOpen(false));
 document.getElementById("to-help").innerHTML = UI.icon("help");
 
 // which top bar button stands for the page being read

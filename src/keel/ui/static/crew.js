@@ -35,11 +35,11 @@ const FLOW_BUTTONS = [
   ["ui", "Design", "Plan first, for something you will look at"],
 ];
 
-// Start crew on a backlog item: name it at the end of whatever is being written, once
-function draftNaming(code) {
+// Name something (`@backlog:x`, `@skill:x`) at the end of whatever is being written for the crew, once
+function draftMention(named) {
   const draft = sessionStorage.getItem("keel-crew-draft") || "";
-  if (new RegExp(`(^|\\s)@backlog:${code}(?![\\w-])`, "i").test(draft)) return;
-  sessionStorage.setItem("keel-crew-draft", `${draft}${draft && !/\s$/.test(draft) ? " " : ""}@backlog:${code} `);
+  if (draft.toLowerCase().split(/\s+/).includes(named.toLowerCase())) return;
+  sessionStorage.setItem("keel-crew-draft", `${draft}${draft && !/\s$/.test(draft) ? " " : ""}${named} `);
 }
 
 async function pageCrew(task, code) {
@@ -47,7 +47,7 @@ async function pageCrew(task, code) {
   if (task === "~roles") return pageRoles();
   const from = task === "~backlog" && /^[a-z0-9-]+$/.test(code || "") ? code : "";
   if (from) {
-    draftNaming(from);
+    draftMention(`@backlog:${from}`);
     history.replaceState(null, "", L("crew")); // a reload does not add it again
   } else if (task && task !== "~backlog") return pageTask(task);
   const data = await api("/api/crew");
@@ -57,7 +57,7 @@ async function pageCrew(task, code) {
   const flow = localStorage.getItem("keel-crew-flow") || "auto";
   const chosen = data.projects.some((p) => p.id === itsProject) ? itsProject : scope || last || (ready[0] || {}).id;
   const options = data.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? "selected" : ""}>${esc(p.id)}${p.ready ? "" : " (no guard yet)"}</option>`).join("");
-  main.innerHTML = UI.header({ title: "Crew", lead: `Agents work here on your computer. They commit, they never push.${data.budget >= 0 ? ` Budget $${data.budget} between your replies.` : " No budget is set."}`, actionsHtml: UI.button("Roles", { href: `${L("crew")}/~roles` }) })
+  main.innerHTML = UI.header({ title: "Crew", lead: `Agents work here on your computer. They commit, they never push.${data.budget >= 0 ? ` Budget $${data.budget} between your replies.` : " No budget is set."}`, actionsHtml: UI.button("Roles and platforms", { href: `${L("crew")}/~roles` }) })
     + (scope ? `<p class="muted">Jobs of ${esc(scope)} only. <a href="#/crew">All projects</a></p>` : "")
     + (data.projects.length ? UI.card({ class: "composer", html:
         `<div class="row"><select id="crew-project" aria-label="Project">${options}</select>
@@ -117,46 +117,6 @@ function mention(area, options, pick = () => {}) {
     show();
   });
   area.addEventListener("blur", close);
-}
-
-const LIBRARY_KINDS = ["skill", "spec", "resource"];
-
-// your library of skills, specs and resources: kept from an address or written here, named with @ when you ask
-async function pageLibrary() {
-  const { skills } = await api("/api/crew/skills");
-  const kinds = (chosen) => LIBRARY_KINDS.map((k) => `<option ${k === chosen ? "selected" : ""}>${k}</option>`).join("");
-  const card = (skill) => UI.card({ class: "crew-doc", html: `<div class="row"><strong>@${esc(skill.kind)}:${esc(skill.name)}</strong> <span class="muted">${skill.url ? esc(skill.url) : "written here"}${skill.roles.length ? ` · every job: ${esc(skill.roles.join(", "))}` : ""}</span><span class="spacer"></span>${skill.url ? UI.button("Check for updates", { "data-check": skill.name }) : ""}${UI.button("Remove", { kind: "danger-outline", icon: "trash", iconOnly: true, "data-forget": skill.name })}</div>
-    <details><summary>Edit</summary><div class="row"><input type="text" id="skill-rename-${esc(skill.name)}" value="${esc(skill.name)}" aria-label="Name of ${esc(skill.name)}"><select id="skill-kind-${esc(skill.name)}" class="library-kind" aria-label="What ${esc(skill.name)} is">${kinds(skill.kind)}</select></div>
-    <textarea id="skill-text-${esc(skill.name)}" rows="12" aria-label="Text of ${esc(skill.name)}">${esc(skill.text)}</textarea>
-    <div class="row"><span class="spacer"></span>${UI.button("Save", { "data-save": skill.name })}</div></details><div id="changes-${esc(skill.name)}"></div>` });
-  main.innerHTML = sectionTabs("library") + UI.header({ title: "Library", lead: "Skills say how to work, specs what the work must meet, resources what to read. Name one with @ when you ask, and everyone on that job gets it. To give a role a skill on every job, use the Roles page." })
-    + UI.card({ class: "composer", html: `<div class="row"><label class="muted" for="skill-kind">Add a</label><select id="skill-kind" class="library-kind">${kinds("skill")}</select></div>
-      <div class="row"><input type="text" id="skill-url" placeholder="Add from an address: https://…/skills/name/skill.md" aria-label="Skill address">${UI.button("Add", { "data-add": true })}</div>
-      <div class="row"><input type="text" id="skill-name" placeholder="Or write one. Its name, such as project-update" aria-label="Name of a new skill"></div>
-      <textarea id="skill-body" rows="4" placeholder="What to do, in plain words" aria-label="What the new skill says"></textarea>
-      <div class="row"><span class="spacer"></span>${UI.button("Save new", { "data-new": true })}</div>` })
-    + (skills.length ? skills.map(card).join("") : UI.empty("Nothing kept yet."));
-  const keep = (body) => api("/api/crew/library", body);
-  const value = (id) => document.getElementById(id).value;
-  const done = async (body, words) => { await keep(body); toast(words); await pageLibrary(); };
-  on(main, "[data-add]", guard(() => value("skill-url").trim() && done({ act: "add", url: value("skill-url").trim(), kind: value("skill-kind") }, "Added")));
-  on(main, "[data-new]", guard(() => done({ act: "save", name: value("skill-name").trim(), text: value("skill-body"), kind: value("skill-kind") }, "Saved")));
-  on(main, "[data-save]", guard((b) => {
-    const name = b.dataset.save;
-    return done({ act: "edit", name, to: value(`skill-rename-${name}`).trim(), kind: value(`skill-kind-${name}`), text: value(`skill-text-${name}`) }, "Saved");
-  }));
-  on(main, "[data-forget]", guard(async (b) => {
-    const yes = await confirmDialog({ title: `Remove @${b.dataset.forget}?`, bodyHtml: "Its saved text is deleted. Jobs already done keep what they were told.", confirm: "Remove" });
-    if (yes) await done({ act: "remove", name: b.dataset.forget }, "Removed");
-  }));
-  on(main, "[data-check]", guard(async (b) => {
-    const name = b.dataset.check;
-    const { diff } = await keep({ act: "check", name });
-    if (!diff) return toast("Your copy is current");
-    const box = document.getElementById(`changes-${name}`);
-    box.innerHTML = `<details open><summary>The published one has changed</summary><pre>${esc(diff)}</pre>${UI.button("Accept", { "data-accept": name })}</details>`;
-    on(box, "[data-accept]", guard(() => done({ act: "accept", name }, "Updated")));
-  }));
 }
 
 function wireComposer(data, flow) {
@@ -867,6 +827,43 @@ function drawTaskState(t, data, refresh) {
   }
 }
 
+// each project's platform, the spec its work must meet and the command that proves it
+async function drawPlatforms(box) {
+  const data = await api("/api/crew/platforms");
+  if (!box.isConnected) return;
+  const names = Object.fromEntries(data.platforms.map((p) => [p.id, p.title]));
+  const row = (p) => {
+    const auto = p.found ? `Automatic (${names[p.found]})` : "Automatic (none found)";
+    const check = p.held ? `${UI.pill("Needs your yes", "warn")} <code>${esc(p.check)}</code>` : p.check ? `<code>${esc(p.check)}</code>` : '<span class="muted">No check</span>';
+    return `<div class="platform-line"><strong>${esc(p.project)}</strong>
+      <select data-platform="${esc(p.project)}" aria-label="Platform of ${esc(p.project)}">${UI.options([["", auto], ...data.platforms.map((x) => [x.id, x.title])], p.chosen)}</select>
+      <span class="platform-check">${check}</span>
+      <span class="issue-acts">${p.held ? UI.button("Allow", { "data-allow": p.project, "data-command": p.check }) : ""}${UI.button("Change check", { "data-checkof": p.project, "data-now": p.own_check || p.check })}</span></div>`;
+  };
+  box.innerHTML = "<h2>Platforms</h2>" + (data.missing.length ? UI.card({ html: `<div class="row"><span>Get ${data.missing.length} standard skill(s) and spec(s) for your projects from ${esc(data.source.replace("https://", ""))}. Keel keeps a copy; a later change is shown to you first.</span><span class="spacer"></span>${UI.button("Get them", { kind: "primary", id: "get-standard" })}</div>` }) : "")
+    + (data.projects.length ? UI.card({ html: data.projects.map(row).join("") }) : UI.empty("No projects yet."));
+  const save = guard(async (body, said) => { await api("/api/crew/platform", body); toast(said); await drawPlatforms(box); });
+  const get = document.getElementById("get-standard");
+  if (get) get.onclick = guard(async () => {
+    get.disabled = true;
+    try {
+      const { saved, failed } = await api("/api/crew/standard", {});
+      toast(failed.length ? failed[0] : `Saved ${saved.length}`, failed.length > 0);
+      await drawPlatforms(box);
+    } finally { get.disabled = false; }
+  });
+  box.querySelectorAll("[data-platform]").forEach((s) => (s.onchange = () => save({ project: s.dataset.platform, platform: s.value }, "Saved")));
+  on(box, "[data-allow]", guard(async (b) => {
+    const p = data.projects.find((x) => x.project === b.dataset.allow);
+    const yes = await confirmDialog({ title: `Allow this for ${p.project}?`, bodyHtml: `Keel runs it after each crew turn, on this computer:`, extraHtml: `<pre>${esc(p.check)}</pre><p class="muted">Agents that build here may then run ${esc(p.may.join(", ") || "nothing more")}.</p>`, confirm: "Allow", kind: "primary" });
+    if (yes) await save({ project: p.project, allow: p.check }, "Allowed");
+  }));
+  on(box, "[data-checkof]", guard(async (b) => {
+    const typed = await askText({ title: `Check for ${b.dataset.checkof}`, label: "The command that proves it works. Empty: Keel's own choice.", value: b.dataset.now });
+    if (typed !== null) await save({ project: b.dataset.checkof, check: typed }, "Saved");
+  }));
+}
+
 // what each role is told, which model it runs on, and the owner's additions
 async function pageRoles() {
   const data = await api("/api/crew/roles");
@@ -877,31 +874,20 @@ async function pageRoles() {
       <textarea id="add-${esc(r.id)}" rows="3" placeholder="For example: keep screens to one page.">${esc(r.added)}</textarea>
       <div class="row"><span class="spacer"></span>${UI.button("Save rules", { "data-save": r.id })}</div>
       ${r.upstream_changed ? `<p class="bad-text">Keel's card changed since you wrote yours. Compare them, then save yours again.</p>` : ""}
-      <div class="row"><span class="muted">Skills</span>${r.skills.map((s) => `${UI.pill(s.name)}${UI.button("Remove", { "data-unskill": r.id, "data-url": s.url })}`).join("") || '<span class="muted">none</span>'}<span class="spacer"></span>${r.skills.length ? UI.button("Check for updates", { "data-check": r.id }) : ""}</div>
-      <div class="row"><input type="text" id="skill-${esc(r.id)}" placeholder="https://…/skills/name/skill.md" aria-label="Skill address for ${esc(r.title)}">${UI.button("Add skill", { "data-addskill": r.id })}</div>
-      <div id="changes-${esc(r.id)}"></div>
+      <div class="row"><span class="muted">Every job</span>${[...r.standard.map((n) => UI.pill(n)), ...r.skills.map((x) => UI.pill(x.name, "info"))].join("") || '<span class="muted">nothing yet</span>'}<span class="spacer"></span>${UI.button("Choose in the Library", { href: "#/library" })}</div>
       <details><summary>Keel's card${r.replaced ? " (replaced by yours)" : ""}</summary><pre>${esc(r.card)}</pre></details>
       <details ${r.upstream_changed ? "open" : ""}><summary>Replace the card</summary>
         <textarea id="own-${esc(r.id)}" rows="8" aria-label="Your own card for ${esc(r.title)}">${esc(r.replaced || r.card)}</textarea>
         <div class="row"><span class="spacer"></span>${r.replaced ? UI.button("Use Keel's card", { "data-drop": r.id }) : ""}${UI.button("Save my card", { "data-own": r.id })}</div></details>` });
   };
-  main.innerHTML = UI.back(L("crew"), "Crew") + UI.header({ title: "Roles", lead: "What each role is told. Your rules are kept when Keel is upgraded." }) + data.roles.map(card).join("");
+  main.innerHTML = UI.back(L("crew"), "Crew") + UI.header({ title: "Roles and platforms", lead: "What each role is told, and what each project's work must meet. Your rules are kept when Keel is upgraded." })
+    + '<section id="platforms"></section><h2>Roles</h2>' + data.roles.map(card).join("");
+  await drawPlatforms(document.getElementById("platforms"));
   const save = async (body, done) => { await api("/api/crew/role", body); toast(done); };
   const value = (id) => document.getElementById(id).value;
   on(main, "[data-save]", guard((b) => save({ id: b.dataset.save, added: value(`add-${b.dataset.save}`) }, "Saved")));
   on(main, "[data-own]", guard(async (b) => { await save({ id: b.dataset.own, replaced: value(`own-${b.dataset.own}`) }, "Saved your card"); await pageRoles(); }));
   on(main, "[data-drop]", guard(async (b) => { await save({ id: b.dataset.drop, replaced: "" }, "Back to Keel's card"); await pageRoles(); }));
-  const skill = (body) => api("/api/crew/skill", body);
-  on(main, "[data-addskill]", guard(async (b) => { await skill({ act: "add", id: b.dataset.addskill, url: value(`skill-${b.dataset.addskill}`) }); toast("Skill saved"); await pageRoles(); }));
-  on(main, "[data-unskill]", guard(async (b) => { await skill({ act: "remove", id: b.dataset.unskill, url: b.dataset.url }); await pageRoles(); }));
-  on(main, "[data-check]", guard(async (b) => {
-    const role = b.dataset.check;
-    const { changes } = await skill({ act: "check", id: role });
-    if (!changes.length) return toast("Your copies are current");
-    const box = document.getElementById(`changes-${role}`);
-    box.innerHTML = changes.map((c) => `<details open><summary>${esc(c.name)} has changed</summary><pre>${esc(c.diff)}</pre>${UI.button("Accept", { "data-accept": c.name })}</details>`).join("");
-    on(box, "[data-accept]", guard(async (a) => { await skill({ act: "accept", id: role, name: a.dataset.accept }); toast("Updated"); a.closest("details").remove(); }));
-  }));
   const use = document.getElementById("use-designer");
   if (use) use.onchange = guard(() => save({ id: "designer", off: !use.checked }, use.checked ? "The designer is back in the team" : "No designer: you judge the look"));
   main.querySelectorAll("[data-model]").forEach((s) => (s.onchange = guard(() => save({ id: s.dataset.model, model: s.value }, "Model saved"))));

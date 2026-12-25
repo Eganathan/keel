@@ -185,6 +185,21 @@ function confirmDialog({ title, bodyHtml, confirm, extraHtml = "", kind = "dange
   });
 }
 
+// One line of text asked for in a dialog. Resolves to what was typed, or null when cancelled.
+function askText({ title, label, value = "", confirm = "Save" }) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${UI.field({ id: "ask-text", label })}<div class="row"><span class="spacer"></span>${UI.button("Cancel", { "data-no": true })}<button type="submit" class="primary" value="yes">${esc(confirm)}</button></div></form>`;
+    document.body.appendChild(dialog);
+    const input = dialog.querySelector("#ask-text");
+    input.value = value;
+    dialog.querySelector("[data-no]").onclick = () => dialog.close("no");
+    dialog.onclose = () => { const typed = dialog.returnValue === "yes" ? input.value.trim() : null; dialog.remove(); resolve(typed); };
+    dialog.showModal();
+    input.select();
+  });
+}
+
 // A folder picker: browse the folders inside the project folder and tick the ones to track. Resolves to a list
 // of folders (relative paths), or null when cancelled. It lists names only, from /api/fs, which refuses anything
 // outside the project folder.

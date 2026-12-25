@@ -171,8 +171,8 @@ dialog h3 { font-size: 16px; }
 
 @media (max-width: 860px) {
   .shell { flex-direction: column; }
-  nav { width: auto; height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px; padding: 10px; }
-  nav h4 { display: none; } nav a.active::before { display: none; }
+  #nav { width: auto; height: auto; align-self: stretch; max-height: 70vh; overflow-y: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); padding: 10px; }
+  #nav:not(.open) { display: none; } nav a.active::before { display: none; }
   main { padding: 20px 16px 56px; } .help { grid-template-columns: 1fr; } #search-box { width: 150px; min-width: 0; }
 }
 
@@ -434,9 +434,8 @@ button[data-mic][aria-pressed="true"] { color: var(--bad); border-color: var(--b
 .mentions button { display: block; max-width: 100%; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .mentions button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
 #skill-url, #skill-name { flex: 1; min-width: 0; }
-select.library-kind { width: auto; min-width: 7em; flex: 0 0 auto; }
 .crew-doc input[type="text"] { flex: 1; min-width: 0; }
-.tabs { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
+.tabs { overflow-x: auto; white-space: nowrap; display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
 .tabs a { padding: 6px 10px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; }
 .tabs a.active { color: var(--accent); border-color: var(--accent); }
 nav h4 a.head, nav h4 a.head:hover { color: inherit; font: inherit; letter-spacing: inherit; background: none; padding: 0; }
@@ -460,3 +459,39 @@ nav h4 a.head, nav h4 a.head:hover { color: inherit; font: inherit; letter-spaci
 .issue-what { flex: 1 1 340px; min-width: 0; overflow-wrap: anywhere; }
 .issue-acts { display: flex; gap: 8px; margin-left: auto; }
 dialog select { margin-bottom: 14px; }
+.platform-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.platform-line:first-child { border-top: 0; }
+.platform-line strong { flex: 0 1 150px; }
+.platform-check { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+
+/* the library */
+.library-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+.library-bar input { flex: 1 1 200px; min-width: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.library { padding: 4px 14px; }
+.library-row { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); }
+.library-row:first-child { border-top: 0; }
+.library-open { display: block; flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 10px 0; color: var(--ink); overflow-wrap: anywhere; white-space: normal; }
+.library-open:hover strong { color: var(--accent); }
+.library-open .muted, .library-who { display: block; font-size: 13px; margin-top: 2px; }
+.library-who { color: var(--accent); }
+.library-roles { display: flex; gap: 6px 16px; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; }
+.library-roles label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+dialog.sheet { width: min(820px, 94vw); max-width: none; max-height: 90vh; overflow: auto; }
+.sheet-body { max-height: 56vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 0 0 14px; }
+
+/* a phone: nothing may be wider than the screen */
+@media (max-width: 600px) {
+  .top { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 8px; }
+  .top #workspace-name, .top .brand .muted { display: none; }
+  .top #search { flex: 1 1 100%; order: 9; }
+  .top #search-box { width: 100%; }
+  main { min-width: 0; padding: 16px 12px 48px; }
+  main table { display: block; overflow-x: auto; }
+  main > .row { flex-wrap: wrap; }
+  pre, code { overflow-wrap: anywhere; }
+}
+#menu { display: none; }
+@media (max-width: 860px) { #menu { display: inline-flex; } }

@@ -476,7 +476,7 @@ def test_the_owner_keeps_skills_of_their_own_and_the_composer_offers_them(
     assert act({"act": "add", "url": "https://example.com/skills/spec/skill.md"})[0] == 200
     assert act({"act": "save", "name": "app", "text": "a project's name"})[0] == 400
     kept = {s["name"]: s for s in live.get("/api/crew/skills")[1]["skills"]}
-    assert kept["writing"]["text"] == "Be brief.\n" and kept["writing"]["url"] == ""
+    assert kept["writing"]["about"] == "Be brief." and kept["writing"]["url"] == ""
     assert kept["spec"]["url"] == "https://example.com/skills/spec/skill.md"
     offered = live.get("/api/crew")[1]["skills"]
     assert offered == [{"name": "spec", "kind": "skill"}, {"name": "writing", "kind": "skill"}]

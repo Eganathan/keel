@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-from keel.connectors import _check_url, tls_context
+from keel.connectors import _check_url, open_url
 from keel.errors import KeelError, ValidationError
 
 KINDS = ("skill", "spec", "resource")  # how to work, what to meet, what to read
@@ -24,7 +24,7 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 def name_of(url: str) -> str:
     """`https://example.com/skills/test-strategy/skill.md` is `test-strategy`."""
     parts = [p for p in urlparse(url).path.split("/") if p]
-    if parts and parts[-1].lower() == "skill.md":
+    if len(parts) > 1 and parts[-1].lower() in {"skill.md", "index.md"}:
         parts = parts[:-1]
     name = Path(parts[-1]).stem.lower() if parts else ""
     if name == "llms":  # every site calls its file that, so the site is the name
@@ -54,7 +54,7 @@ def fetch(url: str) -> str:
         raise ValidationError("a skill address must be https (or this machine)") from None
     request = urllib.request.Request(url, headers={"Accept": "text/markdown, text/plain"})  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=15, context=tls_context()) as response:  # noqa: S310
+        with open_url(request, 15, follow=True) as response:
             raw = bytes(response.read(MAX_BYTES + 1))
     except urllib.error.HTTPError as error:
         raise ValidationError(f"{url} answered HTTP {error.code}") from None

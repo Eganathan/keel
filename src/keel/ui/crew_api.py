@@ -11,9 +11,11 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 from keel import (
     backlog,
+    catalogue,
     crew,
     crew_cli,
     crew_log,
@@ -21,6 +23,7 @@ from keel import (
     guard_cli,
     jobtext,
     notify,
+    platforms,
     roles,
     ship,
     skills,
@@ -322,7 +325,9 @@ def api_ship(state: Any, _q: Query, body: Any) -> dict[str, Any]:
                 f"crew/config.json asks Ship to run `{wanted}`, which you have not allowed on this machine"
             )
         crew.allow(ws.root, "checks", project, wanted)
-    check = team.check_command(folder, crew.load_config(ws.root).checks.get(project, ""))
+    # one Keel suggested runs only if the owner allowed it; one from the workspace was allowed just above
+    known, held = crew.project_check(ws.root, crew.load_config(ws.root), project, folder)
+    check = team.check_command(folder, "" if held else known)
     head = str(body.get("head", "")) if isinstance(body, dict) else ""
     with crew.project_lock(ws.root, project) as free:  # no agent starts while this pushes
         if not free:
@@ -601,6 +606,7 @@ def api_roles(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
                     {"url": url, "name": skills.name_for(ws.root, url)}
                     for url in cfg.skills.get(name, [])
                 ],
+                "standard": sorted(n for n in _standing(name) if skills.saved(ws.root, n)),
             }
         )
     return {"roles": found, "models": [*team.LADDER, "fable"]}
@@ -680,6 +686,87 @@ def api_skill(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return result
 
 
+def _platforms(ws: Workspace) -> list[dict[str, Any]]:
+    cfg = crew.load_config(ws.root)
+    found = []
+    for project, where in sorted(project_paths(ws).items()):
+        folder = project_dir(ws) / where
+        if not folder.is_dir():
+            continue
+        chosen = cfg.platforms.get(project, "")
+        kind = platforms.of(folder, chosen)
+        wanted, held = crew.project_check(ws.root, cfg, project, folder)
+        spec = platforms.PLATFORMS[kind].spec if kind else ""
+        found.append(
+            {
+                "project": project,
+                "chosen": chosen,
+                "found": platforms.detect(folder),
+                "spec": spec,
+                "spec_saved": bool(spec) and bool(skills.saved(ws.root, spec)),
+                "check": wanted or " ".join(team.check_command(folder, "")),
+                "own_check": cfg.checks.get(project, ""),
+                "held": held,
+                "may": platforms.tools_for(wanted) if wanted else [],
+            }
+        )
+    return found
+
+
+def api_platforms(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    rows = _platforms(ws)
+    needed = platforms.standard(r["chosen"] or r["found"] for r in rows)
+    return {
+        "projects": rows,
+        "platforms": [{"id": p.id, "title": p.title} for p in platforms.PLATFORMS.values()],
+        "missing": [n for n in needed if not skills.saved(ws.root, n)],
+        "source": platforms.SITE,
+    }
+
+
+def api_platform(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Choose a project's platform or check, or say yes to the check that was shown."""
+    ws = state.workspace()
+    project = _text(body, "project")
+    if project not in project_paths(ws):
+        raise ValidationError(f"there is no project called {project}")
+    cfg = crew.load_config(ws.root)
+    if "platform" in body:
+        kind = body["platform"]
+        if kind != "" and kind not in platforms.PLATFORMS:
+            raise ValidationError("that is not a platform Keel knows")
+        rest = {p: k for p, k in cfg.platforms.items() if p != project}
+        crew.save_setting(ws.root, "platforms", {**rest, project: kind} if kind else rest)
+    if "check" in body:
+        check = body["check"]
+        if not isinstance(check, str) or "\n" in check or len(check) > 300:
+            raise ValidationError("a check is one command")
+        checks = {p: c for p, c in cfg.checks.items() if p != project}
+        check = check.strip()
+        crew.save_setting(ws.root, "checks", {**checks, project: check} if check else checks)
+        if check:
+            crew.allow(ws.root, "checks", project, check)  # the owner has just typed it here
+    if "allow" in body:
+        folder = project_dir(ws) / project_paths(ws)[project]
+        wanted, _ = crew.project_check(ws.root, crew.load_config(ws.root), project, folder)
+        if not wanted or body["allow"] != wanted:
+            raise ConflictError("the command has changed since it was shown: look again")
+        crew.allow(ws.root, "checks", project, wanted)
+    _audit(ws, "crew_platform", project)
+    return {"ok": True}
+
+
+def api_standard(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    """Save the first copy of the standard skills and specs these projects need."""
+    ws = state.workspace()
+    got, failed = platforms.fetch_standard(
+        ws.root, [r["chosen"] or r["found"] for r in _platforms(ws)]
+    )
+    _audit(ws, "crew_standard", str(len(got)))
+    return {"saved": got, "failed": failed}
+
+
 def _used_by(ws: Workspace, name: str) -> list[tuple[str, str]]:
     """The roles given this skill for every job, and the address each was given."""
     cfg = crew.load_config(ws.root)
@@ -695,23 +782,100 @@ def _offered(root: Path) -> list[dict[str, str]]:
     return [{"name": name, "kind": skills.kind_of(root, name)} for name in skills.library(root)]
 
 
+def _about(text: str) -> str:
+    """What a page says it is: its front matter's description, else its first plain sentence."""
+    if text.startswith("---\n"):
+        head, _, text = text[4:].partition("\n---")
+        if said := re.search(r"^description:\s*(.+)$", head, re.M):
+            return said[1].strip().strip("\"'")[:300]
+    lines = (line.strip() for line in text.splitlines())
+    return next((line[:300] for line in lines if line and line[0] not in "#-|>`*<"), "")
+
+
 def api_library(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
     ws = state.workspace()
     found = []
     for name in skills.library(ws.root):
         used = _used_by(ws, name)
         url = skills.source(ws.root, name) or (used[0][1] if used else "")
-        roles_using = [title for title, _url in used]
         found.append(
             {
                 "name": name,
                 "kind": skills.kind_of(ws.root, name),
-                "url": url,
-                "text": skills.saved(ws.root, name),
-                "roles": roles_using,
+                "url": url if "://" in url else "",  # one written here is given by its name
+                "about": _about(skills.saved(ws.root, name)),
+                "roles": [title for title, _url in used],
+                "standard": [
+                    card.title for card in roles.ROLES.values() if name in _standing(card.id)
+                ],
             }
         )
     return {"skills": found}
+
+
+def _standing(role: str) -> set[str]:
+    """What the role is given without being asked: the general steps, and any platform's spec."""
+    return {n for p in platforms.PLATFORMS for n in platforms.names_for(role, p)}
+
+
+def api_page(state: Any, q: Query, _b: Any) -> dict[str, Any]:
+    """One page of the library, or of a catalogue before it is kept, to read."""
+    ws = state.workspace()
+    url, name = (q.get("url") or [""])[0], (q.get("name") or [""])[0]
+    if url:
+        text = catalogue.look(crew.load_config(ws.root).catalogues, url)
+    elif not (text := skills.saved(ws.root, name)):
+        raise NotFoundError(f"there is nothing called {name}")
+    used = {title for title, _url in _used_by(ws, name)} if name else set()
+    # front matter is for programs: it is not drawn
+    body = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.S)
+    if base := url or skills.source(ws.root, name):  # its links to its own site keep working here
+        body = re.sub(r"\]\((/[^)\s]*)\)", lambda m: f"]({urljoin(base, m[1])})", body)
+    return {
+        "text": text,
+        "html": to_html(body),
+        "roles": [
+            {"id": card.id, "title": card.title, "on": card.title in used}
+            for card in roles.ROLES.values()
+        ],
+    }
+
+
+def api_browse(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
+    ws = state.workspace()
+    addresses = crew.load_config(ws.root).catalogues
+    return {**catalogue.browse(ws.root, addresses), "catalogues": addresses}
+
+
+def api_catalogue(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Add or remove a list to browse. A list that cannot be read is not added."""
+    ws = state.workspace()
+    act, url = _text(body, "act"), _text(body, "url")
+    have = [u for u in crew.load_config(ws.root).catalogues if u != url]
+    if act == "add":
+        if not catalogue.entries(url):
+            raise ValidationError("no pages are listed there: give the address of an llms.txt")
+        have.append(url)
+    elif act != "remove":
+        raise ValidationError("act is add or remove")
+    crew.save_setting(ws.root, "catalogues", have)
+    _audit(ws, f"crew_catalogue_{act}", url[:200])
+    return {"ok": True}
+
+
+def _give(ws: Workspace, name: str, wanted: Any) -> None:
+    """Exactly these roles are given this page on every job."""
+    if not isinstance(wanted, list) or any(r not in roles.ROLES for r in wanted):
+        raise ValidationError("roles is a list of role ids")
+    # one written here has no address; its name stands in for one
+    url = skills.source(ws.root, name) or name
+    every = crew.load_config(ws.root).skills
+    kept: dict[str, list[str]] = {}
+    for role in roles.ROLES:
+        others = [u for u in every.get(role, []) if skills.name_for(ws.root, u) != name]
+        if now := [*others, *([url] if role in wanted else [])]:
+            kept[role] = now
+    crew.save_setting(ws.root, "skills", kept)
 
 
 def api_keep(state: Any, _q: Query, body: Any) -> dict[str, Any]:
@@ -743,9 +907,14 @@ def api_keep(state: Any, _q: Query, body: Any) -> dict[str, Any]:
                 raise ValidationError(f"{to} is a project's name; choose another")
             used = _used_by(ws, name)
             address = skills.source(ws.root, name) or (used[0][1] if used else "")
+            givers = {title for title, _url in used}
             skills.rename(ws.root, name, to)
+            if skills.name_of(address or name) == address:
+                address = ""  # written here: the roles hold its name
             if address:
                 skills.set_source(ws.root, to, address)  # the roles were given the address
+            elif givers:
+                _give(ws, to, [card.id for card in roles.ROLES.values() if card.title in givers])
             name = result["name"] = to
         if text.strip() != skills.saved(ws.root, name).strip():
             skills.write(ws.root, name, text)
@@ -754,7 +923,7 @@ def api_keep(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     elif act == "remove":
         if used := _used_by(ws, name):
             who = ", ".join(sorted({title for title, _url in used}))
-            raise ConflictError(f"{who} uses {name} on every job: take it away on the Roles page")
+            raise ConflictError(f"{who} uses {name} on every job: untick it there first")
         skills.forget(ws.root, name)
     elif act == "check":
         url = skills.source(ws.root, name)
@@ -762,8 +931,12 @@ def api_keep(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     elif act == "accept":
         if not skills.accept(ws.root, name):
             raise ConflictError("there is nothing waiting to be accepted")
+    elif act == "give":
+        if not skills.saved(ws.root, name):
+            raise NotFoundError(f"there is nothing called {name}")
+        _give(ws, name, body.get("roles"))
     else:
-        raise ValidationError("act is add, save, edit, remove, check or accept")
+        raise ValidationError("act is add, save, edit, remove, check, accept or give")
     _audit(ws, f"crew_library_{act}", name)
     return result
 
@@ -783,6 +956,9 @@ GET = {
     "/api/crew/task": api_task,
     "/api/crew/roles": api_roles,
     "/api/crew/skills": api_library,
+    "/api/crew/platforms": api_platforms,
+    "/api/crew/page": api_page,
+    "/api/crew/browse": api_browse,
     "/api/crew/shot": api_shot,
     "/api/crew/counts": api_counts,
     "/api/crew/ship": api_ship_plan,
@@ -799,6 +975,9 @@ POST = {
     "/api/crew/stop": api_stop,
     "/api/crew/role": api_role,
     "/api/crew/skill": api_skill,
+    "/api/crew/platform": api_platform,
+    "/api/crew/catalogue": api_catalogue,
+    "/api/crew/standard": api_standard,
     "/api/crew/library": api_keep,
     "/api/crew/pause": api_pause,
     "/api/crew/halt": api_halt,
