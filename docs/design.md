@@ -265,6 +265,10 @@ The crew (`keel.crew`) is plain code that moves a tagged todo along; no model de
 
 A second `keel ui` used to take the next port, so old servers stayed up, running old code. Now the one in use writes `ui.json` (with the profile's name when there is one) in its Keel home: port, folder, and a key readable by the owner only, which can only ask "are you there" and "stop". A second server finds it, and its page asks which of the two stays. A note nobody answers for is taken over. Only `keel ui` takes part; servers built by tests and screenshots do not.
 
+## GitHub issues (as built)
+
+Other assistants file what they find as issues, where nobody working in Keel sees them. `keel.issues` reads the open ones with the owner's `gh`, one call per repository, into `local/issues.json`: a cache, never records, so there is nothing to keep in step. A repository that cannot be read keeps its last list and says why. An issue's text is a stranger's on a public repository: the briefing carries counts only, and the text given to a job is quoted so that it sets no `Budget:` or `Files:` and names no backlog item or skill. No MCP tool was added; agents use `keel issues`. Other hosts are not built.
+
 ## The main chat (as built)
 
 The need: every small question opened Claude Code. A prompt coach that reviewed each new job first was built with it and removed before release: the owner found it added a step without helping.

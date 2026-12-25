@@ -153,6 +153,7 @@ function renderNav(key) {
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
     link("#/chat", "Chat", "", key === "chat") +
     link(L("crew"), "Crew", '<span class="count" id="crew-count" hidden></span>', key === "crew") +
+    link("#/issues", "Issues", count(info.issues || undefined), key === "issues") +
     link("#/library", "Library", "", key === "library") +
     quickLinksNav(key) +
     `<h4>${hasProjects ? '<a class="head" href="#/c/projects" title="Every project and its details">Projects</a>' : "Projects"}<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
@@ -1637,6 +1638,7 @@ async function route() {
     else if (parts[0] === "extensions") await pageExtensions();
     else if (parts[0] === "tool-lists") await pageToolLists();
     else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
+    else if (parts[0] === "issues") await pageIssues();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
     else if (parts[0] === "help") await pageHelp(parts[1]);

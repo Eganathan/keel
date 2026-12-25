@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__, logbook, private, quicklinks, secret_status, ship
+from keel import __version__, issues, logbook, private, quicklinks, secret_status, ship
 from keel.agents import plan_agent_files, write_plans
 from keel.briefing import project_counts
 from keel.connector_checks import (
@@ -71,6 +71,7 @@ from keel.ui import (
     crew_api,
     extensions_api,
     home_api,
+    issues_api,
     modes_api,
     running,
     unattended_api,
@@ -152,6 +153,7 @@ def api_state(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]
         context = Toolbox(ws, client="ui").call("get_context")
         info["collections"] = context["collections"]
         info["workflows"] = context["workflows"]
+        info["issues"] = issues.count(issues.cached(ws))  # what was last read: no network here
     return info
 
 
@@ -905,6 +907,8 @@ GET_ROUTES.update(home_api.GET)
 POST_ROUTES.update(home_api.POST)
 GET_ROUTES.update(crew_api.GET)
 POST_ROUTES.update(crew_api.POST)
+GET_ROUTES.update(issues_api.GET)
+POST_ROUTES.update(issues_api.POST)
 GET_ROUTES.update(chat_api.GET)
 POST_ROUTES.update(chat_api.POST)
 
@@ -1133,7 +1137,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._text(400, "the body must be a JSON object")
             return
-        unlocked = actions_api.UNLOCKED
+        unlocked = actions_api.UNLOCKED | issues_api.UNLOCKED
         held = contextlib.nullcontext() if url.path in unlocked else _LOCK
         with held:
             self._run(lambda: handler(self.state, {}, body))

@@ -447,6 +447,20 @@ Two lines change how a job runs. `Budget: $2` is that job's spending limit. `Fil
 may change: after the job, its page lists changed files that the line did not name. A `Goal:` line becomes the job's
 title.
 
+## Your GitHub issues
+
+An issue that sits only on GitHub is easy to miss, whoever filed it. The **Issues** page of `keel ui` lists the open
+issues of every tracked project that has a GitHub repository, and of the workspace's own. `keel issues` prints the
+same, and the briefing has one line with the counts, so your agent knows they are there.
+
+It reads with your own `gh` command (`gh auth login` once). Nothing is copied into your records: the list is read
+again when it is more than five minutes old or when you press **Refresh**, so a closed issue simply drops off.
+
+**Start crew** on an issue fills the Crew form with it. Read it, then send it or not. The job asks for `Fixes #N` in
+the commit message, which closes the issue when you push. Anyone who can open an issue wrote its text, so Keel marks
+it as information for the agent, lets it set no budget or files, and never starts a job by itself. The briefing
+quotes none of it.
+
 ## Your memory in every briefing (Smriti)
 
 [Smriti](https://projects.eknath.dev/smriti/) keeps what every agent should know about you: preferences, goals,
@@ -501,6 +515,7 @@ it to Smriti's MCP server (`.../api/v1/smriti/mcp`).
 | `keel skills [list\|on NAME\|off NAME]` | the project's Claude Code skills and their switches |
 | `keel mcp [--read-only]` | the MCP server on stdio |
 | `keel ui [--port N] [--no-open]` | the web UI, opened in your browser |
+| `keel issues [--refresh]` | open GitHub issues of your projects, read with `gh` |
 
 Every command finds the workspace from any folder inside the project; `-w PATH` or `KEEL_WORKSPACE` overrides. `--json` prints JSON.
 

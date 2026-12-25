@@ -450,3 +450,6 @@ nav h4 a.head, nav h4 a.head:hover { color: inherit; font: inherit; letter-spaci
 #nav .nav-foot { margin: auto 0 0; padding: 12px 8px 2px; display: flex; justify-content: space-between; gap: 8px; font: 11px var(--mono); color: var(--muted); }
 #nav .nav-foot a { display: inline; padding: 0; font: inherit; color: var(--muted); }
 #nav .nav-foot a:hover { color: var(--accent); background: none; }
+
+.issue { padding: 7px 0; border-top: 1px solid var(--line); }
+.issue:first-child { border-top: 0; }
