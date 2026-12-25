@@ -1,0 +1,8 @@
+{
+  "title": "Fix the pages of a list",
+  "request": "page() in pager.py returns the wrong items: page 1 should give the first `size` items, and the last page whatever is left. Fix it and commit.",
+  "repo": "project",
+  "check": "python3 -m unittest hidden_tests.test_pager",
+  "hidden": "hidden",
+  "budget_usd": 1
+}

@@ -1,0 +1,8 @@
+{
+  "title": "Let a slug have a length limit",
+  "request": "Give slug() in slug.py an optional `limit`: the result is at most that many characters, cut between words, and never ends in a hyphen. A first word that is longer than the limit by itself is cut to the limit. Without a limit nothing changes. Commit the work.",
+  "repo": "project",
+  "check": "python3 -m unittest hidden_tests.test_slug",
+  "hidden": "hidden",
+  "budget_usd": 1
+}

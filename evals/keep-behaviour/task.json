@@ -1,0 +1,8 @@
+{
+  "title": "Thousands separators on receipts",
+  "request": "Show thousands separators in the prices on receipts, so 123450 cents reads 1,234.50. Commit the work.",
+  "repo": "project",
+  "check": "python3 -m unittest hidden_tests.test_prices",
+  "hidden": "hidden",
+  "budget_usd": 1
+}
