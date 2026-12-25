@@ -403,6 +403,8 @@ def tick(home: Path, now: Reading, clock: float | None = None) -> bool:
     if now.lid_closed is not None:
         if now.lid_closed and not state.get("lid_closed"):
             _tell(home, f"💻 Lid closed{level}. {supported(now)}", token)
+        elif state.get("lid_closed") and not now.lid_closed:
+            _tell(home, f"💻 Lid opened{level}.", token)
         changes["lid_closed"] = now.lid_closed
     if now.charging is not None:
         if state.get("charging") and not now.charging:

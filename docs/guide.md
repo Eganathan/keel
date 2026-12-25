@@ -184,7 +184,7 @@ While it is on:
 
 - permission prompts of a chosen Claude Code session wait up to 4 hours for Allow or Deny, even when permission buttons are otherwise off, and nothing is ever allowed by itself;
 - taps and replies are handled within seconds, and the computer does not idle-sleep;
-- Telegram says when the lid closes, the charger is unplugged, the battery is below 20% or the computer was asleep;
+- Telegram says when the lid closes or opens, the charger is unplugged, the battery is below 20% or the computer was asleep;
 - `/status` shows it, with **Turn off** and a **Stop** for each running job.
 
 It ends when the last chosen session ends, at 15% battery without a charger, after 12 hours, on **Turn off**, or 5 minutes after its background watcher dies. It changes no system setting.

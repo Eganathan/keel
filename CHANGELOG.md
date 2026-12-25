@@ -4,7 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
-(nothing yet)
+- Telegram says when the lid is opened again, not only when it closes. A wait for your reply reports the lid too, unless the keep-awake setting is off.
 
 ## [0.1.0a10] - 2026-12-25
 

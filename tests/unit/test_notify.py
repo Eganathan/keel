@@ -1190,6 +1190,35 @@ def test_with_awake_minutes_zero_nothing_is_held(
     assert log == []
 
 
+def test_the_lid_closing_and_opening_during_a_wait_is_said_once_each(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from keel import unattended
+
+    track_awake(monkeypatch)
+    use_config(home, listen_minutes=5, awake_minutes=1)
+    seen = [False, True, True, False]
+    monkeypatch.setattr(unattended, "lid_closed", lambda: seen.pop(0) if seen else False)
+    monkeypatch.setattr(notify, "LID_SECONDS", 0)
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.1)
+    said = [p["text"] for p in fake[0].sent() if "lid" in p["text"].lower()]
+    assert len(said) == 2 and "closed" in said[0] and "opened" in said[1]
+
+
+def test_with_the_keep_awake_off_switch_the_lid_is_not_watched(
+    home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from keel import unattended
+
+    track_awake(monkeypatch)
+    use_config(home, listen_minutes=5, awake_minutes=0)
+    asked: list[int] = []
+    monkeypatch.setattr(unattended, "lid_closed", lambda: asked.append(1))
+    monkeypatch.setattr(notify, "LID_SECONDS", 0)
+    quick(home, stop(project(tmp_path, "hub")), minutes=0.03)
+    assert asked == []
+
+
 def test_a_long_gap_between_checks_is_reported_as_the_mac_having_slept(
     home: Path, fake: tuple[FakeTelegram, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

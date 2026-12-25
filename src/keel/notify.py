@@ -76,6 +76,7 @@ TYPING_TICK = 4  # Telegram shows "typing" for about five seconds, so it is rene
 TYPING_MAX_SECONDS = 1800
 PROGRESS_EVERY = 10.0  # seconds between edits of the progress message
 SLEEP_GAP_SECONDS = 45  # a pause this long between two checks means the Mac slept
+LID_SECONDS = 5  # how often a wait looks at the lid
 MAX_DONE = 200
 MAX_PINGS = 100
 CLOCK_SLACK = 5  # seconds: Telegram's clock and this machine's may differ a little
@@ -1195,6 +1196,34 @@ def _here(config: Config, home: Path, session: str) -> bool:
     return person_is_here(config)
 
 
+class _Lid:
+    """Says when the lid closes or opens during a wait, so a silent bot is explained. It only reads. Off with the
+    keep-awake setting; quiet while Unattended mode is on, which reports the lid itself."""
+
+    def __init__(self) -> None:
+        self.closed: bool | None = None
+        self.looked = 0.0
+
+    def look(self, config: Config, home: Path, key: str, api: Api) -> None:
+        from keel import unattended
+
+        if config.awake_minutes <= 0 or time.time() - self.looked < LID_SECONDS:
+            return
+        self.looked = time.time()
+        before, self.closed = self.closed, unattended.lid_closed()
+        if before is None or self.closed is None or before == self.closed:
+            return
+        if unattended.is_on(home):
+            return
+        said = (
+            f"💻 Lid closed: this computer may sleep, and hears nothing until it is opened ({key})."
+            if self.closed
+            else f"💻 Lid opened; listening ({key})."
+        )
+        with contextlib.suppress(KeelError):
+            send(config, home, None, said, api)
+
+
 def wait_for_reply(
     config: Config,
     home: Path,
@@ -1216,6 +1245,7 @@ def wait_for_reply(
         awake = hold_awake(awake_seconds(config)) if awake_seconds(config) > 0 else None
         awake_until = time.time() + awake_seconds(config)
         last_check = time.time()
+        lid = _Lid()
         while True:
             now = time.time()
             if (
@@ -1232,6 +1262,7 @@ def wait_for_reply(
                         api,
                     )
             last_check = now
+            lid.look(config, home, key, api)
             texts = take_inbox_items(home, key)
             if texts:
                 return texts, "reply"

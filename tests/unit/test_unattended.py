@@ -127,6 +127,21 @@ def test_each_change_is_said_once_and_unknown_readings_say_nothing(
     assert len(new) == 2 and "Lid closed (battery 60%)" in new[0] and "Unplugged" in new[1]
 
 
+def test_opening_the_lid_again_is_said_once(
+    phone: Path,  # noqa: F811
+    fake: tuple[FakeTelegram, str],  # noqa: F811
+) -> None:
+    unattended.saw(phone, "a", "hub")
+    unattended.turn_on(phone, "a", {"kind": "claude", "label": "A"}, Reading())
+    unattended.tick(phone, Reading(lid_closed=False))
+    before = len(texts(fake[0]))
+    unattended.tick(phone, Reading(lid_closed=True))
+    unattended.tick(phone, Reading(lid_closed=False))
+    unattended.tick(phone, Reading(lid_closed=False))
+    new = texts(fake[0])[before:]
+    assert len(new) == 2 and "Lid closed" in new[0] and "Lid opened" in new[1]
+
+
 def test_a_crew_job_keeps_it_while_waiting_and_ends_it_when_over(
     ws: Workspace,  # noqa: F811
     phone: Path,  # noqa: F811
