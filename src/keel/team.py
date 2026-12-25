@@ -28,6 +28,7 @@ MODELS = {
 }
 ENGINES = ("claude",)  # others come later; a model is named `sonnet` or `claude:sonnet`
 _KIND = re.compile(r"(?im)^[\s*_#-]*KIND\s*:[\s*_]*(answer|research|write|fix|feature|ui)\b")
+_TITLE = re.compile(r"(?m)^[\s*_#-]*TITLE\s*:[\s*_]*(.+)$")
 _MODELS = re.compile(r"(?im)^[\s*_#-]*MODELS\s*:\s*(.+)$")
 _STYLES = (".html", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte")
 _SCREEN_CODE = (".js", ".ts", ".kt", ".swift", ".dart")
@@ -48,6 +49,13 @@ def read_brief(text: str) -> tuple[str, dict[str, str]]:
         for role, model in re.findall(r"([a-z]+)\s*=\s*([a-z0-9:.-]+)", line[1].lower()):
             named[role] = model
     return (kind[1].lower() if kind else "feature"), named
+
+
+def read_title(text: str) -> str:
+    """The short name the manager gave the job, or ""."""
+    found = _TITLE.search(text)
+    title = " ".join(found[1].split()).strip("*_`\"' .") if found else ""
+    return title if 5 <= len(title) <= 80 else ""
 
 
 def plain_name(model: str) -> str:

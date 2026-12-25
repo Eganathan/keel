@@ -49,6 +49,7 @@ ROLES = {
                 "a short brief with these sections: The request (the owner's exact words); What is needed "
                 "(fuller, each point testable); Assumptions; Open questions; Stages; and for a fix, Commands (a list, "
                 "each in backticks: the build and test commands it will run). Then these lines:\n"
+                "TITLE: what will be different when it is done, in under 9 words.\n"
                 "KIND: one of research (a question to answer, nothing changes), write (an article or a document to "
                 "draft), fix (a small change), feature (needs a design), ui (a feature the user sees).\n"
                 "MODELS: only if this job is harder than usual, such as `planner=opus worker=opus`, and say why.",

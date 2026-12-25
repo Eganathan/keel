@@ -404,6 +404,8 @@ def add_task(
     )
     if flow:
         crew.remember(ws.root, task, flow=flow)
+    if named == job:  # no name was given, only the request: the manager may name it
+        crew.remember(ws.root, task, first_words=title)
     _keep_terms(ws, task, job)
     _write_request(ws, task, Scrubber(ws).text(job) + "\n")  # the owner's exact words
     crew_log.add(ws.root, task, "you", job)

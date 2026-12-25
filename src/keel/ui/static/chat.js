@@ -29,12 +29,15 @@ function wireJob(card, job) {
   });
 }
 
+const CHAT_STARTERS = ["What should I work on next, and why?", "What is stuck, and what would free it?", "What changed this week, across all projects?", "Which todos are done already or no longer make sense?"];
+
 async function pageChat() {
   clearTimeout(crewTimer);
   const data = await api("/api/chat");
   const model = localStorage.getItem("keel-chat-model") || data.model;
   main.innerHTML = UI.header({ title: "Chat", lead: "One conversation about all your projects. It reads and never changes: a change becomes a crew job when you start it.", actionsHtml: `<span class="muted" id="chat-cost"></span>` })
-    + UI.thread("chat-thread", "Nothing said yet. Ask about any project.")
+    + UI.thread("chat-thread", "Ask about any project, or start with one of these.")
+    + `<div class="row starters" id="chat-starters" hidden>${CHAT_STARTERS.map((text) => UI.button(text, { "data-start": text })).join("")}</div>`
     + UI.composer({
       id: "chat-text", label: "Your message", placeholder: "Ask, debate, research…  ⌘ Enter sends",
       toolsHtml: `${UI.field({ id: "chat-model", label: "Model", type: "select", optionsHtml: UI.options(data.models, model) })}<span class="muted" id="chat-live" role="status"></span>`,
@@ -69,6 +72,7 @@ async function pageChat() {
     const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
     seen.rows.forEach(show);
     shown = seen.total;
+    document.getElementById("chat-starters").hidden = shown > 0;
     busy = seen.status === "running";
     halt.hidden = !busy;
     document.getElementById("chat-live").textContent = busy ? "Answering…" : "";
@@ -97,6 +101,7 @@ async function pageChat() {
       window.scrollTo(0, document.body.scrollHeight);
     } finally { weigh(); }
   });
+  on(main, "[data-start]", (b) => { area.value = b.dataset.start; area.oninput(); send.click(); });
   halt.onclick = guard(async () => { await api("/api/chat/stop", {}); await refresh(); });
   sendOnEnter(area, send);
   stopVoice();

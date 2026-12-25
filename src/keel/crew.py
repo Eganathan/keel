@@ -1389,6 +1389,10 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     switch = ""  # the flow a brief starts
     if kind == "done" and card and card.id == "manager":
         work, named = team.read_brief(got.body)
+        if entry.get("first_words") == item.title and (title := team.read_title(got.body)):
+            current = workspace.get_item(TODOS, item.id)
+            workspace.update_item(replace(current, title=Scrubber(workspace).text(title)))
+            extra["first_words"] = ""
         if work == "answer" and not entry.get("followup"):
             work = "research"
         extra.update(kind=work, models=named)

@@ -406,7 +406,7 @@ function timeline(box) {
         if (said.doc !== d.html) {
           said.doc = d.html;
           said.hidden = false;
-          said.querySelector("summary").innerHTML = `${UI.icon("reply")} ${esc(d.name)}`;
+          said.querySelector("summary").innerHTML = `${UI.icon("reply")} ${esc(documentName(d.name))}`;
           said.querySelector("div").innerHTML = `<div class="md">${d.html}</div>`;
           said.open = el === rows[rows.length - 1]; // what you are being asked about is open
         }
@@ -500,6 +500,9 @@ function watchShots(id) {
 
 // the sidebar's badge: looked up again only while something is working
 let countTimer = null;
+const DOCUMENT_NAMES = { "brief.md": "Brief", "design.md": "Plan", "handover.md": "What you got", "review.md": "Review", "answer.md": "Answer", "qa.md": "Test report", "followup.md": "Follow-up", "verify.md": "How to check it", "request.md": "What you asked" };
+const documentName = (name) => DOCUMENT_NAMES[name] || name.replace(/\.md$/, "").replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+
 async function crewCounts() {
   clearTimeout(countTimer);
   const badge = document.getElementById("crew-count");
@@ -509,6 +512,7 @@ async function crewCounts() {
   badge.textContent = parts.length ? parts[0].join(" ") : "";
   badge.title = parts.map((part) => part.join(" ")).join(", ");
   badge.hidden = !parts.length;
+  document.title = n.needs ? `(${n.needs}) Keel` : "Keel"; // seen from another tab
   badge.classList.toggle("live", !!n.working);
   if (n.working) countTimer = setTimeout(() => crewCounts().catch(() => {}), 5000);
 }
@@ -528,7 +532,7 @@ async function pageTask(id) {
     shown = data.total;
     const now = JSON.stringify([t.status, t.step, t.why, t.question, t.cost, t.behind, t.broke, data.preview, data.result]);
     const left = story.extras(data.records || [], data.documents);
-    const text = left.map((d) => attachment(d.name, d.name, t.status === "approval", `<div class="fold-body">${d.html}</div>`)).join("");
+    const text = left.map((d) => attachment(d.name, documentName(d.name), t.status === "approval", `<div class="fold-body">${d.html}</div>`)).join("");
     story.atEnd(data.changed ? `<details class="turn-more"><summary>${UI.icon("steps")} ${changedInShort(data.changed)}</summary><pre>${diffStat(data.changed)}</pre></details>` : "");
     const others = story.shots(data.shots);
     const pictures = others.length ? attachment("shots", `Other screenshots (${others.length})`, false, grid(others)) : "";

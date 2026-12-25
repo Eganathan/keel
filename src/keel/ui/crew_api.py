@@ -794,9 +794,17 @@ def _about(text: str) -> str:
     if text.startswith("---\n"):
         head, _, text = text[4:].partition("\n---")
         if said := re.search(r"^description:\s*(.+)$", head, re.M):
-            return said[1].strip().strip("\"'")[:300]
+            return _brief(said[1].strip().strip("\"'"))
     lines = (line.strip() for line in text.splitlines())
-    return next((line[:300] for line in lines if line and line[0] not in "#-|>`*<"), "")
+    return _brief(next((line for line in lines if line and line[0] not in "#-|>`*<"), ""))
+
+
+def _brief(text: str, most: int = 200) -> str:
+    """As many whole sentences as fit, or whole words."""
+    if len(text) <= most:
+        return text
+    end = text.rfind(". ", 0, most)
+    return text[: end + 1] if end > 40 else text[:most].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def api_library(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
