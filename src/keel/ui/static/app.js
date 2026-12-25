@@ -1471,10 +1471,7 @@ const AGENT_STEPS = [
 
 async function pageSetup() {
   if (!info.workspace) return setupFirstRun();
-  const s = await api("/api/setup/status");
-  const checklist = await api("/api/setup/checklist");
-  const found = (await api("/api/setup/discover")).candidates;
-  const home = await api("/api/setup/home");
+  const [s, checklist, { candidates: found }, home] = await Promise.all(["status", "checklist", "discover", "home"].map((name) => api(`/api/setup/${name}`)));
   const projectsRows = found
     .map((c) => `<label><input type="checkbox" data-path="${esc(c.path)}" ${c.registered ? "checked disabled" : "checked"}> <code>${esc(c.path)}</code> ${c.stack ? `<span class="muted">${esc(c.stack)}</span>` : ""} ${c.registered ? UI.pill("registered", "ok") : ""}</label>`)
     .join("");
