@@ -89,6 +89,7 @@ from keel.ui import (
     pulls_api,
     remote,
     running,
+    settings_api,
     unattended_api,
 )
 
@@ -934,6 +935,7 @@ POST_ROUTES.update(issues_api.POST)
 GET_ROUTES.update(pulls_api.GET)
 GET_ROUTES.update(addons_api.GET)
 GET_ROUTES.update(improve_api.GET)
+GET_ROUTES.update(settings_api.GET)
 POST_ROUTES.update(improve_api.POST)
 UNLOCKED = actions_api.UNLOCKED | issues_api.UNLOCKED | pulls_api.UNLOCKED | addons_api.UNLOCKED
 POST_ROUTES.update(addons_api.POST)

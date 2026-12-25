@@ -101,12 +101,16 @@ function wireQuickLinks() {
 // pages that share one entry in the sidebar, shown there as tabs
 const SECTION_TABS = {
   library: [["library", "Skills, specs and resources"], ["modes", "Modes"], ["tool-lists", "Tool lists"]],
-  settings: [["addons", "Add-ons"], ["connectors", "Connections"], ["phone", "Phone"], ["extensions", "Telegram"], ["reports", "Reports"], ["secrets", "Secrets"],
-    ["controls", "Controls"], ["hooks", "Hooks"], ["links", "Quick links"], ["setup", "Setup"], ["import", "Import"]],
+  settings: [["settings", "Settings"], ["addons", "Add-ons"], ["connectors", "Connections"], ["extensions", "Telegram"], ["phone", "Phone"], ["controls", "Actions"], ["hooks", "Hooks"],
+    ["setup", "Setup"], ["links", "Quick links"], ["secrets", "Secrets"], ["reports", "Reports"], ["import", "Import"]],
 };
 const sectionOf = (key) => Object.keys(SECTION_TABS).find((id) => SECTION_TABS[id].some(([page]) => page === key)) || key;
-const sectionTabs = (current) => `<div class="tabs" role="navigation" aria-label="Pages in this section">${SECTION_TABS[sectionOf(current)]
-  .map(([page, label]) => `<a href="#/${page}" ${page === current ? 'class="active" aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+const sectionTabs = (current) => {
+  const group = SETTINGS_GROUPS.find(([, pages]) => pages.some(([page]) => page === current));
+  const shown = SECTION_TABS[sectionOf(current)].filter(([page]) => !group || group[1].some(([one]) => one === page));
+  return `<div class="tabs" role="navigation" aria-label="Pages in this section">${group && !ON_PHONE ? '<a href="#/settings">← Settings</a>' : ""}${shown
+    .map(([page, label]) => `<a href="#/${page}" ${page === current ? 'class="active" aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+};
 const OWN_SECTION = ["projects", "links"]; // collections the sidebar already lists under their own heading
 
 // light or dark: the choice made here, else what the system says
@@ -994,7 +998,7 @@ async function pageConnectors() {
   const [data, reportList] = await Promise.all([api("/api/connectors"), api("/api/reports")]);
   const info = { platform: data.platform, keychain: data.keychain };
   const kindCards = Object.entries(KINDS).map(([k, v]) => UI.card({ link: true, class: "kind", role: "button", tabindex: "0", "data-kind": k, html: `<strong>${esc(v.title)}</strong><p class="muted">${esc(v.blurb)}</p>` })).join("");
-  main.innerHTML = sectionTabs("connectors") + UI.header({ title: "Connectors", lead: "Where messages and reports may go. Each connector keeps only a pointer to its secret; you save the secret yourself, and the page confirms it is there. Check a connector to prove it works, then send yourself a test." })
+  main.innerHTML = sectionTabs("connectors") + UI.header({ title: "Connections", lead: "Where messages and reports may go. Each connector keeps only a pointer to its secret; you save the secret yourself, and the page confirms it is there. Check a connector to prove it works, then send yourself a test." })
     + UI.card({ html: UI.field({ id: "mode", label: "Sending (what an agent may do)", type: "select", optionsHtml: UI.options(Object.entries(MODES), data.outbound) }) + '<p class="muted">Your own test messages from this page always work, whatever this says.</p>' })
     + UI.section("Your connectors")
     + (data.connectors.length ? data.connectors.map((c) => connectorCard(c, info)).join("") : UI.empty("No connectors yet. Add one below."))
@@ -1167,7 +1171,7 @@ async function pageControls() {
   const rows = data.actions;
   const waiting = rows.filter((r) => r.status === "unapproved" || r.status === "changed").length;
   const running = data.runs.filter((r) => r.state === "running").length;
-  main.innerHTML = sectionTabs("controls") + UI.header({ title: "Controls", lead: "Saved scripts and switches. You can run everything here without an agent. A script your agent saved is ready at once; one added by hand, or changed since, waits until you have read it. They run on your machine with your permissions." })
+  main.innerHTML = sectionTabs("controls") + UI.header({ title: "Actions", lead: "Saved scripts and switches. You can run everything here without an agent. A script your agent saved is ready at once; one added by hand, or changed since, waits until you have read it. They run on your machine with your permissions." })
     + `<div class="tiles"><div id="controls-running">${UI.tile(running, "Running", running ? "ok" : "accent")}</div>${UI.tile(rows.length, "Actions", "accent")}${UI.tile(waiting, "Waiting for you", waiting ? "warn" : "ok")}</div>`
     + '<div id="runs"></div>'
     + UI.section("Actions")
@@ -1653,6 +1657,7 @@ async function route() {
     else if (parts[0] === "addons") await pageAddons();
     else if (parts[0] === "numbers") await pageNumbers();
     else if (parts[0] === "phone") await pagePhone();
+    else if (parts[0] === "settings") await pageSettings();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
     else if (parts[0] === "help") await pageHelp(parts[1]);

@@ -565,3 +565,10 @@ dialog.palette[open] { display: flex; flex-direction: column; }
 }
 @media (max-width: 860px) { #search-box { width: 150px; } #search-box kbd { display: none; } }
 @media (max-width: 600px) { #search-box { width: 100%; } }
+
+/* settings */
+.setting { display: flex; gap: 12px; align-items: center; padding: 11px 6px; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.setting:first-child { border-top: 0; }
+.setting:hover, .setting:focus-visible { background: var(--bg-2); border-radius: 8px; }
+.setting-what { flex: 1; min-width: 0; } .setting-what .muted { display: block; font-size: 13px; }
+.setting .pill { max-width: 45%; white-space: normal; text-align: right; }

@@ -34,7 +34,7 @@ _lock = threading.Lock()
 _code: dict[str, Any] = {}  # the one open invitation: {"hash", "until"}
 
 GET = {
-    "/api/state", "/api/counts", "/api/projects", "/api/pins", "/api/doc", "/api/help", "/api/server",
+    "/api/state", "/api/setup/checklist", "/api/counts", "/api/projects", "/api/pins", "/api/doc", "/api/help", "/api/server",
     "/api/crew", "/api/crew/task", "/api/crew/counts", "/api/crew/shot", "/api/crew/roles", "/api/crew/skills",
     "/api/crew/page", "/api/chat", "/api/issues", "/api/issues/thread", "/api/pulls", "/api/improve",
     "/api/improve/working", "/api/reports", "/api/modes", "/api/modes/one", "/api/unattended",
