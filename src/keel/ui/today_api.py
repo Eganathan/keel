@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from keel import crew
+from keel import crew, improve
 from keel.errors import NotFoundError
 from keel.gitinfo import run_git
 from keel.projects import belongs_to, check_project, project_paths
@@ -53,7 +53,17 @@ def api_today(state: Any, query: dict[str, list[str]], _b: Any) -> dict[str, Any
         rows.sort(key=lambda r: str(r["since"]), reverse=True)
     counts |= {"doing": len(found["doing"]), "check": len(found["check"])}
     found["finished"] = found["finished"][:LATELY]
-    return {**found, "any": bool(items), "name": _name(ws), "counts": counts}
+    spent = improve.spending(ws, project)
+    if spent and spent["spike"]:
+        titles = {item.id: item.title for item in items}
+        spent["spike"]["title"] = titles.get(spent["spike"]["task"], spent["spike"]["task"])
+    return {
+        **found,
+        "any": bool(items),
+        "name": _name(ws),
+        "counts": counts,
+        "spent": spent,
+    }
 
 
 GET = {"/api/today": api_today}

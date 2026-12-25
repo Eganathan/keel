@@ -281,6 +281,15 @@ function homeClock() {
   if (hello) hello.textContent = `${greeting(now.getHours())}${hello.dataset.hello ? `, ${hello.dataset.hello}` : ""}`;
   setTimeout(() => slot.isConnected && homeClock(), 60_500 - now.getSeconds() * 1000);
 }
+// what the crew cost: a bar for each day, and where today went when it is far above a usual day
+function homeSpent(spent) {
+  if (!spent) return "";
+  const most = Math.max(...spent.days.map((d) => d.cost)), named = (d) => new Date(`${d.day}T12:00`).toLocaleDateString(undefined, { weekday: "short" });
+  const bars = spent.days.map((d, i) => `<i class="${i === 6 ? "today" : ""}" style="height:${d.cost ? Math.max(8, Math.round((d.cost / most) * 100)) : 3}%" title="${esc(named(d))}: ${money(d.cost)}"></i>`).join("");
+  const s = spent.spike;
+  return `<a class="home-spent" href="#/numbers/7" title="As Claude Code reports it, at list prices. A subscription is not billed this way."><span class="bars" role="img" aria-label="Cost by day: ${esc(spent.days.map((d) => `${named(d)} ${money(d.cost)}`).join(", "))}">${bars}</span><b>${money(spent.week)}</b><span>agents this week, ${spent.jobs} ${spent.jobs === 1 ? "job" : "jobs"} · ${money(spent.today)} today</span></a>`
+    + (s ? `<p class="home-spike"><strong>Today cost ${(spent.today / spent.usual).toFixed(1)} times a usual day.</strong> ${money(s.cost)} of it went to <a href="#/crew/${encodeURIComponent(s.task)}">${esc(s.title)}</a>${s.failed ? `, where ${s.failed} ${s.failed === 1 ? "turn" : "turns"} failed` : ""}.</p>` : "");
+}
 const HOME_ROWS = 5; // of the backlog in each part; the board has the rest
 
 function homeJob(t) {
@@ -352,7 +361,7 @@ async function pageHome(project) {
     const word = [waiting ? `${waiting} ${waiting === 1 ? "thing needs" : "things need"} your word` : "nothing waits for your word", working ? `${working} ${working === 1 ? "agent is" : "agents are"} working` : ""].filter(Boolean).join(", ");
     document.getElementById("home-word").textContent = ` · ${word}`;
     const n = todos.counts, number = (value, what, state) => `<a href="${state === "board" ? L("board/todos") : L("c/todos")}"><b>${value}</b><span>${what}</span></a>`;
-    if (n && "open" in n) document.getElementById("home-counts").innerHTML = number(n.open, "open") + number(n.doing, "in progress", "board") + number(n.check, "to check", "board") + number(n.week, "finished this week");
+    if (n && "open" in n) document.getElementById("home-counts").innerHTML = number(n.open, "open") + number(n.doing, "in progress", "board") + number(n.check, "to check", "board") + number(n.week, "done this week") + homeSpent(todos.spent);
     const needs = goals.filter((g) => g.error || g.stalled || ["plan", "short"].includes(g.status)).map(goalLine).join("") + jobs.filter(needsYou).map(homeJob).join("") + many(mine(todos.check), "to check") + (project ? "" : setupLine);
     const running = goals.filter((g) => !g.error && !g.stalled && ["planning", "checking", "going"].includes(g.status)).map(goalLine).join("") + jobs.filter((t) => !t.broke && ["running", "queued", "limited"].includes(t.status)).map(homeJob).join("");
     const doing = many(mine(todos.doing), "in progress"); // someone said so: no agent of Keel's is at it
@@ -1773,7 +1782,7 @@ async function route() {
     else if (parts[0] === "issues") await pageIssues();
     else if (parts[0] === "pulls") await pagePulls();
     else if (parts[0] === "addons") await pageAddons();
-    else if (parts[0] === "numbers") await pageNumbers();
+    else if (parts[0] === "numbers") await pageNumbers(["7", "30", "90"].includes(parts[1]) ? parts[1] : undefined);
     else if (parts[0] === "phone") await pagePhone();
     else if (parts[0] === "settings") await pageSettings();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));

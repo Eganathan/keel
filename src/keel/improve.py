@@ -107,6 +107,44 @@ def crew_numbers(ws: Workspace, start: str, end: str) -> dict[str, Any]:
     }
 
 
+def spending(
+    ws: Workspace, project: str = "", now: datetime.datetime | None = None
+) -> dict[str, Any] | None:
+    """What the crew cost on each of the last seven days, and where today went when it is far above a usual day.
+    None when it cost nothing in that time."""
+    now = now or datetime.datetime.now().astimezone()
+    first = (now - datetime.timedelta(days=27)).replace(hour=0, minute=0, second=0, microsecond=0)
+    turns = [
+        t for t in _turns(ws, first.isoformat(), now.isoformat()) if project in {"", t["project"]}
+    ]
+    dates = [(first + datetime.timedelta(days=n)).date().isoformat() for n in range(28)]
+    costs = dict.fromkeys(dates, 0.0)
+    for turn in turns:
+        costs[_at(turn).date().isoformat()] += float(turn.get("cost") or 0)
+    week = dates[-7:]
+    if not any(costs[d] for d in week):
+        return None
+    today, worked = costs[dates[-1]], [c for d, c in costs.items() if c and d != dates[-1]]
+    usual = median(worked) if len(worked) >= 3 else 0.0  # fewer days say nothing about a usual one
+    found: dict[str, Any] = {
+        "days": [{"day": d, "cost": round(costs[d], 2)} for d in week],
+        "week": round(sum(costs[d] for d in week), 2),
+        "today": round(today, 2),
+        "jobs": len({t["task"] for t in turns if _at(t).date().isoformat() in week}),
+        "usual": round(usual, 2),
+        "spike": None,
+    }
+    if usual and today >= 2 * usual and today - usual >= 1:
+        own = [t for t in turns if _at(t).date().isoformat() == dates[-1]]
+        by: Counter[str] = Counter()
+        for turn in own:
+            by[turn["task"]] += float(turn.get("cost") or 0)  # type: ignore[assignment]
+        task, cost = by.most_common(1)[0]
+        failed = sum(t["task"] == task and t.get("outcome") == "failed" for t in own)
+        found["spike"] = {"task": task, "cost": round(cost, 2), "failed": failed}
+    return found
+
+
 def _sessions(ws: Workspace, start: str) -> dict[str, Any]:
     rows = [
         s
