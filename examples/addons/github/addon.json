@@ -10,7 +10,14 @@
     {
       "name": "GITHUB_TOKEN",
       "secret": true,
-      "about": "A fine-grained token with read and write on Issues, Pull requests and Contents. Leave it out to use the sign-in of the gh command."
+      "about": "Not needed when you are signed in with the gh command. A token of its own can be limited to a few repositories.",
+      "optional": true,
+      "link": "https://github.com/settings/personal-access-tokens/new?name=Keel&description=Issues+and+pull+requests+in+Keel&expires_in=90&issues=write&pull_requests=write&contents=write&statuses=read",
+      "steps": [
+        "On the page above, choose the repositories you want in Keel. The permissions are filled in already.",
+        "Check them: Issues, read and write (comment, close). Pull requests, read and write (review). Contents, read and write (only merging needs it; choose read to never merge from Keel). Commit statuses, read (shows whether checks passed). Nothing else.",
+        "Press Generate token and copy it."
+      ]
     }
   ]
 }

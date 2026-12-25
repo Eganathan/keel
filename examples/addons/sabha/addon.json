@@ -9,7 +9,8 @@
     {
       "name": "SABHA_FEED",
       "secret": false,
-      "about": "Address of the feed, https only. Empty: https://sabha.eknath.dev/feed.xml"
+      "about": "Address of the feed, https only. Empty: https://sabha.eknath.dev/feed.xml",
+      "optional": true
     }
   ]
 }

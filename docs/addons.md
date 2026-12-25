@@ -48,7 +48,7 @@ json.dump(answer(), sys.stdout)
 - `keel_addon`: always `1`. `name`: small letters, numbers and dashes; the folder has the same name once installed.
 - `title` and `about`: what people see. `run`: the command, started inside the add-on's folder.
 - `provides`: any of `code`, `chat`, `briefing`. `hosts`: for `code`, the git hosts it speaks for, such as `["git.example.com"]`.
-- `settings`: each has a `name` in capitals, `secret` (true or false) and `about`.
+- `settings`: each has a `name` in capitals, `secret` (true or false) and `about`. Say how to get it with `steps` (a list of short texts, the exact permissions included) and `link` (the https page where it is made); `optional: true` when it works without.
 
 At most 200 files and 2 MB, and no links.
 
@@ -101,7 +101,7 @@ In a poll answer:
 
 A setting reaches the program as an environment variable of the same name. Apart from its settings it gets only what a program needs to run (`PATH`, `HOME`, language, temporary folder, certificate and proxy variables).
 
-For a secret, Keel stores only where it is kept: `env:NAME` or `keychain:NAME`, never the value. With nothing set, it reads the environment variable of the setting's name. The keychain is the surer place, because Keel is often started by other programs:
+For a secret, Keel stores only where it is kept: `env:NAME` or `keychain:NAME`, never the value. With nothing set, it looks for the setting's name in the environment, in pai and in the keychain, so there is nothing to type in Keel. The keychain is the surer place, because Keel is often started by other programs:
 
 ```sh
 security add-generic-password -s keel -a discord-token -w          # macOS: asks for the value

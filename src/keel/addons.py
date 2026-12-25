@@ -49,6 +49,9 @@ class Setting:
     name: str
     about: str
     secret: bool
+    optional: bool = False
+    steps: tuple[str, ...] = ()  # how to get it, one after the other
+    link: str = ""  # the page where it is made
 
 
 @dataclass(frozen=True)
@@ -118,7 +121,19 @@ def read(folder: Path) -> Addon:
             raise ValidationError(f"{MANIFEST}: a setting has a NAME in capitals")
         if one["name"] in _PASSED or one["name"].startswith(("LD_", "DYLD_", "PYTHON")):
             raise ValidationError(f"{MANIFEST}: {one['name']} is not a setting's name")
-        settings.append(Setting(one["name"], str(one.get("about", "")), one.get("secret") is True))
+        link = str(one.get("link") or "")
+        if link and not re.fullmatch(r"https://[^\s\"'<>]{1,500}", link):
+            raise ValidationError(f"{MANIFEST}: link of {one['name']} is an https address")
+        settings.append(
+            Setting(
+                one["name"],
+                str(one.get("about", "")),
+                one.get("secret") is True,
+                one.get("optional") is True,
+                tuple(_texts(one.get("steps", []), "steps")),
+                link,
+            )
+        )
     title, about = str(raw.get("title") or name)[:80], str(raw.get("about") or "")[:300]
     return Addon(name, folder, title, about, run, provides, hosts, settings)
 
@@ -288,12 +303,19 @@ def remove(name: str) -> None:
 
 
 def set_value(name: str, setting: str, value: str) -> None:
-    """A plain value, or for a secret only where it is kept: env:NAME or keychain:NAME."""
+    """A plain value, or for a secret only where it is kept: env:NAME, keychain:NAME, or NAME for the first."""
     known = {s.name: s for s in get(name).settings}
     if setting not in known:
         raise NotFoundError(f"{name} has no setting {setting}")
     if value and known[setting].secret:
-        SecretRef.parse(value)
+        value = f"env:{value}" if _SETTING.fullmatch(value) else value
+        # what was typed may be the secret itself: it is not repeated, and not kept as a name
+        if not re.fullmatch(
+            r"env:[A-Za-z_][A-Za-z0-9_]{0,60}|keychain:[A-Za-z0-9_.-]{1,60}", value
+        ):
+            raise ValidationError(
+                f"write the name it is kept under, such as {setting}, not the secret itself"
+            )
     values = dict(_state().get(name, {}).get("values", {}))
     values.pop(setting, None)
     _save(name, values={**values, setting: value} if value else values)
@@ -304,11 +326,15 @@ def value_of(addon: Addon, setting: Setting) -> tuple[str, bool]:
     kept = str(_state().get(addon.name, {}).get("values", {}).get(setting.name, ""))
     if not setting.secret:
         return kept, bool(kept)
-    where = kept or f"env:{setting.name}"
-    try:
-        return where, bool(resolve(SecretRef.parse(where)))
-    except KeelError:
-        return where, False
+    # with nothing said, both places it may be saved in under its own name
+    places = [kept] if kept else [f"env:{setting.name}", f"keychain:{setting.name}"]
+    for where in places:
+        try:
+            if resolve(SecretRef.parse(where)):
+                return where, True
+        except KeelError:
+            continue
+    return places[0], False
 
 
 def _environment(addon: Addon) -> tuple[dict[str, str], list[str]]:

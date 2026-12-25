@@ -9,12 +9,17 @@
     {
       "name": "SMRITI",
       "secret": false,
-      "about": "The address of your Smriti, https only (the MCP address works too)."
+      "about": "The address of your Smriti, https only (the MCP address works too).",
+      "optional": true
     },
     {
       "name": "SMRITI_KEY",
       "secret": true,
-      "about": "Its API key. Both are also read from ~/.smriti.env when not set here."
+      "about": "Its API key. Both are also read from ~/.smriti.env when not set here.",
+      "optional": true,
+      "steps": [
+        "In your Smriti, make an API key for Keel and copy it. Not needed when ~/.smriti.env has it."
+      ]
     }
   ]
 }

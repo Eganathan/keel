@@ -3,6 +3,8 @@ value is never asked for, kept or shown: only where it is."""
 
 from __future__ import annotations
 
+import shutil
+import sys
 from typing import Any
 
 from keel import addons, addons_cli, notify
@@ -10,9 +12,21 @@ from keel.errors import KeelError, ValidationError
 from keel.issues import _git, repo_name, split
 from keel.projectkey import user_dir
 from keel.projects import project_dir, project_paths
+from keel.secrets import keychain_supported
 
 Query = dict[str, list[str]]
 SHOWN = 40_000  # characters of one file shown before a yes
+
+
+def _how_to_save(name: str) -> str:
+    """The command that keeps a secret where Keel looks by itself: typed in a terminal, hidden, never in a page."""
+    if shutil.which("pai"):
+        return f"pai set {name}"
+    if sys.platform == "darwin":
+        return f"security add-generic-password -U -s keel -a {name} -w"
+    if keychain_supported():
+        return f"secret-tool store --label={name} service keel account {name}"
+    return ""
 
 
 def _row(addon: addons.Addon) -> dict[str, Any]:
@@ -24,6 +38,10 @@ def _row(addon: addons.Addon) -> dict[str, Any]:
                 "name": one.name,
                 "about": one.about,
                 "secret": one.secret,
+                "optional": one.optional,
+                "steps": one.steps,
+                "link": one.link,
+                "save": _how_to_save(one.name) if one.secret else "",
                 "value": shown,
                 "set": there,
             }

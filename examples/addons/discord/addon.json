@@ -9,7 +9,13 @@
     {
       "name": "DISCORD_TOKEN",
       "secret": true,
-      "about": "Your bot's token (Developer Portal, Bot page). The bot also needs Message Content Intent turned on there."
+      "about": "Your own bot's token.",
+      "link": "https://discord.com/developers/applications",
+      "steps": [
+        "Make an application, open Bot, and turn on Message Content Intent.",
+        "Under OAuth2, URL Generator: tick bot, then View Channels, Send Messages and Read Message History. Open the address it makes and add the bot to your server.",
+        "Back under Bot, press Reset Token and copy it."
+      ]
     },
     {
       "name": "DISCORD_CHANNEL",
@@ -24,7 +30,8 @@
     {
       "name": "DISCORD_API",
       "secret": false,
-      "about": "Only for testing: another address for the Discord API. Leave it empty."
+      "about": "Only for testing: another address for the Discord API. Leave it empty.",
+      "optional": true
     }
   ]
 }
