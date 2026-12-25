@@ -36,6 +36,14 @@ BUTTONS = {
     "question": ((("👍 Use your recommendation", "rec"),), (("⏹ Stop job", "stop"),)),
     "limited": ((("⏹ Stop job", "stop"),),),
 }
+# when the job also asks to run commands, which the message names
+PERMIT = {
+    "approval": (
+        (("📄 Read it", "read"), ("✅ Approve and allow", "permit")),
+        (("✏️ Send back", "back"), ("⏹ Stop job", "stop")),
+    ),
+    "question": ((("✅ Allow and go on", "permit"),), (("⏹ Stop job", "stop"),)),
+}
 
 # the project the runner in this process works (`*`: all of them): it picks an answered job up itself
 _runner: str | None = None
@@ -154,9 +162,10 @@ def tell(config: notify.Config, home: Path, ws: Workspace, task: str, text: str)
     if kind == "approval" and entry.get("held_back"):
         kind = "held"
     record = _record(ws.root, task, kind, str(entry.get("question", "")))
+    asks = kind in PERMIT and bool((entry.get("permit") or {}).get("rules"))
     rows = [
         [(label, f"crew:{record['token']}:{act}") for label, act in row]
-        for row in BUTTONS.get(kind, ())
+        for row in (PERMIT if asks else BUTTONS).get(kind, ())
     ]
     api = notify.open_api(config, home)
     record["ids"] = _send(config, home, api, key_of(task), text, _keyboard(rows) if rows else None)
@@ -260,19 +269,27 @@ def tap(config: notify.Config, home: Path, api: notify.Api, query: dict[str, Any
             config, home, api, key, f"{task}: reply with what to change.", {"force_reply": True}
         )
         _save(home, {**record, "ids": record["ids"] + ids, "sendback": True})
-    elif act in {"approve", "round", "asis", "rec"}:
-        fits = {"approve": "approval", "round": "held", "asis": "held", "rec": "question"}[act]
+    elif act in {"approve", "round", "asis", "rec", "permit"}:
+        fits = {"approve": "approval", "round": "held", "asis": "held", "rec": "question"}.get(
+            act, record["kind"]
+        )
         if record["kind"] != fits:
             toast(GONE)
             return True
         _save(home, {**record, "token": "", "question": "", "kind": "news"})  # once
-        if act == "rec":
+        if act == "permit":
+            done = crew.permit(ws, task)
+        elif act == "rec":
             done = crew.answer(ws, task, RECOMMENDED)
         else:
             done = crew.approve(ws, task, "asis" if act == "asis" else "")
         toast("Done" if done else GONE)
         if done:
-            word = {"rec": "your recommendation", "asis": "accepted as it is"}.get(act, "approved")
+            word = {
+                "rec": "your recommendation",
+                "asis": "accepted as it is",
+                "permit": "allowed",
+            }.get(act, "approved")
             _say(config, home, api, f"✅ {task}: {word}.")
             _carry_on(config, home, api, ws, task)
     else:

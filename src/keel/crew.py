@@ -43,6 +43,7 @@ from keel import (
     crew_log,
     guard,
     lifecycle,
+    permits,
     platforms,
     roles,
     shot,
@@ -193,6 +194,7 @@ class Outcome:
     tokens_in: int = 0  # everything read, cached or not
     tokens_out: int = 0
     resume_at: float = 0.0  # a session limit: when to try again
+    denied: list[str] = field(default_factory=list)  # commands it was not allowed to run
 
 
 # An agent turn: (command, folder, timeout in seconds, what to do with each line as it comes) -> everything
@@ -259,6 +261,30 @@ def widened(cfg: Config) -> list[Any]:
     ):
         return []
     return [cfg.permission_mode, cfg.allowed_tools]
+
+
+def writer_tools(root: Path, cfg: Config, project: str, folder: Path) -> list[str]:
+    """What an agent that builds in this project may use: the usual, its allowed check, and what the owner allowed."""
+    wanted, held = project_check(root, cfg, project, folder)
+    checks = [] if held or not wanted else platforms.tools_for(wanted)
+    return list(dict.fromkeys([*cfg.allowed_tools, *checks, *permits.tools(root, project)]))
+
+
+def permit(workspace: Workspace, task: str, everything: bool = False) -> bool:
+    """The owner's yes to the commands a job asked for, and to going on. False when it asks for none."""
+    entry = load_state(workspace.root).get(task, {})
+    asked = entry.get("permit")
+    if not asked or entry.get("status") not in {"approval", "waiting"}:
+        return False
+    wanted = [permits.EVERY] if everything else list(asked.get("rules", []))
+    if not wanted:
+        return False
+    permits.give(workspace.root, _project(workspace, task), wanted)
+    said = "every command" if everything else ", ".join(f"`{permits.plain(r)}`" for r in wanted)
+    if entry["status"] == "approval":
+        crew_log.add(workspace.root, task, "you", f"Allowed {said}.")
+        return approve(workspace, task)
+    return answer(workspace, task, f"Allowed: {said}. Go on.")
 
 
 def config_path(root: Path) -> Path:
@@ -542,7 +568,11 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
             # the manager reads it first: a question needs no team
             changes.update(flow="auto", step=0, stages=[], session="", followup=True)
             changes.update(changed=False, needs_verify=False)
-    elif status == "waiting" and not _own_question(str(entry.get("question", ""))):
+    elif (
+        status == "waiting"
+        and not entry.get("permit")
+        and not _own_question(str(entry.get("question", "")))
+    ):
         _learn(root, project=project, question=entry.get("question", ""), answer=text)
     crew_log.add(root, task, "you", text)
     remember(root, task, **changes)
@@ -1149,25 +1179,20 @@ def read_outcome(printed: str) -> Outcome:
     said = text[last.end() :].strip()[:1500]
     body = text[: last.start()].strip()
     kind = last.group(1).lower()
-    if kind == "failed" and (
-        command := _denied(printed)
-    ):  # trying again would only be refused again
-        kind = "question"
-        said = (
-            f"{said}\nIt may not run `{command}` here. Allow the project's check on the Crew page, under Roles and "
-            "platforms, or say how to go on without it."
-        )
-    got = Outcome(kind, said, session, cost, body)
+    got = Outcome(kind, said, session, cost, body, denied=_denied(printed))
     return replace(got, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
-def _denied(printed: str) -> str:
-    """The last command Claude Code refused to run in this turn, or ""."""
-    for each in reversed(_result(printed).get("permission_denials") or []):
+def _denied(printed: str) -> list[str]:
+    """The commands Claude Code refused to run in this turn."""
+    found = []
+    for each in _result(printed).get("permission_denials") or []:
         given = each.get("tool_input") if isinstance(each, dict) else None
         if isinstance(given, dict) and each.get("tool_name") == "Bash" and given.get("command"):
-            return " ".join(str(given["command"]).split())[:120].replace("`", "'")
-    return ""
+            command = str(given["command"])[:2000]
+            if not permits.GUARDED.search(command):
+                found.append(command)
+    return found
 
 
 def _so_far(printed: str) -> tuple[str, int, int]:
@@ -1282,6 +1307,11 @@ def budgeted(cfg: Config, entry: dict[str, Any]) -> Config:
     return cfg if own is None else replace(cfg, budget_usd=float(own))
 
 
+def _needs(root: Path, cfg: Config, item: Item, folder: Path, commands: list[str]) -> list[str]:
+    project = str(item.fields.get("project") or "")
+    return permits.missing(commands, writer_tools(root, cfg, project, folder))
+
+
 def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Tell) -> str:
     """Write one outcome down and say what the task is now."""
     root = workspace.root
@@ -1308,10 +1338,16 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         kind, text = "failed", f"`{got.checked}` fails after this change: {got.broke}"
     if kind == "done" and card and not card.writes and not got.body:
         kind, text = "failed", "it gave no document"
+    ask = ""
+    extra: dict[str, Any] = {"permit": {}}
+    if writes and kind == "failed" and got.denied:  # trying again would only be refused again
+        kind = "question"
+        needs = _needs(root, cfg, item, folder_of, got.denied)
+        extra["permit"] = {"rules": needs, "said": got.denied[-1][:300]}
+        shown = ", ".join(f"`{permits.plain(r)}`" for r in needs) or "a command it was refused"
+        text = f"{text}\n\nIt needs your permission to run {shown}."
     failures = int(entry.get("failures", 0)) + (kind == "failed")
     who = card.title if card else "Crew"
-    ask = ""
-    extra: dict[str, Any] = {}
     if card and card.id == "worker":
         extra["worker_session"] = session
     over = 0 <= cfg.budget_usd <= spent
@@ -1436,6 +1472,16 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         status, ask = "waiting", f"It failed {failures} times. Last: {text} What should it do?"
     else:
         status = "retry"
+    plans = kind == "done" and card and card.id in {"manager", "planner"}
+    if plans and status in {
+        "approval",
+        "next",
+    }:  # known before the work starts, so one yes covers it
+        if needs := _needs(root, cfg, item, folder_of, permits.named(got.body)):
+            extra["permit"] = {"rules": needs, "said": ""}
+            shown = ", ".join(f"`{permits.plain(r)}`" for r in needs)
+            ask = f"{ask}\n\nThe work needs your permission to run {shown}.".strip()
+            status = "waiting" if status == "next" else status
     question = ask or (text if status == "retry" else "")
     again = ""
     if status == "limited":
@@ -1692,8 +1738,7 @@ def run_round(
                 evidence.mkdir(parents=True, exist_ok=True)
             spent = float(entry.get("cost", 0))
             wanted, held = project_check(workspace.root, cfg, where, folder)
-            may = replace(cfg, allowed_tools=[*cfg.allowed_tools, *platforms.tools_for(wanted)])
-            mine = cfg if held or not wanted else may
+            mine = replace(cfg, allowed_tools=writer_tools(workspace.root, cfg, where, folder))
             line = command(budgeted(mine, entry), text, session, spent, card, model, evidence)
             try:
                 item, _suggested = lifecycle.start(

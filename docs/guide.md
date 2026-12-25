@@ -447,6 +447,20 @@ Two lines change how a job runs. `Budget: $2` is that job's spending limit. `Fil
 may change: after the job, its page lists changed files that the line did not name. A `Goal:` line becomes the job's
 title.
 
+### What its agents may run
+
+Agents that build start with a short list of commands: git (never a push), `uv run`, `npm`, `pytest` and a few more. For
+anything else they need your yes, once for each project:
+
+- The plan lists the commands the work will run. **Approve and allow** covers them before the work starts.
+- A command that is refused later is asked about where you see the job, and on the phone: **Allow and go on**.
+- **Allow everything**, for one project or for all under **Crew**, **Roles and platforms**, stops the asking. Agents then
+  run any command as you, on your computer. Use it for work whose words come from you, not from strangers' issues.
+
+Whatever you allow, the guard still refuses pushes, new branches and changes to itself, and agents that only read stay that
+way. The guard is a rail, not a sandbox. What you allowed is kept in your own Keel folder, never in the workspace, and can
+be taken back on the same page.
+
 ## Your GitHub issues
 
 An issue that sits only on GitHub is easy to miss, whoever filed it. The **Issues** page of `keel ui` lists the open

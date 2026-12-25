@@ -189,17 +189,6 @@ def test_a_turn_stopped_for_time_keeps_its_session_and_tokens(tmp_path: Path) ->
     assert (got.kind, got.session, got.tokens_in, got.tokens_out) == ("failed", "s1", 12, 9)
 
 
-def test_a_refused_command_is_asked_about_not_tried_again() -> None:
-    raw = json.loads(says("I could not test it.\nCREW: FAILED not tested", 1.0))
-    raw["permission_denials"] = [
-        {"tool_name": "Bash", "tool_input": {"command": "./gradlew desktopTest"}}
-    ]
-    got = crew.read_outcome(json.dumps(raw))
-    assert (
-        got.kind == "question" and "./gradlew desktopTest" in got.text and "not tested" in got.text
-    )
-
-
 def test_a_broken_connection_is_not_the_works_fault() -> None:
     got = crew.read_outcome(
         says("API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL)", 1.0)

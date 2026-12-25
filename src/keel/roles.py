@@ -47,7 +47,8 @@ ROLES = {
                 "read the request, then only as much of the project as sizing needs (its AGENTS.md or README "
                 "first). Note what is unclear.",
                 "a short brief with these sections: The request (the owner's exact words); What is needed "
-                "(fuller, each point testable); Assumptions; Open questions; Stages. Then these lines:\n"
+                "(fuller, each point testable); Assumptions; Open questions; Stages; and for a fix, Commands (a list, "
+                "each in backticks: the build and test commands it will run). Then these lines:\n"
                 "KIND: one of research (a question to answer, nothing changes), write (an article or a document to "
                 "draft), fix (a small change), feature (needs a design), ui (a feature the user sees).\n"
                 "MODELS: only if this job is harder than usual, such as `planner=opus worker=opus`, and say why.",
@@ -79,8 +80,9 @@ ROLES = {
                 "read the project's conventions and the code the change touches; reuse what is already there.",
                 "a design with these sections: Goal; Requirements (each one testable); Out of scope; Design "
                 "(files, interfaces, data); Flow (a plain-text diagram in a code block of how the user moves "
-                "and the data flows); Tasks (small, in order, each with how it is checked); Risks and open "
-                "questions. As short as the task allows.",
+                "and the data flows); Tasks (small, in order, each with how it is checked); Commands (a list, each in "
+                "backticks: every build, test or other command the work will run, so the owner allows them once); "
+                "Risks and open questions. As short as the task allows.",
                 "add scope, or a new dependency or layer without saying why the current ones will not do.",
                 "the design is written and nothing in the project changed.",
             ),

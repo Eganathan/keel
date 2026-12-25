@@ -141,7 +141,9 @@ def check_smtp(connector: dict[str, Any], password: str | None) -> None:
     port = int(connector.get("port", 465 if security == "ssl" else 587))
     try:
         if security == "ssl":
-            server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=tls_context())
+            server: smtplib.SMTP = smtplib.SMTP_SSL(
+                host, port, timeout=TIMEOUT, context=tls_context()
+            )
         else:
             server = smtplib.SMTP(host, port, timeout=TIMEOUT)
         with server:

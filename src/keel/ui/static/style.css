@@ -515,3 +515,10 @@ div.library-open { cursor: default; }
 .suggestion .row { flex-wrap: wrap; }
 .suggestion p { margin: 6px 0; overflow-wrap: anywhere; }
 select { max-width: 100%; }
+
+/* what an agent asks to run */
+.permit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border: 1px solid var(--warn, var(--line-2)); border-radius: var(--r); padding: 10px 12px; margin: 10px 0; }
+.permit code { overflow-wrap: anywhere; }
+.permit-all { flex-wrap: wrap; margin: 0 0 10px; }
+.platform-may { flex: 1 1 100%; font-size: 13px; }
+.platform-may .chip { font: 12px var(--mono); padding: 2px 8px; }

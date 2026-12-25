@@ -16,7 +16,7 @@ To be released as 0.1.0a11.
 - The page works on a phone's width, with the menu behind a button.
 - Security: approvals and settings that arrive inside a cloned repository are not believed. No secret follows a redirect or goes over plain http. Roles that only read can no longer read outside the project.
 - Fixed: a turn stopped at its time limit lost its session and tokens; it now goes on where it was. A broken connection to Claude is waited out instead of counted as a failure.
-- Fixed: an agent that was refused a command, such as a project's tests, was sent back to try again with a bigger model. It now asks you once. Python's own test commands are allowed from the start.
+- **Permissions with one click:** a plan now lists the commands its work will run, and **Approve and allow** covers them before the work starts. An agent that is refused a command asks once, with **Allow and go on** beside the command (also on Telegram), instead of trying again with a bigger model. **Allow everything**, for one project or all, lets agents that build run any command; the guard still refuses pushes, new branches and changes to itself. All of it is kept on this machine and can be taken back under Crew, Roles and platforms. Python's own test commands are allowed from the start.
 - Fixed: a workspace made today no longer says Keel was updated.
 - Docs: start here, what is stable, what Keel assumes about Claude Code, the road to 1.0 and a threat model. Pull requests and tags are also tested on macOS and other Python versions.
 - **Pull requests:** a page lists what is open. **Review** has an agent that only reads write a report on one, without running it; **Merge** merges exactly the commit you were shown, on your own click and nobody else's.

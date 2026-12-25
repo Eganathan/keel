@@ -23,6 +23,7 @@ from keel import (
     guard_cli,
     jobtext,
     notify,
+    permits,
     platforms,
     roles,
     ship,
@@ -182,6 +183,7 @@ def _row(
         "rating": next((r["rating"] for r in reversed(crew.ratings(ws.root, item.id))), 0),
         "pause": [p for p in entry.get("pause", []) if p in roles.ROLES],
         "held_back": status == "approval" and bool(entry.get("held_back")),
+        "permit": _permit(entry) if status in {"approval", "waiting"} else None,
         "since": float(entry.get("since", 0)) if status == "running" else 0,
         "latest": {"text": said[0]["text"][:200], "at": said[0]["at"]} if said else None,
         "behind": _ahead(ws, state, item.id, project) if status == "queued" else "",
@@ -190,6 +192,13 @@ def _row(
         "later": [{"id": n, "title": roles.ROLES[n].title} for n in names[step + 1 :]],
         "state": item.state,
     }
+
+
+def _permit(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The commands a job asks to run: each as it is shown, and the one that was refused."""
+    if not (asked := entry.get("permit")):
+        return None
+    return {"commands": [permits.plain(r) for r in asked["rules"]], "said": asked.get("said", "")}
 
 
 def _rows(ws: Workspace) -> list[dict[str, Any]]:
@@ -529,6 +538,36 @@ def api_approve(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     return crew.start(ws, item)
 
 
+def api_permit(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Allow the commands a job asked for (or every command in its project) and let it go on."""
+    ws = state.workspace()
+    item = _task(ws, _text(body, "id"))
+    everything = body.get("everything") is True
+    asked = _permit(crew.load_state(ws.root).get(item.id, {}))
+    if not everything and (not asked or body.get("commands") != asked["commands"]):
+        raise ConflictError("what it asks for has changed since it was shown: look again")
+    if not crew.permit(ws, item.id, everything):
+        raise ConflictError("it asks for no permission")
+    _audit(ws, "crew_permit", item.id)
+    return crew.start(ws, ws.get_item(crew.TODOS, item.id))
+
+
+def api_may(state: Any, _q: Query, body: Any) -> dict[str, Any]:
+    """Give a project (or `*`, all of them) every command, or take one back."""
+    ws = state.workspace()
+    project, rule = _text(body, "project"), _text(body, "rule")
+    if project != permits.EVERY and project not in project_paths(ws):
+        raise ValidationError(f"there is no project called {project}")
+    if body.get("on") is True:
+        if rule != permits.EVERY:
+            raise ValidationError("one command is allowed where a job asks for it")
+        permits.give(ws.root, project, [rule])
+    else:
+        permits.take(ws.root, project, rule)
+    _audit(ws, "crew_may", project)
+    return {"ok": True}
+
+
 def api_run(state: Any, _q: Query, body: Any) -> dict[str, Any]:
     ws = state.workspace()
     item = _task(ws, _text(body, "id"))
@@ -672,6 +711,9 @@ def _platforms(ws: Workspace) -> list[dict[str, Any]]:
                 "own_check": cfg.checks.get(project, ""),
                 "held": held,
                 "may": platforms.tools_for(wanted) if wanted else [],
+                "given": [
+                    {"rule": r, "text": permits.plain(r)} for r in permits.given(ws.root, project)
+                ],
             }
         )
     return found
@@ -686,6 +728,7 @@ def api_platforms(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
         "platforms": [{"id": p.id, "title": p.title} for p in platforms.PLATFORMS.values()],
         "missing": [n for n in needed if not skills.saved(ws.root, n)],
         "source": platforms.SITE,
+        "everywhere": permits.EVERY in permits.given(ws.root, permits.EVERY),
     }
 
 
@@ -931,6 +974,8 @@ POST = {
     "/api/crew/new": api_new,
     "/api/crew/say": api_say,
     "/api/crew/approve": api_approve,
+    "/api/crew/permit": api_permit,
+    "/api/crew/may": api_may,
     "/api/crew/accept": api_accept,
     "/api/crew/ship": api_ship,
     "/api/crew/preview": api_preview,

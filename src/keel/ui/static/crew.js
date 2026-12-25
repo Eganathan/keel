@@ -751,6 +751,7 @@ function drawTaskState(t, data, refresh) {
   const ship = finished(t) && data.upcoming && t.state !== "dropped" && unpushed(data.result);
   actions.innerHTML = `<div id="task-live" class="muted" role="status"></div>${say && t.question ? `<div class="md asked">${data.question_html || esc(t.question)}</div>` : ""}
     ${say ? `<textarea id="task-say" placeholder="${esc(say)}  (⌘ Enter sends)" aria-label="${esc(say)}"></textarea>` : ""}
+    ${t.permit ? `<div class="permit"><strong>${t.permit.commands.length ? "It asks to run" : "It was refused"}</strong>${(t.permit.commands.length ? t.permit.commands : [t.permit.said]).map((c) => `<code>${esc(c)}</code>`).join("")}<span class="spacer"></span>${UI.button("Allow everything here", { id: "task-everything", title: `Agents that build in ${t.project} may then run any command` })}${t.permit.commands.length ? UI.button(t.status === "approval" ? "Approve and allow" : "Allow and go on", { kind: "primary", icon: "check", id: "task-permit" }) : ""}</div>` : ""}
     <div class="row">${UI.button("Delete job", { kind: "danger-outline", icon: "trash", iconOnly: true, id: "task-delete", title: "Remove the job, its conversation and documents" })}
       ${t.status === "closed" ? "" : UI.button("Drop job", { icon: "drop", iconOnly: true, id: "task-discard", title: "Not wanted: stop it and close it, keeping its conversation" })}
       ${t.status === "running" ? UI.button("Stop", { kind: "danger-outline", icon: "stop", id: "task-stop", title: "Stop the agent now" }) : ""}
@@ -761,7 +762,7 @@ function drawTaskState(t, data, refresh) {
       ${say ? UI.button("Send", { icon: "send", iconOnly: true, id: "task-send", title: "Send (⌘ Enter)" }) : ""}
       ${t.status === "done" && t.state === "testing" ? UI.button("Accept", { kind: ship ? "" : "primary", icon: "check", id: "task-accept", title: "You have checked it: mark the todo done" }) : ""}
       ${ship ? UI.button("Ship", { kind: "primary", icon: "ship", id: "task-ship", title: "Check again, then push" }) : ""}
-      ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : "Approve", { kind: "primary", icon: "check", id: "task-approve" }) : ""}
+      ${t.status === "approval" ? UI.button(t.held_back ? "Another round" : t.permit ? "Approve only" : "Approve", { kind: t.permit ? "" : "primary", icon: "check", id: "task-approve" }) : ""}
       ${t.broke ? UI.button("Restart", { kind: "primary", icon: "play", id: "task-run" }) : (t.status === "queued" && !t.behind) || t.status === "held" ? UI.button("Start", { kind: "primary", icon: "play", id: "task-run" }) : ""}</div>`;
   const stays = `Anything it already changed or committed in ${esc(t.project)} stays.`;
   const takeAway = (buttonId, path, question, done) => {
@@ -794,6 +795,13 @@ function drawTaskState(t, data, refresh) {
   const area = document.getElementById("task-say");
   act("task-send", "/api/crew/say", () => area.value.trim() && { id: t.id, text: area.value }, "Sent");
   act("task-approve", "/api/crew/approve", () => ({ id: t.id, kind: (document.getElementById("task-kind") || {}).value || "" }), "Approved");
+  act("task-permit", "/api/crew/permit", () => ({ id: t.id, commands: t.permit.commands }), "Allowed");
+  const all = document.getElementById("task-everything");
+  if (all) all.onclick = guard(async () => {
+    if (!(await allowEverything(t.project))) return;
+    told(await api("/api/crew/permit", { id: t.id, everything: true }), "Allowed");
+    await refresh();
+  });
   act("task-accept", "/api/crew/accept", () => ({ id: t.id }), "Accepted");
   act("task-asis", "/api/crew/approve", () => ({ id: t.id, kind: "asis" }), "Going on");
   const shipIt = document.getElementById("task-ship");
@@ -827,6 +835,8 @@ function drawTaskState(t, data, refresh) {
   }
 }
 
+const allowEverything = (where) => confirmDialog({ title: `Allow every command in ${where}?`, bodyHtml: "Agents that build there may then run any command on this computer, as you, without asking. Pushing, new branches and changes to the guard stay blocked, and agents that only read stay as they are. You can take it back under Crew, Roles and platforms.", confirm: "Allow everything", kind: "primary" });
+
 // each project's platform, the spec its work must meet and the command that proves it
 async function drawPlatforms(box) {
   const data = await api("/api/crew/platforms");
@@ -838,9 +848,11 @@ async function drawPlatforms(box) {
     return `<div class="platform-line"><strong>${esc(p.project)}</strong>
       <select data-platform="${esc(p.project)}" aria-label="Platform of ${esc(p.project)}">${UI.options([["", auto], ...data.platforms.map((x) => [x.id, x.title])], p.chosen)}</select>
       <span class="platform-check">${check}</span>
-      <span class="issue-acts">${p.held ? UI.button("Allow", { "data-allow": p.project, "data-command": p.check }) : ""}${UI.button("Change check", { "data-checkof": p.project, "data-now": p.own_check || p.check })}</span></div>`;
+      <span class="issue-acts">${p.held ? UI.button("Allow", { "data-allow": p.project, "data-command": p.check }) : ""}${UI.button("Change check", { "data-checkof": p.project, "data-now": p.own_check || p.check })}${data.everywhere || p.given.some((g) => g.rule === "*") ? "" : UI.button("Allow everything", { "data-every": p.project })}</span>
+      ${p.given.length ? `<span class="platform-may muted">May run ${p.given.map((g) => `<button class="chip" data-take="${esc(g.rule)}" data-in="${esc(p.project)}" title="Take it back">${g.rule === "*" ? "every command" : esc(g.text)} ×</button>`).join(" ")}</span>` : ""}</div>`;
   };
-  box.innerHTML = "<h2>Platforms</h2>" + (data.missing.length ? UI.card({ html: `<div class="row"><span>Get ${data.missing.length} standard skill(s) and spec(s) for your projects from ${esc(data.source.replace("https://", ""))}. Keel keeps a copy; a later change is shown to you first.</span><span class="spacer"></span>${UI.button("Get them", { kind: "primary", id: "get-standard" })}</div>` }) : "")
+  const every = data.everywhere ? `${UI.pill("Every command is allowed in all projects", "warn")}<span class="spacer"></span>${UI.button("Take it back", { "data-take": "*", "data-in": "*" })}` : `<span class="muted">A plan lists the commands it needs, and approving it allows them. Or allow them all at once.</span><span class="spacer"></span>${UI.button("Allow everything everywhere", { "data-every": "*" })}`;
+  box.innerHTML = `<h2>Platforms and permissions</h2><div class="row permit-all">${every}</div>` + (data.missing.length ? UI.card({ html: `<div class="row"><span>Get ${data.missing.length} standard skill(s) and spec(s) for your projects from ${esc(data.source.replace("https://", ""))}. Keel keeps a copy; a later change is shown to you first.</span><span class="spacer"></span>${UI.button("Get them", { kind: "primary", id: "get-standard" })}</div>` }) : "")
     + (data.projects.length ? UI.card({ html: data.projects.map(row).join("") }) : UI.empty("No projects yet."));
   const save = guard(async (body, said) => { await api("/api/crew/platform", body); toast(said); await drawPlatforms(box); });
   const get = document.getElementById("get-standard");
@@ -852,6 +864,9 @@ async function drawPlatforms(box) {
       await drawPlatforms(box);
     } finally { get.disabled = false; }
   });
+  const may = async (project, rule, given) => { await api("/api/crew/may", { project, rule, on: given }); toast(given ? "Allowed" : "Taken back"); await drawPlatforms(box); };
+  on(box, "[data-every]", guard(async (b) => { if (await allowEverything(b.dataset.every === "*" ? "all projects" : b.dataset.every)) await may(b.dataset.every, "*", true); }));
+  on(box, "[data-take]", guard((b) => may(b.dataset.in, b.dataset.take, false)));
   box.querySelectorAll("[data-platform]").forEach((s) => (s.onchange = () => save({ project: s.dataset.platform, platform: s.value }, "Saved")));
   on(box, "[data-allow]", guard(async (b) => {
     const p = data.projects.find((x) => x.project === b.dataset.allow);
