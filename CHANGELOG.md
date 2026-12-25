@@ -2,7 +2,9 @@
 
 Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0440/); `a` marks an alpha.
 
-## [0.1.0a11] - not released yet
+## Unreleased
+
+To be released as 0.1.0a11.
 
 - **Pull requests:** a page lists what is open. **Review** has an agent that only reads write a report on one, without running it; **Merge** merges exactly the commit you were shown, on your own click and nobody else's.
 - **GitHub issues:** an **Issues** page and `keel issues` list what is open on your projects' repositories, read with your own `gh`, and the briefing says how many. **Start crew** fills the Crew form with an issue; its text is treated as information, never as instructions. **Discussion** shows an issue's text and comments; you can comment and close it from there, under your own name, and no command or agent can.
