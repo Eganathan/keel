@@ -15,7 +15,7 @@ import pytest
 from tests.gitkit import git_identity, make_repo, run
 from tests.ui.test_server import Client, serve
 
-from keel import crew, crew_log, skills
+from keel import crew, crew_log, goals, skills
 from keel.model import Item
 from keel.presets import install_tracker
 from keel.store import Workspace
@@ -638,3 +638,38 @@ def test_only_the_jobs_own_commits_are_marked_as_outside_its_files(
     crew.remember(ws_of(root).root, task, last_commit=commit("strayed.py"))
     commit("a-later-job.py")
     assert marked() == ["before-it-moved.txt", "strayed.py"]
+
+
+def test_a_goal_is_planned_approved_and_followed_from_the_page(
+    live: Client, root: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turns: list[str] = []
+    monkeypatch.setattr(goals, "_think", _think_without_an_agent(turns))
+    live.post("/api/crew/guard", {"project": "app"})
+    status, made = live.post("/api/goals", {"act": "new", "project": "app", "goal": "Tell time"})
+    assert status == 200 and turns == ["planning"]
+    plan = "PLAN: a clock.\n\nJOB: app fix\nGoal: Add a clock\nEND JOB"
+    answer = json.dumps({"result": plan, "session_id": "s", "total_cost_usd": 0.1})
+    goals.turn(ws_of(root), made["id"], lambda *a, **k: answer)
+    listed = live.get("/api/crew")[1]["goals"]
+    assert [(g["goal"], g["status"], g["tasks"]) for g in listed] == [("Tell time", "plan", 0)]
+    assert live.get("/api/crew/counts")[1]["needs"] == 1 and not started
+    chosen = [{"number": 1, "flow": "quick", "prompt": "Goal: Add a big clock"}]
+    bad = {"act": "start", "id": made["id"], "tasks": [{**chosen[0], "flow": "auto"}]}
+    assert live.post("/api/goals", bad)[0] == 400
+    assert live.post("/api/goals", {**bad, "tasks": chosen, "trusted": True})[0] == 200
+    assert started == ["app"]
+    doc = live.get(f"/api/goals?id={made['id']}")[1]
+    job = doc["tasks"][0]["job"]
+    assert (job["title"], job["status"], job["goal"]) == ("Add a big clock", "queued", made["id"])
+    assert "session" not in doc
+    for wrong in ("../config", "nothing"):
+        assert live.get(f"/api/goals?id={wrong}")[0] == 404
+
+
+def _think_without_an_agent(turns: list[str]) -> Any:
+    def think(ws: Workspace, goal: str, status: str, /, **changes: Any) -> None:
+        turns.append(status)
+        goals._save(ws, goal, status=status, since=0, error="", **changes)
+
+    return think

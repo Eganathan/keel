@@ -3,14 +3,22 @@ Reading only. The crew's jobs come from the Crew page's own API, so their todos 
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 from keel import crew
 from keel.errors import NotFoundError
+from keel.gitinfo import run_git
 from keel.projects import belongs_to, check_project, project_paths
 
 LATELY = 12  # finished todos listed, newest first
 FIELDS = {"in-progress": "doing", "testing": "check", "done": "finished"}
+
+
+def _name(ws: Any) -> str:
+    """What to call the owner: the first word of the name git signs their commits with, on this machine only."""
+    words = (run_git(ws.root, "config", "user.name") or "").split()
+    return words[0][:30] if words else ""
 
 
 def api_today(state: Any, query: dict[str, list[str]], _b: Any) -> dict[str, Any]:
@@ -23,8 +31,13 @@ def api_today(state: Any, query: dict[str, list[str]], _b: Any) -> dict[str, Any
     try:
         items = ws.list_items(crew.TODOS, skip_invalid=True)
     except NotFoundError:  # a workspace without todos
-        return {**found, "any": False}
+        return {**found, "any": False, "name": _name(ws), "counts": {}}
+    week = (datetime.datetime.now().astimezone() - datetime.timedelta(days=7)).isoformat()
+    counts = {"open": 0, "doing": 0, "check": 0, "week": 0}
     for item in items:
+        if not project or belongs_to(item, project, paths):
+            counts["open"] += item.state == "open"
+            counts["week"] += item.state == "done" and str(item.state_since or "") >= week
         if item.state in FIELDS and (not project or belongs_to(item, project, paths)):
             found[FIELDS[item.state]].append(
                 {
@@ -38,8 +51,9 @@ def api_today(state: Any, query: dict[str, list[str]], _b: Any) -> dict[str, Any
             )
     for rows in found.values():
         rows.sort(key=lambda r: str(r["since"]), reverse=True)
+    counts |= {"doing": len(found["doing"]), "check": len(found["check"])}
     found["finished"] = found["finished"][:LATELY]
-    return {**found, "any": bool(items)}
+    return {**found, "any": bool(items), "name": _name(ws), "counts": counts}
 
 
 GET = {"/api/today": api_today}

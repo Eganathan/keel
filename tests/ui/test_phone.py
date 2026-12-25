@@ -121,3 +121,25 @@ def test_every_route_a_phone_has_exists() -> None:
 
     assert remote.GET - set(server.GET_ROUTES) == {"/api/server"}
     assert not remote.POST - set(server.POST_ROUTES)
+
+
+@pytest.mark.parametrize(
+    ("installed", "state", "served", "step"),
+    [
+        (False, {}, {}, "install"),
+        (True, {}, {}, "start"),
+        (True, {"BackendState": "NeedsLogin"}, {}, "sign-in"),
+        (True, {"BackendState": "Running"}, {}, "serve"),
+        (True, {"BackendState": "Running"}, "http://127.0.0.1:9999", "serve"),
+        (True, {"BackendState": "Running"}, "http://127.0.0.1:8765", "ready"),
+    ],
+)
+def test_the_phone_page_knows_what_is_done_already(
+    monkeypatch: pytest.MonkeyPatch, installed: bool, state: Any, served: Any, step: str
+) -> None:
+    site = {"Web": {"mac.example.ts.net:443": {"Handlers": {"/": {"Proxy": served}}}}}
+    monkeypatch.setattr(remote, "_tailscale", lambda: "tailscale" if installed else "")
+    monkeypatch.setattr(remote, "_ask", lambda *line: site if "serve" in line and served else state)
+    found = remote.way(8765)
+    assert found["step"] == step
+    assert found["address"] == ("https://mac.example.ts.net" if step == "ready" else "")

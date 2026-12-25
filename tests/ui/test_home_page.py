@@ -163,3 +163,8 @@ def test_a_new_machine_clones_before_there_is_a_workspace(tmp_path: Path) -> Non
 def test_none_of_this_is_a_tool_an_agent_can_call(project: Path) -> None:
     names = {t.name for t in Toolbox(Workspace.open(project / ".keel"), client="mcp").tools()}
     assert not {n for n in names if "sync" in n or "private" in n or "home" in n}
+
+
+def test_home_greets_the_owner_by_the_name_git_knows(live: Client, project: Path) -> None:
+    run(project, "config", "user.name", "Asha Rao")
+    assert live.get("/api/today")[1]["name"] == "Asha"

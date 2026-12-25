@@ -716,7 +716,10 @@ def start(workspace: Workspace, item: Item) -> dict[str, Any]:
     """Start a runner for the task's project, or say why not. The page and the phone both start work this way."""
     project = str(item.fields.get("project") or "")
     cfg = load_config(workspace.root)
-    resuming = bool(load_state(workspace.root).get(item.id, {}).get("session"))
+    entry = load_state(workspace.root).get(item.id, {})
+    resuming = bool(entry.get("session"))
+    if first := waits(workspace, entry)[0]:
+        return {"started": False, "why": f"it needs “{first}” first"}
     # asked first: what a working agent has not committed yet is its own, and no reason to warn
     if busy(workspace.root, project):
         return {"started": False, "why": "an agent is at work there; this one follows"}
@@ -804,6 +807,21 @@ def blocker(workspace: Workspace, item: Item, resuming: bool) -> str:
     return ""
 
 
+def waits(workspace: Workspace, entry: dict[str, Any]) -> tuple[str, bool]:
+    """The title of a job this one needs first and that is not finished, or nothing; and whether it never will be.
+    One that was dropped or deleted holds this one: whether to go on without it is the owner's decision."""
+    for other in entry.get("after") or []:
+        try:
+            item = workspace.get_item(TODOS, other)
+        except KeelError:
+            return other, True
+        if item.state == "dropped":
+            return item.title, True
+        if item.state not in {"testing", *CLOSED}:
+            return item.title, False
+    return "", False
+
+
 def pick(
     workspace: Workspace, limit: int, project: str | None = None
 ) -> tuple[list[Item], dict[str, str]]:
@@ -833,6 +851,8 @@ def pick(
             status = "retry"  # its runner is gone
         if status not in RUNNABLE:
             held[item.id] = status
+        elif (first := waits(workspace, entry))[0]:
+            held[item.id] = f"it needs “{first[0]}”, which was taken out" if first[1] else "after"
         elif working or where in taken or len(chosen) >= limit:
             held[item.id] = "next"
         elif why := blocker(workspace, item, resuming=status != "" or bool(entry.get("session"))):
@@ -964,6 +984,14 @@ def prompt(
     for name, text in documents(workspace.root, item.id).items():
         if not card or name != document_name(card, entry):
             parts.append(f"From the job folder, {name}:\n{text}")
+    if entry.get("larger"):
+        parts.append(str(entry["larger"]))
+        for other in entry.get("after") or []:
+            papers = documents(workspace.root, other)
+            left = papers.get("handover.md") or papers.get("answer.md")
+            left = left or for_a_role(history(workspace.root, other))
+            if left:
+                parts.append(f"What an earlier task, {other}, left behind:\n{left[-3000:].strip()}")
     if past_steps := history(workspace.root, item.id):
         told = for_a_role(past_steps)[-HISTORY_CAP:]
         parts.append(f"What has happened on this job so far:\n{told}")
@@ -1419,7 +1447,7 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         _note(workspace, item.id, f"Done, for you to check: {text}")
         if problem := _to_testing(workspace, item.id):
             status, ask = "waiting", problem
-    elif kind == "done" and card and not card.writes and card.approval:
+    elif kind == "done" and card and not card.writes and card.approval and not entry.get("trusted"):
         status = "approval"
         ask = f"{document_name(card, entry)} is ready for your approval: {text}"
     elif kind == "back":

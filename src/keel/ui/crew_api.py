@@ -19,6 +19,7 @@ from keel import (
     crew,
     crew_cli,
     crew_log,
+    goals,
     guard,
     guard_cli,
     jobtext,
@@ -155,7 +156,7 @@ def _row(
     ):  # not `elif`: a job sent back is queued, and must not drop off the list
         status = "queued"
         reason = held.get(item.id, "")
-        if reason not in {"", "next", "running"}:
+        if reason not in {"", "next", "running", "after"}:
             status, why = "held", reason
     if broke and status == "queued":
         status = "broke"  # nobody will carry it on unless the owner says
@@ -186,7 +187,10 @@ def _row(
         "permit": _permit(entry) if status in {"approval", "waiting"} else None,
         "since": float(entry.get("since", 0)) if status == "running" else 0,
         "latest": {"text": said[0]["text"][:200], "at": said[0]["at"]} if said else None,
-        "behind": _ahead(ws, state, item.id, project) if status == "queued" else "",
+        "behind": (crew.waits(ws, entry)[0] or _ahead(ws, state, item.id, project))
+        if status == "queued"
+        else "",
+        "goal": str(entry.get("goal", "")),
         "checking": str(entry.get("checking", "")) if status == "running" else "",
         "checking_since": float(entry.get("checking_since", 0)) if status == "running" else 0,
         "later": [{"id": n, "title": roles.ROLES[n].title} for n in names[step + 1 :]],
@@ -232,6 +236,7 @@ def api_crew(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
     ws = state.workspace()
     return {
         "tasks": _rows(ws),
+        "goals": [goals.short(ws, doc) for doc in goals.every(ws)],
         "backlog": _backlog(ws),
         "projects": _projects(ws),
         "skills": _offered(ws.root),
@@ -299,6 +304,9 @@ def api_counts(state: Any, _q: Query, _b: Any) -> dict[str, Any]:
             found["needs"] += 1
         elif status == "done" and item.state in crew.FINISHED:
             found["check"] += 1
+    for doc in goals.every(ws):
+        if doc["status"] in {"plan", "short"} or doc.get("error"):
+            found["needs"] += 1
     return found
 
 

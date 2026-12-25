@@ -22,6 +22,7 @@ from keel import (
     crew,
     crew_log,
     crew_phone,
+    goals,
     jobtext,
     notify,
     platforms,
@@ -100,6 +101,14 @@ def register(commands: Any, parents: list[argparse.ArgumentParser]) -> None:
         help="allow a project's check command, or the workspace's own crew permissions, on this machine",
     )
     allow.add_argument("project", nargs="?", default="")
+    goal = sub.add_parser(
+        "plan",
+        parents=parents,
+        help="one goal, many tasks: an agent that only reads splits it into jobs; you approve them in keel ui",
+    )
+    goal.add_argument("goal_project", metavar="project")
+    goal.add_argument("words", nargs="+", metavar="goal")
+    sub.add_parser("goal-turn", parents=parents).add_argument("goal")  # started by Keel itself
     sub.add_parser("chat-turn", parents=parents)  # started by the web page: one answer of the chat
     reply = sub.add_parser("answer", parents=parents, help="answer a waiting task")
     reply.add_argument("id")
@@ -139,6 +148,17 @@ def _telegram(ws: Workspace) -> tuple[crew.Tell, Callable[[], None]]:
                 notify.poll_once(config, home)
 
     return tell, listen
+
+
+def _news(text: str) -> None:
+    """News that belongs to no single job, to the linked Telegram if there is one."""
+    home = user_dir()
+    if (config := notify.load_config(home)) is None:
+        return
+    try:
+        notify.send(config, home, None, text, notify.open_api(config, home))
+    except KeelError as error:
+        print(f"keel crew: the news was not sent ({error}).", file=sys.stderr)
 
 
 def _set_tag(workspace: Workspace, task: str, on: bool) -> None:
@@ -375,7 +395,13 @@ def _from_backlog(ws: Workspace, chosen: str, job: str, items: list[Item], flow:
 
 
 def add_task(
-    ws: Workspace, name: str, job: str, flow: str = "", client: str = "cli", reopen: bool = False
+    ws: Workspace,
+    name: str,
+    job: str,
+    flow: str = "",
+    client: str = "cli",
+    reopen: bool = False,
+    entry: dict[str, Any] | None = None,
 ) -> str:
     """One todo for the project, queued for the crew; its id. A job that names a backlog item (`@backlog:`) is
     that item."""
@@ -391,6 +417,8 @@ def add_task(
     while task in taken:
         task, number = f"{project}-{words}-{number}", number + 1
     title = named if len(named) <= 80 else named[:79] + "…"
+    if entry:  # first, since a runner may take the job the moment it is there
+        crew.remember(ws.root, task, flow=flow, **entry)
     Toolbox(ws, client=client).call(
         "add_item",
         {
@@ -468,6 +496,13 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
         return _platform(ws, cfg, args.words)
     if which == "allow":
         return _allow(ws, cfg, args.project)
+    if which == "goal-turn":
+        goals.turn(ws, args.goal, tell=_news)
+        return 0
+    if which == "plan":
+        goal = goals.new(ws, args.goal_project.removeprefix("@"), " ".join(args.words))
+        print(f"{goal}: being planned. See and approve the plan in `keel ui`, on the Crew page.")
+        return 0
     if which == "chat-turn":
         chat.turn(ws)
         return 0
@@ -499,6 +534,7 @@ def run(args: argparse.Namespace, workspace: Callable[[], Workspace]) -> int:
             results = crew.run_round(ws, cfg, crew.run_claude, tell, project=args.project_only)
             for task, status in results.items():
                 print(f"{task}: {status}", flush=True)
+            goals.went(ws, results, args.project_only)
             if all(status.startswith("not started") for status in results.values()):
                 if not args.watch and not _worth_staying(ws, args):
                     return _status(ws, cfg)

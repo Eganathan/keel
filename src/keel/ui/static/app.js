@@ -168,7 +168,8 @@ function renderNav(key) {
     link(L("library"), "Library", "", key === "library") +
     link(L("numbers"), "Numbers", "", key === "numbers") +
     quickLinksNav(key);
-  nav.insertAdjacentHTML("beforeend", `<p class="nav-foot"><a href="https://keel.eknath.dev/" target="_blank" rel="noopener noreferrer">keel.eknath.dev</a><span>v${esc(info.version || "")}</span></p>`);
+  nav.insertAdjacentHTML("beforeend", `<div class="nav-foot"><a href="${L("settings")}" class="${key === "settings" ? "active" : ""}"><span>${UI.icon("gear")}Settings</span></a>
+    <p><a href="https://keel.eknath.dev/" target="_blank" rel="noopener noreferrer" title="Keel's own site: what it does and the guide">keel.eknath.dev</a><span>v${esc(info.version || "")}</span></p></div>`);
   const pick = guard(async () => {
     const paths = await chooseFolders();
     if (!paths) return;
@@ -269,6 +270,17 @@ async function projectPanel(id) {
 // one line of Home: what it is, a little about it, and the button to deal with it
 const homeRow = ({ pillHtml = "", title, href, factsHtml = "", extraHtml = "", actsHtml = "" }) =>
   `<div class="home-row">${pillHtml}<div class="home-what"><a href="${esc(href)}">${esc(title)}</a>${factsHtml ? `<span class="muted">${factsHtml}</span>` : ""}${extraHtml}</div>${actsHtml ? `<div class="home-acts">${actsHtml}</div>` : ""}</div>`;
+// the greeting follows the clock of whoever reads the page
+const greeting = (hour) => (hour < 5 ? "Working late" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
+function homeClock() {
+  const slot = document.getElementById("home-clock");
+  if (!slot) return;
+  const now = new Date();
+  slot.textContent = `${now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}, ${now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  const hello = main.querySelector("[data-hello]"); // a page left open says evening when it is
+  if (hello) hello.textContent = `${greeting(now.getHours())}${hello.dataset.hello ? `, ${hello.dataset.hello}` : ""}`;
+  setTimeout(() => slot.isConnected && homeClock(), 60_500 - now.getSeconds() * 1000);
+}
 const HOME_ROWS = 5; // of the backlog in each part; the board has the rest
 
 function homeJob(t) {
@@ -293,8 +305,8 @@ async function pageHome(project) {
   clearTimeout(crewTimer);
   const only = project ? `?project=${encodeURIComponent(project)}` : "";
   const read = async () => {
-    const [jobs, todos] = await Promise.all([metaOf("todos") ? api("/api/crew") : { tasks: [] }, api(`/api/today${only}`)]);
-    return { jobs: jobs.tasks.filter((t) => !project || t.project === project), todos };
+    const [jobs, todos] = await Promise.all([metaOf("todos") ? api("/api/crew") : { tasks: [], goals: [] }, api(`/api/today${only}`)]);
+    return { jobs: jobs.tasks.filter((t) => !project || t.project === project), todos, goals: jobs.goals.filter((g) => !project || g.project === project) };
   };
   const panel = project ? projectPanel(project) : null;
   let data = await read();
@@ -303,13 +315,17 @@ async function pageHome(project) {
   const fresh = !project && !(tracked && started);
 
   main.innerHTML = UI.header({
-      title: project || info.workspace.name,
+      title: project || "Hello",
+      leadHtml: `<p class="lead"><span id="home-clock"></span><span id="home-word"></span></p>`,
       actionsHtml: project ? UI.button("Edit", { href: `#/edit/projects/${encodeURIComponent(project)}` }) + UI.button("Stop tracking", { kind: "danger-outline", id: "untrack" }) : "",
     })
-    + (fresh ? "" : `<div id="home-now"></div>`)
+    + (fresh ? "" : `<div id="home-counts" class="home-counts"></div><div id="home-now"></div>`)
     + (panel ? UI.section("About this project") + (await panel) : "")
     + (fresh ? `<div id="home-steps"></div>` : "")
     + (tracked && metaOf("todos") ? `<div class="home-ask">${UI.composer({ id: "home-ask", label: "What do you want done?", placeholder: "What do you want done?", actionsHtml: UI.button("To the crew", { icon: "send", iconOnly: true, id: "home-send", title: "Open the crew's form with these words (⌘ Enter)" }) })}</div>` : "");
+
+  if (!project) main.querySelector("h1").dataset.hello = data.todos.name || "";
+  homeClock();
 
   const area = document.getElementById("home-ask");
   if (area) {
@@ -330,8 +346,15 @@ async function pageHome(project) {
     if (!box || !box.isConnected) return;
     const { jobs, todos } = data;
     const mine = (rows) => rows.filter((t) => !t.crew); // a job of the crew is listed as a job
-    const needs = jobs.filter(needsYou).map(homeJob).join("") + many(mine(todos.check), "to check") + (project ? "" : setupLine);
-    const running = jobs.filter((t) => !t.broke && ["running", "queued", "limited"].includes(t.status)).map(homeJob).join("");
+    const { goals } = data;
+    const waiting = goals.filter((g) => g.error || g.stalled || ["plan", "short"].includes(g.status)).length + jobs.filter(needsYou).length;
+    const working = jobs.filter((t) => t.status === "running" && !t.broke).length;
+    const word = [waiting ? `${waiting} ${waiting === 1 ? "thing needs" : "things need"} your word` : "nothing waits for your word", working ? `${working} ${working === 1 ? "agent is" : "agents are"} working` : ""].filter(Boolean).join(", ");
+    document.getElementById("home-word").textContent = ` · ${word}`;
+    const n = todos.counts, number = (value, what, state) => `<a href="${state === "board" ? L("board/todos") : L("c/todos")}"><b>${value}</b><span>${what}</span></a>`;
+    if (n && "open" in n) document.getElementById("home-counts").innerHTML = number(n.open, "open") + number(n.doing, "in progress", "board") + number(n.check, "to check", "board") + number(n.week, "finished this week");
+    const needs = goals.filter((g) => g.error || g.stalled || ["plan", "short"].includes(g.status)).map(goalLine).join("") + jobs.filter(needsYou).map(homeJob).join("") + many(mine(todos.check), "to check") + (project ? "" : setupLine);
+    const running = goals.filter((g) => !g.error && !g.stalled && ["planning", "checking", "going"].includes(g.status)).map(goalLine).join("") + jobs.filter((t) => !t.broke && ["running", "queued", "limited"].includes(t.status)).map(homeJob).join("");
     const doing = many(mine(todos.doing), "in progress"); // someone said so: no agent of Keel's is at it
     const part = (title, rows, none) => UI.section(title) + (rows ? UI.card({ class: "home-list", html: rows }) : `<p class="muted">${none}</p>`);
     const html = part("Needs you", needs, "Nothing needs you.") + part("Running now", running, "No agent is working.") + (doing ? part("In progress", doing) : "") + part("Finished lately", todos.finished.slice(0, HOME_ROWS).map(homeTodo).join(""), "Nothing yet.");
@@ -346,7 +369,7 @@ async function pageHome(project) {
         } finally { b.disabled = false; }
       }));
     }
-    if (jobs.some((t) => ["running", "queued"].includes(t.status))) later(box, look, 4000); // something can move by itself
+    if (jobs.some((t) => ["running", "queued"].includes(t.status)) || goals.some((g) => g.thinking)) later(box, look, 4000); // something can move by itself
   };
   const look = async () => { data = await read(); draw(); };
   const again = async () => { document.activeElement?.blur(); await look(); await refreshState(); };

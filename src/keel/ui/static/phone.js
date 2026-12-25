@@ -60,6 +60,29 @@ function qrSvg(text) {
   return `<svg class="qr" viewBox="0 0 ${side} ${side}" role="img" aria-label="QR code of the link" shape-rendering="crispEdges"><rect width="${side}" height="${side}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
 }
 
+// what is on this computer already is ticked; only the next step is open
+function phoneWay({ way, port, address }) {
+  const order = ["install", "start", "sign-in", "serve", "ready"], at = order.indexOf(way.step);
+  const mac = way.system === "mac";
+  const install = mac
+    ? (way.brew ? UI.code("phone-cmd", "brew install tailscale") : `<p>Get it from <a href="https://tailscale.com/download/mac" target="_blank" rel="noopener">tailscale.com</a>. With <a href="https://brew.sh" target="_blank" rel="noopener">Homebrew</a>, <code>brew install tailscale</code> gives the version that is open source throughout.</p>`)
+    : `<p><a href="https://tailscale.com/download/linux" target="_blank" rel="noopener">Install it for your Linux</a>.</p>`;
+  const steps = [
+    ["Install Tailscale here", `<p>Not on this computer yet. It makes a private network of your own devices.</p>${install}`],
+    ["Start it", `<p>It is installed but not running.</p>${mac && way.brew ? UI.code("phone-cmd", "sudo brew services start tailscale") : mac ? "<p>Open the Tailscale app.</p>" : UI.code("phone-cmd", "sudo systemctl enable --now tailscaled")}`],
+    ["Sign in, here and on the phone", `<p>Use the same account on both.</p>${UI.code("phone-cmd", mac ? "tailscale up" : "sudo tailscale up")}`],
+    ["Give Keel a private address", `<p>Only your own devices can open it.</p>${UI.code("phone-cmd", `tailscale serve --bg ${port}`)}`],
+  ];
+  const list = UI.steps(steps.map(([title, html], i) => UI.step(i + 1, title, i === at ? `${html}${UI.button("I did it, look again", { id: "phone-again" })}` : "", i < at)));
+  const ready = way.step === "ready" && way.address !== address ? `<div class="row"><span>Ready at <code>${esc(way.address)}</code></span><span class="spacer"></span>${UI.button("Use this address", { kind: "primary", id: "phone-use" })}</div>` : "";
+  return `${list}${ready}<details class="phone-open"><summary>Is it open source? And a way that is, all of it</summary>
+    <p>The program is, and so is Tailscale's app for Android. The service you sign in to, and the windows around the app on Mac and iPhone, are not.</p>
+    <p>With a server and a domain name of your own, two open source programs do the same job: OpenSSH brings Keel to the server, and <a href="https://caddyserver.com" target="_blank" rel="noopener">Caddy</a> gives it https. On this computer, left running:</p>
+    ${UI.code("phone-ssh", `ssh -N -R 127.0.0.1:${port}:127.0.0.1:${port} you@your-server`)}
+    <p>In the server's Caddyfile:</p>${UI.code("phone-caddy", `keel.example.com {\n  reverse_proxy 127.0.0.1:${port}\n}`)}
+    <p class="muted">That address is on the public internet. Only a phone you added here gets past its first page.</p></details>`;
+}
+
 async function pagePhone() {
   const top = sectionTabs("phone") + UI.header({ title: "Phone", lead: "The same Keel on your phone: see the work, answer and start jobs, chat, add todos." });
   if (ON_PHONE) { main.innerHTML = top + UI.empty("You are on it. Phones are added and removed at the computer."); return; }
@@ -67,9 +90,8 @@ async function pagePhone() {
   const act = (body) => api("/api/phone", body);
   const phone = (d) => `<div class="addon-setting"><div><strong>${esc(d.name)}</strong><span class="muted">Added ${esc(d.added.slice(0, 10))}${d.seen ? `, last here ${esc(d.seen.slice(0, 16).replace("T", " "))}` : ""}</span></div>${UI.button("Remove", { kind: "danger-outline", "data-remove": d.id })}</div>`;
   main.innerHTML = top
-    + UI.section("1. A private way to this computer") + UI.card({ html: `<p>Keel listens on this computer only. <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> is a private network between your own devices, free for personal use: put it on this computer and on the phone and sign in to the same account.${data.tailscale ? ` ${UI.pill("Installed here", "ok")}` : ""} Then run this once in a terminal:</p>
-      ${UI.code("phone-serve", `tailscale serve --bg ${data.port}`)}<p class="muted">It prints an https address that only your own devices can open. Any other https tunnel of yours works too, if it keeps the host name.</p>` })
-    + UI.section("2. Its address") + UI.card({ html: `<div class="row phone-address">${data.address ? `<code>${esc(data.address)}</code>` : '<span class="muted">Not set yet.</span>'}<span class="spacer"></span>${data.address ? UI.button("Check", { id: "phone-check" }) : ""}${UI.button(data.address ? "Change" : "Enter the address", { kind: data.address ? "" : "primary", id: "phone-address" })}</div><p id="phone-said" role="status"></p>` })
+    + UI.section("1. A private way to this computer") + UI.card({ html: phoneWay(data) })
+    + UI.section("2. Its address") + UI.card({ html: `<div class="row phone-address">${data.address ? `<code>${esc(data.address)}</code>` : '<span class="muted">Not set yet.</span>'}<span class="spacer"></span>${data.address ? UI.button("Check", { id: "phone-check" }) : ""}${UI.button(data.address ? "Change" : "Enter the address", { kind: data.address || data.way.step !== "ready" ? "" : "primary", id: "phone-address" })}</div><p id="phone-said" role="status"></p>` })
     + UI.section("3. Your phones") + UI.card({ html: `${data.devices.map(phone).join("")}<div class="row"><span class="muted">${data.devices.length ? "" : "None yet."}</span><span class="spacer"></span>${UI.button("Add a phone", { kind: data.address ? "primary" : "", id: "phone-add", disabled: !data.address })}</div><div id="phone-invite"></div>` })
     + `<p class="muted">A phone cannot allow commands beyond what a job asks for, change add-ons, secrets or settings, push or merge. Those stay at the computer, which must be on with Keel open.</p>`;
   document.getElementById("phone-address").onclick = guard(async () => {
@@ -78,6 +100,9 @@ async function pagePhone() {
     await act({ act: "address", address: typed });
     await pagePhone();
   });
+  const look = document.getElementById("phone-again"), use = document.getElementById("phone-use");
+  if (look) look.onclick = guard(pagePhone);
+  if (use) use.onclick = guard(async () => { await act({ act: "address", address: data.way.address }); await pagePhone(); });
   const check = document.getElementById("phone-check");
   if (check) check.onclick = guard(async () => { const { problem } = await act({ act: "check" }); document.getElementById("phone-said").textContent = problem || "This Keel answers there."; });
   document.getElementById("phone-add").onclick = guard(async () => {

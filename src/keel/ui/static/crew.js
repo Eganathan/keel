@@ -33,6 +33,7 @@ const FLOW_BUTTONS = [
   ["quick", "Fix", "A small change: worker, then QA"],
   ["full", "Plan", "The planner's design waits for your yes, then worker and QA"],
   ["ui", "Design", "Plan first, for something you will look at"],
+  ["goal", "Goal", "Something bigger: an agent splits it into jobs, you approve them once, and they run in order"],
 ];
 
 // Name something (`@backlog:x`, `@skill:x`) at the end of whatever is being written for the crew, once
@@ -45,6 +46,7 @@ function draftMention(named) {
 async function pageCrew(task, code) {
   clearTimeout(crewTimer);
   if (task === "~roles") return pageRoles();
+  if (task === "~goal") return pageGoal(code);
   const from = task === "~backlog" && /^[a-z0-9-]+$/.test(code || "") ? code : "";
   if (from) {
     draftMention(`@backlog:${from}`);
@@ -65,12 +67,12 @@ async function pageCrew(task, code) {
           <span class="spacer"></span>${UI.button("Stop everything", { kind: "danger-outline", id: "crew-halt", title: "Stop this project's agent and hold its queued jobs" })}${UI.button("Guard this project", { id: "crew-guard", title: "Git hooks that stop an agent pushing, branching or adding AI attribution" })}</div>
         <textarea id="crew-prompt" placeholder="What should be done?  @ for a project, skill, spec or backlog item, ⌘ Enter sends" aria-label="The job"></textarea>
         <div class="row"><span class="spacer"></span>${UI.button("Send", { icon: "send", iconOnly: true, id: "crew-send", title: "Send (⌘ Enter)" })}</div>` }) : UI.empty("Track a project that is a git repository first."))
-    + `<div id="crew-list"></div>`;
+    + `<div id="crew-goals"></div><div id="crew-list"></div>`;
   stopVoice();
   if (data.projects.length) wireComposer(data, flow);
   const area = document.getElementById("crew-prompt");
   if (from && area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); }
-  drawTasks(data.tasks);
+  drawTasks(data.tasks, data.goals);
 }
 
 // typing @ offers projects, your library and backlog items (@spec: narrows to one kind; after @backlog: a word of
@@ -167,7 +169,8 @@ function wireComposer(data, flow) {
     if (!area.value.trim()) return;
     send.disabled = true;
     try {
-      await startJob({ project: project.value, prompt: area.value, flow }, dropDraft);
+      if (flow === "goal") await startGoal(project.value, area.value, dropDraft);
+      else await startJob({ project: project.value, prompt: area.value, flow }, dropDraft);
     } finally { weigh(); }
   });
   sendOnEnter(area, send);
@@ -198,7 +201,9 @@ function showHalt(all) {
 
 const after = (t) => `starts by itself after “${t.behind.length > 60 ? `${t.behind.slice(0, 60)}…` : t.behind}”`;
 
-function drawTasks(all) {
+function drawTasks(all, goals = []) {
+  const goalBox = document.getElementById("crew-goals");
+  if (goalBox) goalBox.innerHTML = goalList(goals.filter((g) => !scope || g.project === scope));
   // the list is drawn again every few seconds: the pulse carries on where it was
   document.documentElement.style.setProperty("--beat", `-${Date.now() % 1600}ms`);
   showHalt(all);
@@ -230,7 +235,7 @@ function drawTasks(all) {
   }).join("") || UI.empty("No jobs yet. Type one above."));
   crewCounts().catch(() => {});
   // while something can move by itself, look again
-  if (tasks.some((t) => t.status === "running" || t.status === "queued")) later(box, async () => drawTasks((await api("/api/crew")).tasks), 3000);
+  if (tasks.some((t) => t.status === "running" || t.status === "queued") || goals.some((g) => g.thinking)) later(box, async () => { const now = await api("/api/crew"); drawTasks(now.tasks, now.goals); }, 3000);
 }
 
 const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", reviewer: "Code reviewer", writer: "Writer", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };

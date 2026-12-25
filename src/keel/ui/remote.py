@@ -12,9 +12,11 @@ import hashlib
 import hmac
 import html
 import json
+import platform
 import re
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 import urllib.request
@@ -36,13 +38,13 @@ _code: dict[str, Any] = {}  # the one open invitation: {"hash", "until"}
 GET = {
     "/api/state", "/api/setup/checklist", "/api/counts", "/api/projects", "/api/pins", "/api/doc", "/api/help", "/api/server",
     "/api/crew", "/api/crew/task", "/api/crew/counts", "/api/crew/shot", "/api/crew/roles", "/api/crew/skills",
-    "/api/crew/page", "/api/chat", "/api/issues", "/api/issues/thread", "/api/pulls", "/api/improve",
+    "/api/crew/page", "/api/goals", "/api/chat", "/api/issues", "/api/issues/thread", "/api/pulls", "/api/improve",
     "/api/improve/working", "/api/reports", "/api/modes", "/api/modes/one", "/api/unattended",
 }  # fmt: skip
 POST = {
     "/api/call", "/api/render", "/api/crew/new", "/api/crew/say", "/api/crew/approve", "/api/crew/permit",
     "/api/crew/accept", "/api/crew/rate", "/api/crew/run", "/api/crew/stop", "/api/crew/pause", "/api/crew/halt",
-    "/api/crew/discard", "/api/chat/send", "/api/chat/stop", "/api/issues/refresh", "/api/issues/comment",
+    "/api/crew/discard", "/api/goals", "/api/chat/send", "/api/chat/stop", "/api/issues/refresh", "/api/issues/comment",
     "/api/pulls/refresh", "/api/pulls/review", "/api/improve/act", "/api/unattended/off",
 }  # fmt: skip
 TOOLS = {
@@ -230,6 +232,40 @@ def check() -> str:
     return "" if found else f"Something else than Keel answers at {address}."
 
 
+def _tailscale() -> str:
+    """The program on this computer, wherever it was installed from."""
+    app = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+    return shutil.which("tailscale") or (str(app) if app.exists() else "")
+
+
+def _ask(*line: str) -> dict[str, Any]:
+    try:
+        done = subprocess.run(line, capture_output=True, text=True, timeout=4)
+        found = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def way(port: int) -> dict[str, Any]:
+    """How far the private way to this computer is: `step` is what comes next, `address` where it is ready."""
+    system = {"Darwin": "mac", "Linux": "linux"}.get(platform.system(), "")
+    here = {"step": "install", "system": system, "brew": bool(shutil.which("brew")), "address": ""}
+    if not (program := _tailscale()):
+        return here
+    now = _ask(program, "status", "--json")
+    if not now:
+        return {**here, "step": "start"}
+    if now.get("BackendState") != "Running":
+        return {**here, "step": "sign-in"}
+    served = _ask(program, "serve", "status", "--json")
+    for host, site in (served.get("Web") or {}).items():
+        handler = ((site or {}).get("Handlers") or {}).get("/") or {}
+        if re.fullmatch(rf"https?://(127\.0\.0\.1|localhost):{port}/?", str(handler.get("Proxy"))):
+            return {**here, "step": "ready", "address": f"https://{host.removesuffix(':443')}"}
+    return {**here, "step": "serve"}
+
+
 def view(port: int) -> dict[str, Any]:
     document = _load()
     return {
@@ -238,8 +274,7 @@ def view(port: int) -> dict[str, Any]:
             {k: d.get(k, "") for k in ("id", "name", "added", "seen")} for d in document["devices"]
         ],
         "port": port,
-        "tailscale": bool(shutil.which("tailscale"))
-        or Path("/Applications/Tailscale.app").exists(),
+        "way": way(port),
     }
 
 

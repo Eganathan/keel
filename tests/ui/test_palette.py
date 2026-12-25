@@ -71,7 +71,8 @@ def test_a_job_brings_what_its_preview_needs_without_its_conversation(
 
 
 def test_home_reads_what_is_going_on_in_one_answer(live: Client, root: Path) -> None:  # noqa: F811
-    assert live.get("/api/today")[1] == {"doing": [], "check": [], "finished": [], "any": False}
+    empty = live.get("/api/today")[1]
+    assert not empty["any"] and not any(empty[part] for part in ("doing", "check", "finished"))
     for name, moves in {
         "idle": [],
         "busy": ["in-progress"],
@@ -89,6 +90,8 @@ def test_home_reads_what_is_going_on_in_one_answer(live: Client, root: Path) -> 
     ids = {part: [row["id"] for row in seen[part]] for part in ("doing", "check", "finished")}
     assert ids == {"doing": ["busy"], "check": ["look"], "finished": ["over"]} and seen["any"]
     assert not seen["doing"][0]["crew"] and seen["doing"][0]["since"]
+    assert seen["counts"] == {"open": 1, "doing": 1, "check": 1, "week": 1}
     inside = live.get("/api/today?project=app")[1]
+    assert inside["counts"] == {"open": 1, "doing": 1, "check": 1, "week": 0}
     assert inside["finished"] == [] and len(inside["check"]) == 1
     assert live.get("/api/today?project=nowhere")[0] in {400, 404}
