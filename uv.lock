@@ -387,7 +387,7 @@ wheels = [
 
 [[package]]
 name = "keelhq"
-version = "0.1.0a9"
+version = "0.1.0a10"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
