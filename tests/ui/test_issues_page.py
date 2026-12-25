@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from tests.addonkit import fake_host
 from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 from tests.ui.test_server import Client, serve
 
-from keel import issues
 from keel.cli import main
 from keel.presets import install_tracker
 from keel.store import Workspace
@@ -25,9 +24,9 @@ def live(tmp_path: Path, git_identity: None, monkeypatch: pytest.MonkeyPatch) ->
     run(app, "remote", "add", "origin", "https://github.com/example/app.git")
     assert main(["add", "projects", "app", "--title", "app", "-w", str(project / ".keel"),
                  "--description", "x", "--path", "app"]) == 0  # fmt: skip
-    found = [{"number": 3, "title": "Login loops", "body": "It loops.", "author": {"login": "stranger"},
-              "url": "https://github.com/example/app/issues/3", "labels": [], "createdAt": "2026-12-20T10:00:00Z"}]  # fmt: skip
-    monkeypatch.setattr(issues, "_gh", lambda args, seconds: (0, json.dumps(found), ""))
+    found = [{"number": 3, "title": "Login loops", "body": "It loops.", "author": "stranger",
+              "url": "https://github.com/example/app/issues/3", "labels": [], "created": "2026-12-20T10:00:00Z"}]  # fmt: skip
+    fake_host(monkeypatch, {"answer": found})
     yield from serve(project / ".keel", project)
 
 

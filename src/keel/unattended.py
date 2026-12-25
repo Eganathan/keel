@@ -515,7 +515,7 @@ def tap(config: notify.Config, home: Path, api: notify.Api, query: dict[str, Any
             timeout=notify.API_TIMEOUT,
         )
     if current and parts[2] == "off":
-        end(home, "you turned it off from Telegram")
+        end(home, "you turned it off from your phone")
     elif current:
         from keel import crew_phone
 

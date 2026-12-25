@@ -27,7 +27,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel import __version__, issues, logbook, private, pulls, quicklinks, secret_status, ship
+from keel import (
+    __version__,
+    addons,
+    issues,
+    logbook,
+    private,
+    pulls,
+    quicklinks,
+    secret_status,
+    ship,
+)
 from keel.agents import plan_agent_files, write_plans
 from keel.briefing import project_counts
 from keel.connector_checks import (
@@ -68,10 +78,12 @@ from keel.store import Workspace
 from keel.tools import Audit, Toolbox, ToolError
 from keel.ui import (
     actions_api,
+    addons_api,
     chat_api,
     crew_api,
     extensions_api,
     home_api,
+    improve_api,
     issues_api,
     modes_api,
     pulls_api,
@@ -157,6 +169,7 @@ def api_state(state: State, _q: dict[str, list[str]], _b: Any) -> dict[str, Any]
         info["workflows"] = context["workflows"]
         info["issues"] = issues.count(issues.cached(ws))  # what was last read: no network here
         info["pulls"] = issues.count(pulls.cached(ws))
+        info["code"] = bool(addons.providing("code"))  # without one the two pages are not offered
     return info
 
 
@@ -915,6 +928,11 @@ POST_ROUTES.update(crew_api.POST)
 GET_ROUTES.update(issues_api.GET)
 POST_ROUTES.update(issues_api.POST)
 GET_ROUTES.update(pulls_api.GET)
+GET_ROUTES.update(addons_api.GET)
+GET_ROUTES.update(improve_api.GET)
+POST_ROUTES.update(improve_api.POST)
+UNLOCKED = actions_api.UNLOCKED | issues_api.UNLOCKED | pulls_api.UNLOCKED | addons_api.UNLOCKED
+POST_ROUTES.update(addons_api.POST)
 POST_ROUTES.update(pulls_api.POST)
 GET_ROUTES.update(chat_api.GET)
 POST_ROUTES.update(chat_api.POST)
@@ -1146,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._text(400, "the body must be a JSON object")
             return
-        unlocked = actions_api.UNLOCKED | issues_api.UNLOCKED | pulls_api.UNLOCKED
+        unlocked = UNLOCKED
         held = contextlib.nullcontext() if url.path in unlocked else _LOCK
         with held:
             self._run(lambda: handler(self.state, {}, body))

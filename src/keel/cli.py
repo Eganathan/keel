@@ -18,12 +18,16 @@ from typing import Any
 from keel import (
     __version__,
     actions_cli,
+    addons_cli,
     compact,
     crew_cli,
     docs_cli,
+    evals,
     extensions_cli,
     feedback,
     guard_cli,
+    hooks_cli,
+    improve,
     log_cli,
     modes_cli,
     permissions_cli,
@@ -84,7 +88,7 @@ from keel.setup import setup_status
 from keel.store import Workspace, find_workspace
 from keel.tools import Audit, Toolbox
 from keel.upgrade import FORMAT_VERSION, undo_upgrade, upgrade, workspace_format
-from keel.whatsnew import news_since
+from keel.whatsnew import begin, news_since
 from keel.wiring import HOOK_COMMAND, STOP_COMMAND
 from keel.work import ensure_work_fields, live_holder
 
@@ -790,16 +794,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     modes_cli.register(commands, [common, readable])
     actions_cli.register(commands, [common, readable])
+    hooks_cli.register(commands, [common, readable])
+    addons_cli.register(commands)
     extensions_cli.register(commands, [common, readable])
     docs_cli.register(commands, [common, readable])
     permissions_cli.register(commands, [common, readable])
     private_cli.register(commands, [common])
     guard_cli.register(commands, [common])
     crew_cli.register(commands, [common])
+    evals.register(commands, [common, readable])
     compact.register(commands, [common])
     shot.register(commands, [common])
     profiles_cli.register(commands)
     usage.register(commands, [common])
+    improve.register(commands, [common])
     registry_cli.register(commands, [common, readable])
     log_cli.register(commands, [common, readable])
 
@@ -1017,6 +1025,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     folder = path.resolve().parent if path.name == ".keel" else path.resolve()
     name = args.name or folder.name
     workspace = Workspace.init(path, name)
+    begin(workspace)
     if args.preset == "tracker":
         install_tracker(workspace, definition_of_done=args.dod, require_verification=args.verify)
     elif args.preset == "command-center":
@@ -1913,7 +1922,7 @@ def _cmd_issues(args: argparse.Namespace) -> int:
     ws = _resolve_workspace(args.workspace)
     data = issues.refresh(ws) if args.refresh else issues.current(ws)
     if not data["repos"]:
-        print("No tracked project has a GitHub repository.")
+        print("Nothing to read: turn on the add-on of your git host first (keel addons).")
         return 0
     for repo in data["repos"]:
         print(f"{repo['repo']}: {len(repo['items'])} open")
@@ -2211,6 +2220,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "upgrade": _cmd_upgrade,
     "modes": _cmd_modes,
     "actions": _cmd_actions,
+    "addons": addons_cli.run,
+    "hooks": lambda args: hooks_cli.run(args, lambda: _workspace_folder(args.workspace)),
     "extensions": lambda args: extensions_cli.run(args),
     "hook": lambda args: extensions_cli.run_hook(args),
     "registry": lambda args: registry_cli.run(args),
@@ -2219,10 +2230,12 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "private": lambda args: private_cli.run_private(
         args, lambda: _resolve_workspace(args.workspace)
     ),
+    "improve": lambda args: improve.run(args, lambda: _resolve_workspace(args.workspace)),
     "usage": lambda args: usage.run(
         args, lambda: _resolve_workspace(args.workspace), datetime.date.today().isoformat()
     ),
     "crew": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
+    "eval": lambda args: evals.run(args, lambda: _workspace_folder(args.workspace)),
     "compact": lambda args: compact.run(args, lambda: _resolve_workspace(args.workspace)),
     "ask": lambda args: crew_cli.run(args, lambda: _resolve_workspace(args.workspace)),
     "shot": shot.run,

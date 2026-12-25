@@ -32,7 +32,7 @@ def test_list_review_and_merge(live: Client, world: dict[str, Any]) -> None:  # 
     assert status == 200 and crew.load_state(world["ws"].root)[made["id"]]["flow"] == "review"
     merge = {**what, "head": pr["sha"], "method": "squash"}
     assert live.post("/api/pulls/merge", merge, api_header=False)[0] == 403
-    assert not [a for a in world["fake"]["asked"] if a[:2] == ["pr", "merge"]]
+    assert not [a for a in world["fake"]["asked"] if a[0] == "pulls.merge"]
     assert live.post("/api/pulls/merge", {**merge, "head": "b" * 40})[0] == 409
     assert live.post("/api/pulls/merge", merge)[0] == 200
     audit = (world["ws"].root / "local" / "audit.jsonl").read_text(encoding="utf-8")

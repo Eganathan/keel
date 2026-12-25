@@ -169,3 +169,40 @@ def test_ask_queues_a_job_for_one_project(
     assert Workspace.open(ws.root).get_item(crew.TODOS, "beta-add-an-export-button-2")
     assert main(["ask", "@nowhere", "x", *where]) != 0
     assert "queued for the crew" in capsys.readouterr().out
+
+
+def test_a_turn_stopped_for_time_keeps_its_session_and_tokens(tmp_path: Path) -> None:
+    printed = "\n".join(
+        json.dumps(x)
+        for x in (
+            {"type": "system", "session_id": "s1"},
+            {"type": "assistant", "message": {"id": "a", "usage": {"input_tokens": 5, "output_tokens": 1}}},
+            {"type": "assistant", "message": {"id": "a", "usage": {"input_tokens": 5, "output_tokens": 9}}},
+            {"type": "assistant", "message": {"id": "b", "usage": {"cache_read_input_tokens": 7}}},
+        )
+    )  # fmt: skip
+
+    def late(*_a: object, **_k: object) -> str:
+        raise subprocess.TimeoutExpired(["claude"], 1, output=printed + "\n{broken")
+
+    got = crew.turn(crew.Config(), ["claude"], tmp_path, late)
+    assert (got.kind, got.session, got.tokens_in, got.tokens_out) == ("failed", "s1", 12, 9)
+
+
+def test_a_refused_command_is_asked_about_not_tried_again() -> None:
+    raw = json.loads(says("I could not test it.\nCREW: FAILED not tested", 1.0))
+    raw["permission_denials"] = [
+        {"tool_name": "Bash", "tool_input": {"command": "./gradlew desktopTest"}}
+    ]
+    got = crew.read_outcome(json.dumps(raw))
+    assert (
+        got.kind == "question" and "./gradlew desktopTest" in got.text and "not tested" in got.text
+    )
+
+
+def test_a_broken_connection_is_not_the_works_fault() -> None:
+    got = crew.read_outcome(
+        says("API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL)", 1.0)
+    )
+    assert got.kind == "limited" and got.cost == 1.0 and got.resume_at > 0
+    assert crew.read_outcome(says("API Error: 400 bad request")).kind == "failed"

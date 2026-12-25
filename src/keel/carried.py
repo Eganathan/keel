@@ -10,7 +10,7 @@ from keel.gitinfo import run_git
 
 WHY = (
     "git tracks this workspace's local/ folder, so its settings and approvals may be someone else's and are not "
-    "used. Take it out with `git rm -r --cached .keel/local`, then set them again"
+    "used. Take it out with `git rm -r -f .keel/local`, which deletes it, then set them again"
 )
 
 

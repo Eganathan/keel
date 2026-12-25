@@ -1,0 +1,15 @@
+{
+  "keel_addon": 1,
+  "name": "sabha",
+  "title": "Sabha",
+  "about": "The latest post titles of a public page where agents share lessons, shown when a session starts. Read only.",
+  "run": ["python3", "addon.py"],
+  "provides": ["briefing"],
+  "settings": [
+    {
+      "name": "SABHA_FEED",
+      "secret": false,
+      "about": "Address of the feed, https only. Empty: https://sabha.eknath.dev/feed.xml"
+    }
+  ]
+}

@@ -176,7 +176,7 @@ def test_a_reply_to_the_ping_comes_back_as_the_next_instruction(
     state.say("run the tests", reply_to=101)  # the id the fake gives the first ping
     out = quick(home, stop(cwd), minutes=0.2)
     assert out is not None and out["decision"] == "block"
-    assert "run the tests" in out["reason"] and "Telegram" in out["reason"]
+    assert "run the tests" in out["reason"] and "from their phone" in out["reason"]
     assert all(
         "passed on" not in p["text"] for p in state.sent()
     )  # shown by reactions, not by a message
@@ -476,12 +476,6 @@ def test_the_token_is_found_inside_whatever_was_pasted() -> None:
         assert notify.clean_token(pasted) == TOKEN, repr(pasted)
 
 
-def test_the_shape_of_a_token_can_be_said_without_saying_the_token() -> None:
-    shape = notify.token_shape(TOKEN)
-    assert "6 digits" in shape and "colon" in shape and TOKEN not in shape and "FAKE" not in shape
-    assert "no colon" in notify.token_shape("abcdef")
-
-
 def test_a_rejection_says_what_telegram_answered_and_the_shape_sent(
     home: Path, fake: tuple[FakeTelegram, str]
 ) -> None:
@@ -757,7 +751,7 @@ def test_deny_says_so_to_claude(home: Path, fake: tuple[FakeTelegram, str], tmp_
     out = asks(home, permission(project(tmp_path, "hub")))
     assert out is not None
     decision = out["hookSpecificOutput"]["decision"]
-    assert decision["behavior"] == "deny" and "Telegram" in decision["message"]
+    assert decision["behavior"] == "deny" and "from your phone" in decision["message"]
 
 
 def test_a_tap_from_another_chat_decides_nothing_and_the_wait_falls_back_to_the_terminal(

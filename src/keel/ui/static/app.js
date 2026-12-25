@@ -101,8 +101,8 @@ function wireQuickLinks() {
 // pages that share one entry in the sidebar, shown there as tabs
 const SECTION_TABS = {
   library: [["library", "Skills, specs and resources"], ["modes", "Modes"], ["tool-lists", "Tool lists"]],
-  settings: [["connectors", "Connections"], ["extensions", "Telegram"], ["reports", "Reports"], ["secrets", "Secrets"],
-    ["controls", "Controls"], ["links", "Quick links"], ["setup", "Setup"], ["import", "Import"]],
+  settings: [["addons", "Add-ons"], ["connectors", "Connections"], ["extensions", "Telegram"], ["reports", "Reports"], ["secrets", "Secrets"],
+    ["controls", "Controls"], ["hooks", "Hooks"], ["links", "Quick links"], ["setup", "Setup"], ["import", "Import"]],
 };
 const sectionOf = (key) => Object.keys(SECTION_TABS).find((id) => SECTION_TABS[id].some(([page]) => page === key)) || key;
 const sectionTabs = (current) => `<div class="tabs" role="navigation" aria-label="Pages in this section">${SECTION_TABS[sectionOf(current)]
@@ -160,9 +160,10 @@ function renderNav(key) {
     link(scope ? L("home") : "#/home", scope ? "Overview" : "Home", "", key === "home") +
     link("#/chat", "Chat", "", key === "chat") +
     link(L("crew"), "Crew", '<span class="count" id="crew-count" hidden></span>', key === "crew") +
-    link("#/issues", "Issues", count(info.issues || undefined), key === "issues") +
-    link("#/pulls", "Pull requests", count(info.pulls || undefined), key === "pulls") +
+    (info.code || info.issues ? link("#/issues", "Issues", count(info.issues || undefined), key === "issues") : "") +
+    (info.code || info.pulls ? link("#/pulls", "Pull requests", count(info.pulls || undefined), key === "pulls") : "") +
     link("#/library", "Library", "", key === "library") +
+    link("#/numbers", "Numbers", "", key === "numbers") +
     quickLinksNav(key) +
     `<h4>${hasProjects ? '<a class="head" href="#/c/projects" title="Every project and its details">Projects</a>' : "Projects"}<button type="button" class="mini" id="add-project" title="Track a folder as a project" aria-label="Track a folder as a project">+</button></h4>` +
     (scope ? link("#/home", "All projects", "", false) : "") +
@@ -1643,11 +1644,14 @@ async function route() {
     else if (parts[0] === "links") await pageQuickLinks();
     else if (parts[0] === "reports") await pageReports();
     else if (parts[0] === "controls" || parts[0] === "actions") await pageControls();
+    else if (parts[0] === "hooks") await pageHooks();
     else if (parts[0] === "extensions") await pageExtensions();
     else if (parts[0] === "tool-lists") await pageToolLists();
     else if (parts[0] === "modes") await pageModes(parts[1], parts[2] === "draft");
     else if (parts[0] === "issues") await pageIssues();
     else if (parts[0] === "pulls") await pagePulls();
+    else if (parts[0] === "addons") await pageAddons();
+    else if (parts[0] === "numbers") await pageNumbers();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
     else if (parts[0] === "help") await pageHelp(parts[1]);

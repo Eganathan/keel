@@ -36,9 +36,9 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from keel import logbook, notify_format
 from keel.connector_checks import _telegram_problem
@@ -59,6 +59,7 @@ except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 CONFIG = "telegram.json"
+NO_TELEGRAM = "env:NO_TELEGRAM"  # an add-on carries the messages and no bot was ever linked
 STATE = "telegram"
 LOG = "telegram.log"
 HOOK_MARK = "hook claude"
@@ -126,6 +127,7 @@ class Config:
     group_id: str = (
         ""  # a group with Topics turned on: one topic per project instead of one shared chat
     )
+    chat_addon: str = ""  # an add-on that carries the messages instead of Telegram
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> None:
@@ -343,15 +345,34 @@ def clean_token(value: str) -> str:
     return token
 
 
-def token_shape(token: str) -> str:
-    """What a token looks like, never the token: its length, and the digits, colon and characters it is made of."""
-    head, colon, tail = token.partition(":")
-    if not colon:
-        return f"{len(token)} characters with no colon (a bot token has one)"
-    return f"{len(token)} characters: {len(head)} digits, a colon, {len(tail)} more"
+def use_chat(home: Path, name: str) -> Config:
+    """Let an add-on carry the messages, or Telegram again (""). What was read so far belongs to the other one."""
+    from keel import addons
+
+    if name:
+        addon = addons.get(name)
+        if "chat" not in addon.provides or addons.status(addon) != "on":
+            raise ValidationError(f"{name} is not a chat add-on in use")
+        # with no Telegram link the owner is known by this name, which only the add-on's `mine` can claim
+        config = load_config(home) or Config(token_ref=NO_TELEGRAM, chat_id="owner")
+    else:
+        found = load_config(home)
+        if found is None:
+            raise ValidationError("nothing is linked")
+        config = found
+    config = replace(config, chat_addon=name)
+    for name_of in ("offset.json", "done.json", "pinned.json"):
+        _state(home, name_of).unlink(missing_ok=True)
+    save_config(home, config)
+    return config
 
 
 def open_api(config: Config, home: Path | None = None) -> Api:
+    if config.chat_addon:
+        from keel import addons
+
+        # it answers the same few calls
+        return cast(Api, addons.ChatApi(addons.get(config.chat_addon), config.chat_id))
     if FILE_REF.match(config.token_ref):
         path = (home or user_dir()) / config.token_ref.split(":", 1)[1]
         try:
@@ -567,7 +588,7 @@ def _topic_for(config: Config, home: Path, api: Api, key: str) -> int | None:
 
 def destination(config: Config, home: Path, api: Api, key: str | None) -> dict[str, Any]:
     """Where this project's messages go: its topic when a group is linked (made the first time), else the chat."""
-    if config.group_id and key:
+    if config.group_id and key and not config.chat_addon:
         thread = _topic_for(config, home, api, key)
         if thread is not None:
             return {"chat_id": config.group_id, "message_thread_id": thread}
@@ -1437,6 +1458,10 @@ def send_rich(
 ) -> list[int]:
     """Send a reply of Claude's as formatted Telegram text (bold header, then its Markdown turned into the tags
     Telegram understands). If Telegram refuses the formatting, send the same words as plain text instead."""
+    if config.chat_addon:  # it takes plain words
+        return send(
+            config, home, key, f"{header}\n\n{notify_format.to_plain(markdown)}", api, cwd=cwd
+        )
     ids: list[int] = []
     try:
         for index, part in enumerate(notify_format.to_html(markdown) or [""]):
@@ -1464,7 +1489,7 @@ def _block(texts: list[str], key: str) -> dict[str, Any]:
     return {
         "systemMessage": f"📲 Telegram reply for {key}: {shown[:120]}{'…' if len(shown) > 120 else ''}",
         "decision": "block",
-        "reason": f"The user replied from Telegram (project {key}). Treat this as their next instruction:\n\n{said}",
+        "reason": f"The user replied from their phone (project {key}). Treat this as their next instruction:\n\n{said}",
     }
 
 
@@ -1678,7 +1703,7 @@ def handle_permission(
                 answer: dict[str, Any] = (
                     {"behavior": "allow"}
                     if allowed
-                    else {"behavior": "deny", "message": "Denied from Telegram"}
+                    else {"behavior": "deny", "message": "Denied from your phone"}
                 )
                 return {
                     "hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": answer}
@@ -1844,7 +1869,7 @@ def deliver_midturn(payload: dict[str, Any], home: Path) -> dict[str, Any] | Non
     key = slug(project_of(cwd))
     if "stop" in take_control(home, key):
         note(home, "info", "stopped from the phone", project=key)
-        return {"continue": False, "stopReason": "Stopped from Telegram (/stop)"}
+        return {"continue": False, "stopReason": "Stopped from your phone (/stop)"}
     items = take_inbox_items(home, key)
     if not items:
         return None
@@ -1857,7 +1882,7 @@ def deliver_midturn(payload: dict[str, Any], home: Path) -> dict[str, Any] | Non
         "hookSpecificOutput": {
             "hookEventName": "PostToolUse",
             "additionalContext": (
-                f"The user sent this from Telegram while you were working (project {key}). Treat it as their "
+                f"The user sent this from their phone while you were working (project {key}). Treat it as their "
                 f"message to you now, and answer it in your next reply:\n\n{said}"
             ),
         }

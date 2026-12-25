@@ -650,42 +650,6 @@ def api_shot(state: Any, q: Query, _b: Any) -> dict[str, Any]:
     return {"src": f"data:image/png;base64,{base64.b64encode(data).decode()}"}
 
 
-def _skill_urls(ws: Workspace, role: str) -> list[str]:
-    if role not in roles.ROLES:
-        raise ValidationError(f"there is no role called {role}")
-    return list(crew.load_config(ws.root).skills.get(role, []))
-
-
-def api_skill(state: Any, _q: Query, body: Any) -> dict[str, Any]:
-    """Give a role a skill, take one away, look for a newer one, or accept what was shown."""
-    ws = state.workspace()
-    act, role = _text(body, "act"), _text(body, "id")
-    urls = _skill_urls(ws, role)
-    every = dict(crew.load_config(ws.root).skills)
-    result: dict[str, Any] = {"ok": True}
-    if act == "add":
-        url = _text(body, "url")
-        skills.keep(ws.root, url)
-        every[role] = [*[u for u in urls if u != url], url]
-        crew.save_setting(ws.root, "skills", every)
-    elif act == "remove":
-        every[role] = [u for u in urls if u != _text(body, "url")]
-        crew.save_setting(ws.root, "skills", every)
-    elif act == "check":
-        result["changes"] = [
-            {"name": skills.name_for(ws.root, url), "diff": diff}
-            for url in urls
-            if (diff := skills.check(ws.root, url))
-        ]
-    elif act == "accept":
-        if not skills.accept(ws.root, _text(body, "name")):
-            raise ConflictError("there is nothing waiting to be accepted")
-    else:
-        raise ValidationError("act is add, remove, check or accept")
-    _audit(ws, f"crew_skill_{act}", role)
-    return result
-
-
 def _platforms(ws: Workspace) -> list[dict[str, Any]]:
     cfg = crew.load_config(ws.root)
     found = []
@@ -974,7 +938,6 @@ POST = {
     "/api/crew/run": api_run,
     "/api/crew/stop": api_stop,
     "/api/crew/role": api_role,
-    "/api/crew/skill": api_skill,
     "/api/crew/platform": api_platform,
     "/api/crew/catalogue": api_catalogue,
     "/api/crew/standard": api_standard,

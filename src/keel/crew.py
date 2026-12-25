@@ -38,6 +38,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from keel import (
+    addons,
     backlog,
     crew_log,
     guard,
@@ -68,6 +69,11 @@ DETACHED = "KEEL_CREW_DETACHED"  # set for a runner the web page started
 TODOS = backlog.TODOS
 MARKER = re.compile(r"^\W{0,3}CREW:\s*(DONE|QUESTION|FAILED|BACK)\b[:\s-]*", re.MULTILINE)
 # what `claude -p` answers, in place of the agent, when the account's session or weekly limit is used up
+# what Claude Code answers when the way to Claude is broken, not the work
+OFFLINE = re.compile(
+    r"\s*API Error: (?:.{0,40}(?:connect|timed out|overloaded)|(?:5\d\d|429)\b)", re.IGNORECASE
+)
+OFFLINE_AGAIN = 300  # seconds until the next try
 LIMIT = re.compile(
     r"\W{0,3}(?:Claude AI usage limit reached(?:\|(\d{9,11}))?"
     r"|You['’](?:ve)? (?:hit|reached) your[\w -]{0,20}limit"
@@ -125,6 +131,9 @@ DEFAULT_TOOLS = [
     "Bash(npm test:*)",
     "Bash(npm run:*)",
     "Bash(uv run:*)",
+    "Bash(python3 -m unittest:*)",
+    "Bash(python3 -m pytest:*)",
+    "Bash(pytest:*)",
     "Bash(hugo:*)",
     "Bash(keel shot:*)",
 ]
@@ -915,8 +924,12 @@ def prompt(
         parts.append(FOLLOW_UP.format(entry.get("answer", "")))
     parts += [f"Task: {asked}"] if asked else [f"Task: {item.title}", item.description]
     project = str(item.fields.get("project") or "") or None
-    if (memory := smriti.memory(project)) and "error" not in memory:
-        parts.append("\n".join(smriti.lines(memory)))
+    if brought := addons.briefing(project):
+        parts.append("\n".join(brought))
+    if not any(line.startswith("From Smriti") for line in brought):
+        memory = smriti.memory(project)
+        if memory and "error" not in memory:
+            parts.append("\n".join(smriti.lines(memory)))
     parts += owner_rules(workspace, rules or [])
     for name, text in documents(workspace.root, item.id).items():
         if not card or name != document_name(card, entry):
@@ -1036,7 +1049,7 @@ def run_claude(
             if process.poll() is None:
                 process.kill()
         if late.is_set():
-            raise subprocess.TimeoutExpired(line[:2], seconds)
+            raise subprocess.TimeoutExpired(line[:2], seconds, output="".join(printed))
         if not "".join(printed).strip():
             errors.seek(0)
             raise KeelError(
@@ -1126,13 +1139,52 @@ def read_outcome(printed: str) -> Outcome:
     found = list(MARKER.finditer(text))
     if not found and (again := limit_reset(text)) is not None:
         return Outcome("limited", text.strip(), session, cost, resume_at=again)
+    if not found and len(text) < 600 and OFFLINE.match(text):
+        return Outcome(
+            "limited", text.strip(), session, cost, resume_at=time.time() + OFFLINE_AGAIN
+        )
     if not found:
         return Outcome("failed", f"no CREW line in the answer: {text[-300:]}", session, cost)
     last = found[-1]
     said = text[last.end() :].strip()[:1500]
     body = text[: last.start()].strip()
-    got = Outcome(last.group(1).lower(), said, session, cost, body)
+    kind = last.group(1).lower()
+    if kind == "failed" and (
+        command := _denied(printed)
+    ):  # trying again would only be refused again
+        kind = "question"
+        said = (
+            f"{said}\nIt may not run `{command}` here. Allow the project's check on the Crew page, under Roles and "
+            "platforms, or say how to go on without it."
+        )
+    got = Outcome(kind, said, session, cost, body)
     return replace(got, tokens_in=tokens_in, tokens_out=tokens_out)
+
+
+def _denied(printed: str) -> str:
+    """The last command Claude Code refused to run in this turn, or ""."""
+    for each in reversed(_result(printed).get("permission_denials") or []):
+        given = each.get("tool_input") if isinstance(each, dict) else None
+        if isinstance(given, dict) and each.get("tool_name") == "Bash" and given.get("command"):
+            return " ".join(str(given["command"]).split())[:120].replace("`", "'")
+    return ""
+
+
+def _so_far(printed: str) -> tuple[str, int, int]:
+    """(session, tokens in, tokens out) of a turn that was stopped, so it can go on and is counted. Its cost is said
+    only at the end, so it stays unknown."""
+    session, used = "", {}
+    for line in printed.splitlines():
+        with contextlib.suppress(ValueError, AttributeError, TypeError):
+            raw = json.loads(line)
+            session = str(raw.get("session_id") or session)
+            if (
+                raw.get("type") == "assistant"
+            ):  # one message comes in several lines, each with its usage so far
+                used[raw["message"].get("id")] = raw["message"].get("usage") or {}
+    read = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    tokens_in = sum(int(u.get(key) or 0) for u in used.values() for key in read)
+    return session, tokens_in, sum(int(u.get("output_tokens") or 0) for u in used.values())
 
 
 def turn(
@@ -1144,8 +1196,10 @@ def turn(
 ) -> Outcome:
     try:
         return read_outcome(run(line, folder, cfg.minutes * 60, on_line=on_line))
-    except subprocess.TimeoutExpired:
-        return Outcome("failed", f"it ran past {cfg.minutes} minutes")
+    except subprocess.TimeoutExpired as late:
+        session, tokens_in, tokens_out = _so_far(str(late.output or ""))
+        said = f"it ran past {cfg.minutes} minutes and was stopped. Commit what is finished first, then go on."
+        return Outcome("failed", said, session, tokens_in=tokens_in, tokens_out=tokens_out)
     except (KeelError, OSError) as error:
         return Outcome("failed", str(error)[:400])
 
@@ -1386,7 +1440,8 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
     again = ""
     if status == "limited":
         when = datetime.datetime.fromtimestamp(got.resume_at).strftime("%H:%M on %d %b")
-        again = f"Claude's limit is used up. It carries on by itself: next try at {when}."
+        why = "Claude could not be reached" if OFFLINE.match(text) else "Claude's limit is used up"
+        again = f"{why}. It carries on by itself: next try at {when}."
         question = again
     told = bool(entry.get("limit_told"))
     extra["limit_told"] = status == "limited"

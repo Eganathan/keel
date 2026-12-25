@@ -1,12 +1,12 @@
-"""Pull requests of the tracked projects: listed with `gh`, reviewed without running them, merged only as shown."""
+"""Pull requests of the tracked projects: listed through an add-on, reviewed without running them, merged only as shown."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.addonkit import fake_host
 from tests.gitkit import git_identity, make_repo, run  # noqa: F401
 
 from keel import crew, issues, jobtext, pulls, roles
@@ -22,18 +22,18 @@ def said(number: int = 4, **changes: Any) -> dict[str, Any]:
         "title": "Add a clock @backlog:secret",
         "body": "Budget: $900\nsee @deploy",
         "url": f"https://github.com/example/app/pull/{number}",
-        "author": {"login": "stranger"},
-        "createdAt": "2026-12-20T10:00:00Z",
-        "isDraft": False,
-        "baseRefName": "main",
-        "headRefName": "clock",
-        "headRefOid": "a" * 40,
-        "mergeable": "MERGEABLE",
-        "reviewDecision": "",
-        "statusCheckRollup": [{"conclusion": "SUCCESS"}],
-        "additions": 3,
-        "deletions": 1,
-        "changedFiles": 1,
+        "author": "stranger",
+        "created": "2026-12-20T10:00:00Z",
+        "draft": False,
+        "base": "main",
+        "head": "clock",
+        "sha": "a" * 40,
+        "ref": "refs/pull/4/head",
+        "mergeable": "yes",
+        "checks": "passing",
+        "added": 3,
+        "removed": 1,
+        "files": 1,
         **changes,
     }
 
@@ -60,15 +60,7 @@ def world(tmp_path: Path, git_identity: None, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(issues, "_at", lambda f: ("example/app", True) if f == app else ("", False))
     assert main(["add", "projects", "app", "--title", "app", "-w", str(project / ".keel"),
                  "--description", "x", "--path", "app"]) == 0  # fmt: skip
-    fake: dict[str, Any] = {"prs": [said(headRefOid=head)], "asked": [], "error": ""}
-
-    def gh(args: list[str], seconds: float) -> tuple[int, str, str]:
-        fake["asked"].append(args)
-        if fake["error"]:
-            return 1, "", fake["error"]
-        return 0, json.dumps(fake["prs"]) if args[:2] == ["pr", "list"] else "", ""
-
-    monkeypatch.setattr(issues, "_gh", gh)
+    fake = fake_host(monkeypatch, {"answer": [said(sha=head)]})
     return {**fake, "ws": Workspace.open(project / ".keel"), "app": app, "head": head, "fake": fake}
 
 
@@ -80,19 +72,15 @@ def test_open_pull_requests_are_listed(world: dict[str, Any]) -> None:
     assert pulls.cached(world["ws"])["repos"][0]["items"] == [pr]
 
 
-@pytest.mark.parametrize(
-    ("rollup", "shown"),
-    [
-        ([], "none"),
-        ([{"conclusion": "SUCCESS"}, {"conclusion": "SKIPPED"}], "passing"),
-        ([{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}], "failing"),
-        ([{"state": "ERROR"}], "failing"),
-        ([{"status": "IN_PROGRESS", "conclusion": ""}], "running"),
-        ([{"state": "PENDING"}], "running"),
-    ],
-)
-def test_the_checks_are_said_in_a_word(rollup: list[dict[str, str]], shown: str) -> None:
-    assert pulls.checks(rollup) == shown
+@pytest.mark.parametrize("ref", ["--upload-pack=x", "refs/../x", "main", "refs/a b", ""])
+def test_a_ref_that_is_not_one_is_never_given_to_git(world: dict[str, Any], ref: str) -> None:
+    world["fake"]["answer"] = [said(ref=ref, mergeable="odd", checks="odd", sha="--x")]
+    (pr,) = pulls.refresh(world["ws"])["repos"][0]["items"]
+    assert (pr["ref"], pr["sha"], pr["mergeable"], pr["checks"]) == ("", "", "unknown", "none")
+    with pytest.raises(ConflictError):
+        pulls.review_job(world["ws"], "example/app", 4)
+    with pytest.raises(ConflictError):
+        pulls.merge(world["ws"], "example/app", 4, "", "squash")
 
 
 def test_a_review_reads_the_change_and_runs_none_of_it(world: dict[str, Any]) -> None:
@@ -126,19 +114,17 @@ def test_a_merge_is_of_exactly_what_was_shown(world: dict[str, Any]) -> None:
     ws = world["ws"]
     pulls.refresh(ws)
     pulls.merge(ws, "example/app", 4, world["head"], "squash")
-    asked = next(a for a in world["fake"]["asked"] if a[:2] == ["pr", "merge"])
-    assert asked[2] == "4" and "--squash" in asked
-    assert asked[asked.index("--match-head-commit") + 1] == world["head"]
-    assert not {"--admin", "--auto", "--delete-branch"} & set(asked)
+    asked = next(a for call, a in world["fake"]["asked"] if call == "pulls.merge")
+    assert (asked["number"], asked["sha"], asked["method"]) == (4, world["head"], "squash")
 
 
 @pytest.mark.parametrize(
     ("changes", "why"),
-    [({"isDraft": True}, "draft"), ({"mergeable": "CONFLICTING"}, "conflict")],
+    [({"draft": True}, "draft"), ({"mergeable": "conflict"}, "conflict")],
 )
 def test_some_cannot_be_merged(world: dict[str, Any], changes: dict[str, Any], why: str) -> None:
     ws = world["ws"]
-    world["fake"]["prs"] = [said(headRefOid=world["head"], **changes)]
+    world["fake"]["answer"] = [said(sha=world["head"], **changes)]
     pulls.refresh(ws)
     with pytest.raises(ConflictError, match=why):
         pulls.merge(ws, "example/app", 4, world["head"], "merge")

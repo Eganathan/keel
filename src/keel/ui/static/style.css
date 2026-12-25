@@ -495,3 +495,23 @@ dialog.sheet { width: min(820px, 94vw); max-width: none; max-height: 90vh; overf
 }
 #menu { display: none; }
 @media (max-width: 860px) { #menu { display: inline-flex; } }
+
+/* add-ons */
+.addon-setting { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding: 8px 0; }
+.addon-setting .muted { display: block; font-size: 13px; margin-top: 2px; }
+div.library-open { cursor: default; }
+/* hooks: the rows wrap, so a phone shows them whole */
+.hook-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 10px 0; }
+.hook-row:first-child { border-top: 0; }
+.hook-what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.hook-what > .muted, .hook-when { display: block; font-size: 13px; }
+.hook-acts { display: flex; gap: 10px; align-items: center; margin-left: auto; }
+.hook-switch { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+
+/* numbers */
+.look-card p { margin: 4px 0 0; }
+.suggestion { border-top: 1px solid var(--line); padding: 12px 0; }
+.suggestion:first-child { border-top: 0; }
+.suggestion .row { flex-wrap: wrap; }
+.suggestion p { margin: 6px 0; overflow-wrap: anywhere; }
+select { max-width: 100%; }

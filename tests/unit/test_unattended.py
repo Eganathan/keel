@@ -199,7 +199,7 @@ def test_the_phone_can_turn_it_off_but_never_on(
     assert unattended.load(phone) is not None and "no longer live" in toasts(fake[0])[-1]
     fake[0].tap(f"mode:{token}:off", message_id=1)
     read(phone)
-    assert unattended.load(phone) is None and "from Telegram" in offs(fake[0])[0]
+    assert unattended.load(phone) is None and "from your phone" in offs(fake[0])[0]
 
 
 def permission(tmp_path: Path, sid: str) -> dict[str, Any]:

@@ -246,16 +246,17 @@ def test_skills_are_given_checked_and_accepted_from_the_page(
 ) -> None:
     published = {"text": "one\n"}
     monkeypatch.setattr(skills, "fetch", lambda url: published["text"])
-    body = {"act": "add", "id": "qa", "url": "https://example.com/skills/testing/skill.md"}
-    assert live.post("/api/crew/skill", body)[0] == 200
+
+    def keep(**body: Any) -> tuple[int, Any]:
+        return live.post("/api/crew/library", {"name": "testing", **body})
+
+    assert keep(act="add", url="https://example.com/skills/testing/skill.md")[0] == 200
+    assert keep(act="give", roles=["qa"])[0] == 200
     cards = {c["id"]: c for c in live.get("/api/crew/roles")[1]["roles"]}
     assert [s["name"] for s in cards["qa"]["skills"]] == ["testing"]
     published["text"] = "two\n"
-    changes = live.post("/api/crew/skill", {"act": "check", "id": "qa"})[1]["changes"]
-    assert changes[0]["name"] == "testing" and "+two" in changes[0]["diff"]
-    assert live.post("/api/crew/skill", {"act": "accept", "id": "qa", "name": "testing"})[0] == 200
-    assert live.post("/api/crew/skill", {**body, "act": "remove"})[0] == 200
-    assert live.post("/api/crew/skill", {**body, "id": "boss"})[0] == 400
+    assert "+two" in keep(act="check")[1]["diff"]
+    assert keep(act="accept")[0] == 200 and keep(act="accept")[0] == 409
 
 
 def test_a_jobs_screenshots_are_shown_and_nothing_else_is_read(
@@ -483,7 +484,7 @@ def test_the_owner_keeps_skills_of_their_own_and_the_composer_offers_them(
     assert act({"act": "save", "name": "pay", "text": "x", "kind": "spec"})[0] == 200
     assert {"name": "pay", "kind": "spec"} in live.get("/api/crew")[1]["skills"]
     assert act({"act": "remove", "name": "pay"})[0] == 200
-    live.post("/api/crew/skill", {"act": "add", "id": "worker", "url": kept["spec"]["url"]})
+    live.post("/api/crew/library", {"act": "give", "name": "spec", "roles": ["worker"]})
     said = act({"act": "remove", "name": "spec"})
     assert said[0] == 409 and "Worker" in said[1]["error"]  # a role still uses it
     assert act({"act": "remove", "name": "writing"})[0] == 200
@@ -495,7 +496,8 @@ def test_a_library_entry_can_be_renamed_and_its_role_keeps_it(
 ) -> None:
     url = "https://example.com/skills/design/skill.md"
     monkeypatch.setattr(skills, "fetch", lambda _url: "shop screens\n")
-    live.post("/api/crew/skill", {"act": "add", "id": "worker", "url": url})
+    live.post("/api/crew/library", {"act": "add", "url": url})
+    live.post("/api/crew/library", {"act": "give", "name": "design", "roles": ["worker"]})
     status, said = live.post(
         "/api/crew/library",
         {

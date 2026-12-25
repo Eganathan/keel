@@ -1,0 +1,16 @@
+{
+  "keel_addon": 1,
+  "name": "github",
+  "title": "GitHub",
+  "about": "Issues and pull requests of your projects: read, comment, close, review and merge.",
+  "run": ["python3", "addon.py"],
+  "provides": ["code"],
+  "hosts": ["github.com"],
+  "settings": [
+    {
+      "name": "GITHUB_TOKEN",
+      "secret": true,
+      "about": "A fine-grained token with read and write on Issues, Pull requests and Contents. Leave it out to use the sign-in of the gh command."
+    }
+  ]
+}

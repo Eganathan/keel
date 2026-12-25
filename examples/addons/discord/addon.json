@@ -1,0 +1,30 @@
+{
+  "keel_addon": 1,
+  "name": "discord",
+  "title": "Discord",
+  "about": "Keel's questions and your replies through your own bot. You answer a choice by replying with its number.",
+  "run": ["python3", "addon.py"],
+  "provides": ["chat"],
+  "settings": [
+    {
+      "name": "DISCORD_TOKEN",
+      "secret": true,
+      "about": "Your bot's token (Developer Portal, Bot page). The bot also needs Message Content Intent turned on there."
+    },
+    {
+      "name": "DISCORD_CHANNEL",
+      "secret": false,
+      "about": "The id of the channel to write to (Developer Mode on, right-click the channel, Copy Channel ID)."
+    },
+    {
+      "name": "DISCORD_USER",
+      "secret": false,
+      "about": "Your own user id, not the bot's. Only what you write counts."
+    },
+    {
+      "name": "DISCORD_API",
+      "secret": false,
+      "about": "Only for testing: another address for the Discord API. Leave it empty."
+    }
+  ]
+}

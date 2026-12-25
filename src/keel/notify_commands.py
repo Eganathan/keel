@@ -91,7 +91,7 @@ def known(cwd: str | None) -> dict[str, str]:
 def instruction(cwd: str | None, name: str, args: str) -> str | None:
     """What to tell Claude for `/name args`, or None when this project has no such command."""
     actions_here = _runnable_actions(cwd)
-    said = f"The user sent the command /{name}" + (f" {args}" if args else "") + " from Telegram."
+    said = f"The user sent the command /{name}" + (f" {args}" if args else "") + " from their phone."
     if name in actions_here:
         action = actions_here[name]
         how = (
