@@ -1472,16 +1472,14 @@ def settle(workspace: Workspace, item: Item, got: Outcome, cfg: Config, tell: Te
         status, ask = "waiting", f"It failed {failures} times. Last: {text} What should it do?"
     else:
         status = "retry"
+    # what a plan says it will run is asked for before the work starts, so one yes covers it
     plans = kind == "done" and card and card.id in {"manager", "planner"}
-    if plans and status in {
-        "approval",
-        "next",
-    }:  # known before the work starts, so one yes covers it
-        if needs := _needs(root, cfg, item, folder_of, permits.named(got.body)):
-            extra["permit"] = {"rules": needs, "said": ""}
-            shown = ", ".join(f"`{permits.plain(r)}`" for r in needs)
-            ask = f"{ask}\n\nThe work needs your permission to run {shown}.".strip()
-            status = "waiting" if status == "next" else status
+    listed = permits.named(got.body) if plans and status in {"approval", "next"} else []
+    if needs := _needs(root, cfg, item, folder_of, listed):
+        extra["permit"] = {"rules": needs, "said": ""}
+        shown = ", ".join(f"`{permits.plain(r)}`" for r in needs)
+        ask = f"{ask}\n\nThe work needs your permission to run {shown}.".strip()
+        status = "waiting" if status == "next" else status
     question = ask or (text if status == "retry" else "")
     again = ""
     if status == "limited":
