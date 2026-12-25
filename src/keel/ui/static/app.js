@@ -1664,11 +1664,6 @@ async function route() {
   if (mine === turn) main.classList.remove("loading");
 }
 
-document.getElementById("search").onsubmit = (event) => {
-  event.preventDefault();
-  const query = document.getElementById("search-box").value.trim();
-  if (query) location.hash = `#/search/${encodeURIComponent(query)}`;
-};
 // One Keel per profile: when another `keel ui` is in use, nothing else shows until the owner picks one of the two
 async function claim() {
   // a server started before this file was changed has no such address: carry on, do not stop at "not found"
