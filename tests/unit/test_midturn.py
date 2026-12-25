@@ -107,7 +107,7 @@ def test_a_message_that_arrived_mid_turn_is_handed_to_claude_after_the_next_tool
     out = json.loads(run_fast(tool_done(cwd), monkeypatch, capsys))
     context = out["hookSpecificOutput"]["additionalContext"]
     assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
-    assert "also add a test" in context and "Telegram" in context
+    assert "also add a test" in context and "phone" in context
     assert run_fast(tool_done(cwd), monkeypatch, capsys) == ""  # handed over once
     reactions = [p["reaction"][0]["emoji"] for p in fake[0].sent("setMessageReaction")]
     assert reactions == ["👀", "👌"]  # seen when it arrived, then handed to Claude
@@ -140,7 +140,7 @@ def test_stop_from_the_phone_halts_claude_at_the_next_step(
     cwd = project(tmp_path)
     notify.post_control(home, "hub", "stop")
     out = json.loads(run_fast(tool_done(cwd), monkeypatch, capsys))
-    assert out["continue"] is False and "Telegram" in out["stopReason"]
+    assert out["continue"] is False and "phone" in out["stopReason"]
     assert run_fast(tool_done(cwd), monkeypatch, capsys) == ""  # once
 
 

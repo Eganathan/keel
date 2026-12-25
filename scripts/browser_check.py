@@ -145,7 +145,7 @@ def controls_page(page, base: str, hub: Path) -> None:  # type: ignore[no-untype
     skill.mkdir(parents=True, exist_ok=True)
     (skill / "SKILL.md").write_text("---\ndescription: Releases.\n---\n", encoding="utf-8")
     page.evaluate("h => (location.hash = h)", "#/controls")
-    page.wait_for_selector("h1:has-text('Controls')")
+    page.wait_for_selector("h1:has-text('Actions')")
     page.wait_for_selector("[data-review='hello']")
     check("waiting for you" in page.inner_text("main"), "a new action waits for the person")
     for name in ("hello", "serve"):
