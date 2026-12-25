@@ -6,6 +6,8 @@ Keel keeps the todos, bugs, releases, docs and rules of all your projects in one
 
 > **Status: alpha (0.1.0a9), on [PyPI](https://pypi.org/project/keelhq/).** It works and is tested, but it is an early alpha: data formats may still change between alphas (`keel upgrade` brings a workspace forward and backs it up first), and some features are missing (see [what is not there yet](#what-is-not-there-yet)). Good for trying on a real project; not yet for depending on.
 
+New to Keel? [Start here](https://github.com/Eganathan/keel/blob/main/docs/start-here.md).
+
 ## A look at it
 
 The web page (`keel ui`) runs on your machine and shows the same data your agent works with. These screens use made-up data.
@@ -191,8 +193,8 @@ Everything, with options and examples, is in the [full guide](https://github.com
 
 ## What is not there yet
 
-- **Issues and pull requests** come from GitHub only; other git hosts are not built.
-- **Inbound messages** (replying in Telegram to drive a session), more Claude Code hooks than the Telegram ones (the event model is planned), and sprints.
+- **Issues and pull requests** come from GitHub; another git host needs an [add-on](https://github.com/Eganathan/keel/blob/main/docs/addons.md) that nobody has written yet.
+- **Inbound webhooks, and sprints.**
 - **Editing a collection's fields from the web page** (creating one works).
 - **A session-start hook for agents other than Claude Code.** Others are told to call the briefing first, which is less reliable.
 - **A hosted, multi-user version** with a full audit trail. Keel is local first.
@@ -204,6 +206,7 @@ Everything, with options and examples, is in the [full guide](https://github.com
 - [**The specification**](https://github.com/Eganathan/keel/blob/main/spec/README.md): Keel is written spec first. The JSON Schemas in [`spec/schemas/`](https://github.com/Eganathan/keel/tree/main/spec/schemas) define every document in a workspace, and the 45 tool definitions in [`spec/mcp/`](https://github.com/Eganathan/keel/tree/main/spec/mcp) are the files the MCP server registers its tools from. Contract tests check that code, examples and specs agree.
 - [Design, including parts not built yet](https://github.com/Eganathan/keel/blob/main/docs/design.md)
 - The [`site/`](https://github.com/Eganathan/keel/tree/main/site) folder builds the project's landing page, with the guide and a searchable tool catalogue.
+- [Road to 1.0](https://github.com/Eganathan/keel/blob/main/docs/road-to-1-0.md), [what Keel assumes about Claude Code](https://github.com/Eganathan/keel/blob/main/docs/claude-code-assumptions.md) and the [threat model](https://github.com/Eganathan/keel/blob/main/docs/threat-model.md)
 - [Contributing](https://github.com/Eganathan/keel/blob/main/CONTRIBUTING.md) and [security](https://github.com/Eganathan/keel/blob/main/SECURITY.md)
 - Found a problem or have an idea? `keel feedback add`, or [open an issue](https://github.com/Eganathan/keel/issues).
 

@@ -20,3 +20,38 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
       - run: bash scripts/check_secrets.sh
+
+  platforms:
+    # Only for pull requests and version tags, to spend few Actions minutes; a plain push runs `check` alone.
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      # Some tests commit in a temporary folder; do not depend on the runner having a git identity.
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.com
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.com
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      # The slowest unit files are left out to keep this short; `check` runs every test.
+      - run: >-
+          uv run pytest tests/contracts tests/unit -q -x
+          --ignore=tests/unit/test_crew.py
+          --ignore=tests/unit/test_factory.py
+          --ignore=tests/unit/test_notify.py
+          --ignore=tests/unit/test_crew_phone.py
+          --ignore=tests/unit/test_sync.py
+          --ignore=tests/unit/test_private_cli.py
+          --ignore=tests/unit/test_runs.py
+          --ignore=tests/unit/test_report.py
+          --ignore=tests/unit/test_guard.py

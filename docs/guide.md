@@ -1,12 +1,12 @@
 # Keel guide (reference)
 
-The short version is in the [README](../README.md). This is the full reference.
+First time here? Read [Start here](start-here.md). This is the full reference.
 
 One standard place for what a project tracks (todos, root-cause analyses, releases, docs, links, test accounts, and any category you define), that **people and AI agents both work in**. Agents such as Claude Code, Codex or Gemini CLI reach it through an MCP server; you reach it from the command line. Everything is small JSON files in your repository, so it is diffable, reviewable and yours.
 
 Why bother: without it, an agent starts every session knowing nothing about your backlog, your release state or where your docs are. With it, the agent asks the workspace, and the rules you set (a todo cannot be tested until it has a changelog entry) apply to the agent as much as to you.
 
-**Status: alpha (0.1.0a9), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Also: actions (saved scripts, listeners and local servers you can run without an agent, and switch off), `confirm` and hooks on Keel events. Telegram for Claude Code (notify and reply, set up once for every project) and a size-capped log (`keel log`). Not yet: other Claude Code hooks, inbound messages beyond Telegram, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
+**Status: alpha (0.1.0a9), on PyPI.** Works: the data layer, workflows, the MCP server, the command line, importers, a doctor (with probes, a core-edit check and safe repairs), agent instructions, a web UI, connectors (Telegram, Cliq, email) and PDF reports. Also: actions (saved scripts, listeners and local servers you can run without an agent, and switch off), `confirm` and hooks on Keel events. Telegram for Claude Code (notify and reply, set up once for every project) and a size-capped log (`keel log`). Not yet: inbound webhooks, session hooks for agents other than Claude Code, sprints. It is MIT licensed and published on PyPI as `keelhq`, but it is a first alpha: data formats may change between alphas, so it is for trying out, not for depending on. See [what is not there yet](#what-is-not-there-yet).
 
 ## The web UI
 
@@ -453,7 +453,8 @@ An issue that sits only on GitHub is easy to miss, whoever filed it. The **Issue
 issues of every tracked project that has a GitHub repository, and of the workspace's own. `keel issues` prints the
 same, and the briefing has one line with the counts, so your agent knows they are there.
 
-It reads with your own `gh` command (`gh auth login` once). Nothing is copied into your records: the list is read
+Turn on the GitHub add-on first (Settings, Add-ons, or `keel addons on github`). It uses the token you give it, or your
+`gh` sign-in when you give none. Nothing is copied into your records: the list is read
 again when it is more than five minutes old or when you press **Refresh**, so a closed issue simply drops off.
 
 **Start crew** on an issue fills the Crew form with it. Read it, then send it or not. The job asks for `Fixes #N` in
@@ -479,7 +480,31 @@ on GitHub exactly the commit you were shown: if more was pushed since, it refuse
 merged, the branch is not deleted, and no agent or MCP tool can reach the button. Your local folder is unchanged
 until you pull.
 
-GitHub only, for now.
+Issues and pull requests come from whichever add-on reads your git host. GitHub's comes with Keel; for another host, see
+[Add-ons](addons.md).
+
+## Numbers, and what could be better
+
+The **Numbers** page counts what the crew costs, by role and job, how many turns fail or ask, and what your own
+conversations use, against the period before. `keel improve` prints the same.
+
+**Look now** asks Claude one question about those numbers, the failed turns, the logs and what you rated. It has no tools
+and an empty folder, so all it knows is that text, with secrets taken out; it costs at most $1, usually a few cents. A
+suggestion that names no evidence is dropped. For each one you choose: **Add to backlog**, **Dismiss**, or, when it is
+about Keel itself, **Report to Keel**, which opens GitHub's own form filled in, for you to read and send. A report that
+names one of your projects is refused.
+
+**Another assistant** gives you the same question to paste anywhere (`keel improve question`), and reads the answer back
+(`keel improve take`).
+
+To find out whether one way of working is worth more than another, do the same task in both: see [Evals](evals.md).
+
+## Add-ons
+
+An add-on connects Keel to another service: a git host, a chat, a memory. It is a small program in any language that Keel
+starts for one question and that then ends. GitHub, Discord, Smriti and Sabha come with Keel, switched off. You read an
+add-on's files before you allow them, and Keel asks again when one changes. An add-on runs with your rights, so allow only
+what you trust. To write one, see [Add-ons](addons.md).
 
 ## Your memory in every briefing (Smriti)
 
@@ -535,7 +560,11 @@ it to Smriti's MCP server (`.../api/v1/smriti/mcp`).
 | `keel skills [list\|on NAME\|off NAME]` | the project's Claude Code skills and their switches |
 | `keel mcp [--read-only]` | the MCP server on stdio |
 | `keel ui [--port N] [--no-open]` | the web UI, opened in your browser |
-| `keel issues [--refresh]` | open GitHub issues of your projects, read with `gh` |
+| `keel issues [--refresh]` | open issues of your projects, read through a code add-on |
+| `keel addons [list\|on\|off\|add\|allow\|set\|check\|remove\|use-chat]` | connections to other services (see [Add-ons](addons.md)) |
+| `keel hooks [list\|pause\|resume\|...]` | actions that run on an event (see [Hooks](hooks.md)) |
+| `keel improve [look\|question\|take]` | numbers on how the work goes, and what could be better |
+| `keel eval [run\|report]` | the same task done in different ways, compared (see [Evals](evals.md)) |
 
 Every command finds the workspace from any folder inside the project; `-w PATH` or `KEEL_WORKSPACE` overrides. `--json` prints JSON.
 
@@ -576,9 +605,8 @@ keel profile run claude
 
 Be clear about the gap between this and a full project command centre:
 
-- **Only Claude Code gets a hook.** `--write hooks` is for Claude Code's `SessionStart`; for other agents the `AGENTS.md` block tells the agent to call `briefing` first, which is less reliable than a hook.
-- **No hooks or slash commands.** Keel does not install session-start or after-edit hooks, or commands like `/daily`. The plan is to offer them as opt-in generated files, like `init-agent`.
-- **Outbound only.** Telegram, Cliq and email can be sent to, with a PDF attached; nothing comes back in (replying in a chat to drive a session is not built).
+- **Hooks work with Claude Code only.** For other agents the `AGENTS.md` block tells the agent to call `briefing` first, which is less reliable than a hook.
+- **Email and Cliq only send.** Telegram, and a chat add-on, also bring your replies back.
 - **A partial UI**: the UI has no RSS reader; no sprints with carry-over.
 - **The doctor repairs two things only**: leftover temp files (moved aside, never deleted) and a missing `local/` line in `.gitignore`. Everything else it reports and leaves to you.
 

@@ -8,6 +8,7 @@ operation. It is a measurement, not a test: run it before a release and compare 
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+# a machine with no settings: its add-ons and memory would be asked over the network, which is not Keel's own speed
+os.environ["HOME"] = os.environ["KEEL_HOME"] = tempfile.mkdtemp(prefix="keel-scale-home-")
+os.environ.pop("SMRITI", None)
 
 from keel.discover import track  # noqa: E402
 from keel.doctor import diagnose  # noqa: E402
