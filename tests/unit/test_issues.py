@@ -77,11 +77,11 @@ def test_open_issues_are_listed_and_closed_ones_drop_out(
 ) -> None:
     (found,) = issues.refresh(ws)["repos"]
     assert (found["repo"], found["projects"]) == ("example/app", ["app"])
-    assert [i["number"] for i in found["issues"]] == [3]
+    assert [i["number"] for i in found["items"]] == [3]
     assert github["asked"][0][:2] == ["issue", "list"] and "open" in github["asked"][0]
     github["answer"] = []
-    assert issues.refresh(ws)["repos"][0]["issues"] == []
-    assert issues.cached(ws)["repos"][0]["issues"] == []
+    assert issues.refresh(ws)["repos"][0]["items"] == []
+    assert issues.cached(ws)["repos"][0]["items"] == []
     assert not ws.list_items("todos")
 
 
@@ -89,7 +89,7 @@ def test_a_read_that_fails_keeps_what_was_there(ws: Workspace, github: dict[str,
     issues.refresh(ws)
     github["error"] = "could not reach github.com"
     (found,) = issues.refresh(ws)["repos"]
-    assert [i["number"] for i in found["issues"]] == [3] and "github.com" in found["error"]
+    assert [i["number"] for i in found["items"]] == [3] and "github.com" in found["error"]
     github["error"] = "the example/app repository has disabled issues"
     assert issues.refresh(ws)["repos"][0]["error"] == ""
 

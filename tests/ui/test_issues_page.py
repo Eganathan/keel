@@ -38,7 +38,7 @@ def test_the_page_reads_the_cache_and_refreshes_on_request(live: Client) -> None
     status, seen = live.post("/api/issues/refresh", {})
     assert status == 200 and not seen["stale"]
     (repo,) = seen["repos"]
-    (issue,) = repo["issues"]
+    (issue,) = repo["items"]
     assert repo["projects"] == ["app"] and "Fixes #3" in issue["job"] and "body" not in issue
     assert live.get("/api/issues")[1]["repos"] == seen["repos"]
     assert live.get("/api/state")[1]["issues"] == 1

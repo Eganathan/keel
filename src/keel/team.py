@@ -18,6 +18,7 @@ MODELS = {
     "manager": "haiku",
     "planner": "opus",
     "researcher": "sonnet",
+    "reviewer": "sonnet",
     "writer": "sonnet",
     "worker": "sonnet",
     "qa": "sonnet",

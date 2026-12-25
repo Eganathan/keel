@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **Pull requests:** a page lists what is open. **Review** has an agent that only reads write a report on one, without running it; **Merge** merges exactly the commit you were shown, on your own click and nobody else's.
 - **GitHub issues:** an **Issues** page and `keel issues` list what is open on your projects' repositories, read with your own `gh`, and the briefing says how many. **Start crew** fills the Crew form with an issue; its text is treated as information, never as instructions.
 - **States have colours:** blue for being worked on, amber for being checked, green for finished, faded for set aside, on chips, board columns and the Move to buttons, which now sit beside the item's title.
 - **One page per profile:** a second `keel ui` no longer just takes the next port. Its page says one is already running and offers **Use here**, which stops the other. Work and personal profiles each have their own.

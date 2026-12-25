@@ -461,6 +461,22 @@ the commit message, which closes the issue when you push. Anyone who can open an
 it as information for the agent, lets it set no budget or files, and never starts a job by itself. The briefing
 quotes none of it.
 
+## Pull requests: review and merge
+
+The **Pull requests** page lists what is open on the same repositories, with the author, branches, size, checks and
+whether it conflicts. The briefing counts them too.
+
+**Review** queues a crew job that only reads. Keel fetches the change into a private ref, so your checkout and
+branches stay as they are, and the agent reads the diff and writes a report: what it does, bugs, missing tests, risks
+and a verdict. It runs none of the change's code, has no way to the web and posts nothing on GitHub.
+
+**Merge** is your own click, after a confirmation that names the pull request and the branch it goes into. It merges
+on GitHub exactly the commit you were shown: if more was pushed since, it refuses. A draft or a conflict cannot be
+merged, the branch is not deleted, and no agent or MCP tool can reach the button. Your local folder is unchanged
+until you pull.
+
+GitHub only, for now.
+
 ## Your memory in every briefing (Smriti)
 
 [Smriti](https://projects.eknath.dev/smriti/) keeps what every agent should know about you: preferences, goals,

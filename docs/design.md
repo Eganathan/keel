@@ -269,6 +269,8 @@ A second `keel ui` used to take the next port, so old servers stayed up, running
 
 Other assistants file what they find as issues, where nobody working in Keel sees them. `keel.issues` reads the open ones with the owner's `gh`, one call per repository, into `local/issues.json`: a cache, never records, so there is nothing to keep in step. A repository that cannot be read keeps its last list and says why. An issue's text is a stranger's on a public repository: the briefing carries counts only, and the text given to a job is quoted so that it sets no `Budget:` or `Files:` and names no backlog item or skill. No MCP tool was added; agents use `keel issues`. Other hosts are not built.
 
+**Pull requests** (`keel.pulls`) are read the same way into `local/pulls.json`. A review fetches `refs/pull/N/head` into `refs/keel/`, which the guard allows (it refuses new branches only), and queues the `review` flow: a `reviewer` role with the read-only tools and no web, told the two commits to diff. Nothing is checked out, because running a stranger's change runs their code with the owner's access. Merging is `gh pr merge --match-head-commit`, reachable only from the page: no command, MCP tool or agent has it. Another host would need the same three things: a list, a ref to fetch and a merge; where that add-on lives is not designed yet.
+
 ## The main chat (as built)
 
 The need: every small question opened Claude Code. A prompt coach that reviewed each new job first was built with it and removed before release: the owner found it added a step without helping.

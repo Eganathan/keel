@@ -14,10 +14,10 @@ def _seen(data: dict[str, Any]) -> dict[str, Any]:
     repos = []
     for repo in data["repos"]:
         rows = []
-        for issue in repo["issues"]:
+        for issue in repo["items"]:
             job = issues.job_text(repo["repo"], issue) if repo["projects"] else ""
             rows.append({**{k: v for k, v in issue.items() if k != "body"}, "job": job})
-        repos.append({**repo, "issues": rows})
+        repos.append({**repo, "items": rows})
     return {"fetched_at": data["fetched_at"], "stale": issues.stale(data), "repos": repos}
 
 

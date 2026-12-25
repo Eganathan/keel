@@ -226,7 +226,7 @@ def _blocks(data: dict[str, Any]) -> list[_Block]:
                 ],
             )
         )
-    if line := data.get("issues"):
+    if line := data.get("github"):
         blocks.append(_Block([""], [_Line(line, PRIORITIES["attention"])]))
     if (memory := data.get("memory")) and (found := smriti.lines(memory)):
         blocks.append(_Block([""], [_Line(t, PRIORITIES["memory"]) for t in found]))

@@ -10,7 +10,7 @@ import datetime
 from collections.abc import Callable
 from typing import Any
 
-from keel import issues
+from keel import issues, pulls
 from keel.discover import discover
 from keel.doctor import diagnose
 from keel.errors import NotFoundError
@@ -240,8 +240,11 @@ def briefing(
             "next": "finished work in Now is older than the retention period: show overflow_due to the "
             "user and, if they agree, call overflow",
         }
-    if project is None and (line := issues.summary(issues.current(workspace, seconds=5))):
-        result["issues"] = line
+    if project is None:
+        open_there = [issues.summary(issues.current(workspace, seconds=5))]
+        open_there.append(pulls.summary(pulls.current(workspace, seconds=5)))
+        if line := ". ".join(filter(None, open_there)):
+            result["github"] = line
     reference = briefing_lines(workspace)
     if reference:
         result["reference"] = reference

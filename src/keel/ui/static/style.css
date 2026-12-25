@@ -320,7 +320,7 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 /* -- a crew job: one card that stays on top, then one line from start to end ------------------------------------
    Read in one face and two sizes: 14px for what happened, 12px for the small print. Code face for code alone. */
 .role-manager { --hue: #a78bfa; } .role-planner { --hue: #38bdf8; } .role-worker { --hue: #2dd4bf; }
-.role-qa { --hue: #f59e0b; } .role-designer { --hue: #f472b6; } .role-closer { --hue: #4ade80; } .role-researcher { --hue: #60a5fa; }
+.role-qa { --hue: #f59e0b; } .role-designer { --hue: #f472b6; } .role-closer { --hue: #4ade80; } .role-researcher { --hue: #60a5fa; } .role-reviewer { --hue: #818cf8; }
 .job-top { position: sticky; top: 60px; z-index: 2; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -10px 0 var(--bg), 0 10px 18px -14px #000; font-variant-numeric: tabular-nums; }
 .job-top .row { flex-wrap: nowrap; align-items: center; gap: 10px; }
 .job-top h1 { margin: 0; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -331,7 +331,7 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .crew-chip { --hue: var(--muted); padding: 2px 10px; border-radius: 999px; font-size: 12px; white-space: nowrap; color: var(--muted); background: color-mix(in srgb, var(--hue) 13%, transparent); }
 .crew-chip b { font-weight: 600; color: color-mix(in srgb, var(--hue) 80%, var(--ink)); }
 .crew-chip.role-manager { --hue: #a78bfa; } .crew-chip.role-planner { --hue: #38bdf8; } .crew-chip.role-worker { --hue: #2dd4bf; }
-.crew-chip.role-qa { --hue: #f59e0b; } .crew-chip.role-designer { --hue: #f472b6; } .crew-chip.role-closer { --hue: #4ade80; } .crew-chip.role-researcher { --hue: #60a5fa; }
+.crew-chip.role-qa { --hue: #f59e0b; } .crew-chip.role-designer { --hue: #f472b6; } .crew-chip.role-closer { --hue: #4ade80; } .crew-chip.role-researcher { --hue: #60a5fa; } .crew-chip.role-reviewer { --hue: #818cf8; }
 
 /* one column from the left, so the card, the line and the actions share their edges */
 .job-top, .timeline, #task-verify, #task-docs, #task-rate, .crew-actions { max-width: 860px; }

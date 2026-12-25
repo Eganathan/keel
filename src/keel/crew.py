@@ -77,6 +77,7 @@ FLOWS = {
     "": ("",),  # one agent does the whole task
     "auto": ("manager",),  # the project manager sizes it, then it becomes one of the four below
     "research": ("researcher",),
+    "review": ("reviewer",),
     "write": ("writer",),
     "quick": ("worker", "qa"),
     "full": ("planner", "worker", "qa"),
@@ -478,7 +479,11 @@ def answer(workspace: Workspace, task: str, text: str) -> bool:
         _learn(root, project=project, about="finished work", answer=text)
         changes["followups"] = int(entry.get("followups", 0)) + 1
         changes.update(backs=0, back={}, recheck="", held_back="")
-        if entry.get("flow") in {"research", "write"}:  # the same one answers again, or redrafts
+        if entry.get("flow") in {
+            "research",
+            "write",
+            "review",
+        }:  # the same one answers again, or redrafts
             changes.update(step=0)
         elif entry.get("flow"):
             # the manager reads it first: a question needs no team
@@ -930,6 +935,9 @@ def command(
     if card and card.id == "researcher":
         # search, never fetch: a page it fetched could ask it to send the project's files somewhere
         tools, refused = [*tools, "WebSearch"], [*refused, "WebFetch"]
+    if card and card.id == "reviewer":
+        # the change may be a stranger's: no way out to the web, and git may not write what it reads to a file
+        refused = [*refused, "WebFetch", "WebSearch", "Bash(*--output*)"]
     if not any(tool.startswith("mcp__") for tool in tools):
         line += ["--strict-mcp-config"]  # tools it may not use would only be tried and refused
     line += ["--allowedTools", ",".join(tools)]

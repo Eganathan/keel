@@ -177,9 +177,9 @@ function confirmDialog({ title, bodyHtml, confirm, extraHtml = "", kind = "dange
     dialog.querySelector("[data-yes]").onclick = () => dialog.close("yes");
     dialog.onclose = () => {
       const yes = dialog.returnValue === "yes";
-      const box = dialog.querySelector("input[type=checkbox]");
+      const box = dialog.querySelector("input[type=checkbox]"), pick = dialog.querySelector("select");
       dialog.remove();
-      resolve(yes ? { cascade: box ? box.checked : false } : false);
+      resolve(yes ? { cascade: box ? box.checked : false, choice: pick ? pick.value : "" } : false);
     };
     dialog.showModal();
   });

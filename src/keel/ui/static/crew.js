@@ -273,7 +273,7 @@ function drawTasks(all) {
   if (tasks.some((t) => t.status === "running" || t.status === "queued")) later(box, async () => drawTasks((await api("/api/crew")).tasks), 3000);
 }
 
-const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", writer: "Writer", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
+const WHO = { planner: "Planner", manager: "Project manager", researcher: "Researcher", reviewer: "Code reviewer", writer: "Writer", worker: "Worker", qa: "QA", designer: "Designer", closer: "Hand-over" };
 const TEAM_KINDS = [["research", "Question (researcher)"], ["write", "Article or document (writer)"], ["fix", "Small fix (worker, QA)"], ["feature", "Feature (planner, worker, QA)"], ["ui", "Interface (planner, worker, QA, and the designer if in the team)"]];
 
 const message = (row) => UI.message({ ...row, name: WHO[row.who] || row.who });

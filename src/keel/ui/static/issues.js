@@ -17,15 +17,15 @@ async function pageIssues() {
       <span class="spacer"></span>${issue.job ? UI.button("Start crew", { "data-repo": repo.repo, "data-issue": issue.number }) : ""}</div>`;
 
   const draw = () => {
-    const shown = data.repos.filter((r) => r.issues.length || r.error);
+    const shown = data.repos.filter((r) => r.items.length || r.error);
     note.textContent = data.fetched_at ? `Read ${new Date(data.fetched_at * 1000).toLocaleTimeString()}` : "";
-    list.innerHTML = shown.map((repo) => UI.section(`${repo.repo} (${repo.issues.length})`)
+    list.innerHTML = shown.map((repo) => UI.section(`${repo.repo} (${repo.items.length})`)
       + (repo.error ? UI.card({ tone: "warn", html: `<p>Not read just now: ${esc(repo.error)}</p>` }) : "")
-      + (repo.issues.length ? UI.card({ html: repo.issues.map((i) => row(repo, i)).join("") }) : "")).join("")
+      + (repo.items.length ? UI.card({ html: repo.items.map((i) => row(repo, i)).join("") }) : "")).join("")
       || UI.empty(!data.fetched_at ? "Reading GitHub…" : data.repos.length ? "No open issues." : "None of your tracked projects has a GitHub repository.");
     on(list, "[data-issue]", guard(async (button) => {
       const repo = data.repos.find((r) => r.repo === button.dataset.repo);
-      const issue = repo.issues.find((i) => String(i.number) === button.dataset.issue);
+      const issue = repo.items.find((i) => String(i.number) === button.dataset.issue);
       if ((sessionStorage.getItem("keel-crew-draft") || "").trim()) {
         const yes = await confirmDialog({ title: "Replace what you typed?", bodyHtml: "The Crew form still holds a job you have not sent.", confirm: "Replace", kind: "primary" });
         if (!yes) return;
