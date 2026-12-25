@@ -234,11 +234,3 @@ def role(root: Path, name: str) -> Role:
 
 def heading(of: Role) -> str:
     return f"Your role: {of.title}."
-
-
-def title_of(prompt: str) -> str:
-    """The role a prompt was written for ("" for a plain task)."""
-    for each in ROLES.values():
-        if heading(each) in prompt:
-            return each.title
-    return ""

@@ -70,6 +70,11 @@ def notes_between(seen: str, current: str, text: str | None = None) -> list[str]
     return [f"{version}: {note}" for version, notes in span for note in notes]
 
 
+def begin(workspace: Workspace) -> None:
+    """A workspace made by this Keel has nothing to catch up on."""
+    _write_json(workspace.root / SEEN, {"version": __version__})
+
+
 def last_seen(workspace: Workspace) -> str | None:
     try:
         version = json.loads((workspace.root / SEEN).read_text(encoding="utf-8")).get("version")

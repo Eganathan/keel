@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from keel import roles
 from keel.presets import install_tracker
 from keel.store import Workspace
 
@@ -51,3 +52,8 @@ def make_project(root: Path, name: str = "app") -> tuple[Path, Workspace]:
 def make_bare(folder: Path) -> Path:
     run(folder.parent, "init", "-q", "--bare", "-b", "main", str(folder))
     return folder
+
+
+def title_of(prompt: str) -> str:
+    """The crew role a prompt was written for ("" for a plain task)."""
+    return next((r.title for r in roles.ROLES.values() if roles.heading(r) in prompt), "")

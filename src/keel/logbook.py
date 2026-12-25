@@ -18,7 +18,6 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 try:
     import fcntl
@@ -139,12 +138,6 @@ class Log:
             return len(entries)
         limit = datetime.datetime.now().astimezone() - datetime.timedelta(hours=since_hours)
         return sum(1 for e in entries if _parse(e.at) >= limit)
-
-    def to_documents(self, **kwargs: Any) -> list[dict[str, Any]]:
-        return [
-            {"at": e.at, "level": e.level, "where": e.where, "what": e.what, "facts": e.facts}
-            for e in self.read(**kwargs)
-        ]
 
     def clear(self) -> None:
         with contextlib.suppress(OSError):

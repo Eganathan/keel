@@ -174,12 +174,6 @@ class Preview:
             out.append("Already in step.")
         return out
 
-    @property
-    def pushes(self) -> bool:
-        """There is something to send (or the remote has no such branch yet)."""
-        s = self.status
-        return s.changed > 0 or s.ahead is None or bool(s.ahead)
-
 
 def _refusals(ws: Workspace, upstream: str) -> list[str]:
     found = []

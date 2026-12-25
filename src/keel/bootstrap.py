@@ -18,7 +18,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from keel import private
+from keel import private, whatsnew
 from keel.discover import project_folders
 from keel.errors import ConflictError, NotFoundError, ValidationError
 from keel.presets import install_command_center, install_tracker
@@ -28,7 +28,6 @@ from keel.store import Workspace
 from keel.toolspec import ToolSpec, load_specs
 
 NAMES = ("setup_status", "init_workspace")
-PRESETS = ("command-center", "tracker")
 
 
 def _installed(preset: str, definition_of_done: bool) -> tuple[list[str], list[str]]:
@@ -142,6 +141,7 @@ class Bootstrap:
             }
         del self._pending[token]
         workspace = Workspace.init(target, name)
+        whatsnew.begin(workspace)
         (install_tracker if preset == "tracker" else install_command_center)(
             workspace, definition_of_done=dod
         )

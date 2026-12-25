@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.gitkit import git_identity, make_repo, run  # noqa: F401
+from tests.gitkit import git_identity, make_repo, run, title_of  # noqa: F401
 from tests.unit.test_crew import quiet, says, status, ws  # noqa: F401
 
 from keel import crew, crew_log, roles, shot, skills, team
@@ -67,7 +67,7 @@ def test_a_full_task_waits_for_its_design_then_is_built_and_tested(full: Workspa
     agent = Agent(says("CREW: DONE built"))
     assert step(full, agent) == "next"
     assert step(full, agent) == "done"
-    assert [roles.title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
+    assert [title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
     assert "the plan of it" in agent.calls[0][2] and "--resume" not in agent.calls[0]
     assert flag(agent.calls[0], "--disallowedTools") == ""
     assert "## Planner" in agent.calls[0][2]  # what happened before is handed on
@@ -79,7 +79,7 @@ def test_a_small_task_goes_straight_to_the_worker_then_qa(ws: Workspace) -> None
     crew.remember(ws.root, "one", flow="quick")
     agent = Agent(says("CREW: DONE fixed"))
     assert step(ws, agent) == "next" and step(ws, agent) == "done"
-    assert [roles.title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
+    assert [title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
 
 
 def test_a_comment_on_a_document_resumes_the_session_that_wrote_it(full: Workspace) -> None:
@@ -261,8 +261,8 @@ def test_a_small_fix_is_sized_and_started_at_once(auto: Workspace) -> None:
     assert step(auto, agent) == "next" and step(auto, agent) == "next"
     agent_closes = Agent(says("Done: all.\nCREW: DONE handed over"))
     assert step(auto, agent_closes) == "done"
-    assert [roles.title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
-    assert roles.title_of(agent_closes.calls[0][2]) == "Hand-over"
+    assert [title_of(line[2]) for line in agent.calls] == ["Worker", "QA"]
+    assert title_of(agent_closes.calls[0][2]) == "Hand-over"
     assert (
         flag(agent_closes.calls[0], "--model") == "haiku" and "git log" in agent_closes.calls[0][2]
     )
@@ -322,7 +322,7 @@ def test_an_interface_change_brings_in_the_designer_whatever_the_team_said(
     assert step(ws, committing("web/page.css", says("CREW: DONE styled"))) == "next"
     agent = Agent(says("CREW: DONE ok"))
     assert [step(ws, agent) for _ in range(3)] == ["next", "next", "done"]
-    assert [roles.title_of(line[2]) for line in agent.calls] == ["QA", "Designer", "QA"]
+    assert [title_of(line[2]) for line in agent.calls] == ["QA", "Designer", "QA"]
     assert "web/page.css" in crew.history(ws.root, "one")
 
 
@@ -331,7 +331,7 @@ def test_the_designer_is_skipped_when_nothing_seen_changed(ws: Workspace) -> Non
     assert step(ws, committing("core.py", says("CREW: DONE built"))) == "next"
     agent = Agent(says("CREW: DONE ok"))
     assert step(ws, agent) == "done"
-    assert [roles.title_of(line[2]) for line in agent.calls] == ["QA"]
+    assert [title_of(line[2]) for line in agent.calls] == ["QA"]
 
 
 def test_keel_runs_the_check_itself_sends_it_back_once_then_asks(ws: Workspace) -> None:  # noqa: F811
@@ -479,7 +479,7 @@ def test_a_change_to_business_logic_alone_never_gets_a_designer(ws: Workspace) -
     assert step(ws, committing("core.py", says("CREW: DONE built"))) == "next"
     agent = Agent(says("CREW: DONE ok"))
     assert step(ws, agent) == "done"
-    assert [roles.title_of(line[2]) for line in agent.calls] == ["QA"]
+    assert [title_of(line[2]) for line in agent.calls] == ["QA"]
 
 
 def test_every_role_that_changes_files_is_told_how_to_look_at_a_page() -> None:
@@ -495,7 +495,7 @@ def back(what: str) -> str:
 
 
 def titles(agent: Agent) -> list[str]:
-    return [roles.title_of(line[2]) for line in agent.calls]
+    return [title_of(line[2]) for line in agent.calls]
 
 
 def test_a_reviewer_sends_work_back_twice_then_the_owner_decides(ws: Workspace) -> None:  # noqa: F811

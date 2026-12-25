@@ -3,7 +3,6 @@ afterwards without anything growing without bound."""
 
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 
@@ -88,8 +87,8 @@ def test_a_broken_or_missing_file_reads_as_empty_and_never_raises(tmp_path: Path
     unwritable.info("a", "still fine")  # logging can never break the thing being logged
 
 
-def test_clear_and_json(book: logbook.Log) -> None:
+def test_clear(book: logbook.Log) -> None:
     book.info("a", "one", n=1)
-    assert json.loads(json.dumps(book.to_documents()))[0]["what"] == "one"
+    assert book.read()
     book.clear()
     assert book.read() == []
