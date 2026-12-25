@@ -4,7 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
-- Telegram says when the lid is opened again, not only when it closes. A wait for your reply reports the lid too, unless the keep-awake setting is off.
+(nothing yet)
 
 ## [0.1.0a10] - 2026-12-25
 
@@ -28,6 +28,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 - Fixed: a runner never read a phone reply to a document waiting for approval, and an old reply could answer a later question.
 - A used-up Claude session limit is no longer counted as a failure: the job keeps its session and carries on after the reset.
 - Fixed: pressing Esc just as a Telegram wait began could leave the session shown as waiting.
+- Telegram says when the lid is opened again, not only when it closes. A wait for your reply reports the lid too, unless the keep-awake setting is off.
 
 ## [0.1.0a9] - 2026-12-23
 
