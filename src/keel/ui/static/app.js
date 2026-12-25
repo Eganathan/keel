@@ -305,9 +305,21 @@ async function pageHome(project) {
   });
 }
 
+// One colour family for what a state means, the same on chips, move buttons and board columns: blue for being
+// worked on, amber for being checked, green for finished, faded for set aside, plain for not started. A state of
+// your own workflow that is not listed stays plain.
+const STATE_TONE = {
+  open: "", planning: "", planned: "", "ready-for-implementation": "",
+  "in-progress": "info", implementation: "info", analysing: "info", dev: "info", mr: "info",
+  testing: "warn", qa: "warn",
+  done: "ok", completed: "ok", ready: "ok", live: "ok", fixed: "ok", closed: "ok",
+  "on-hold": "off", dropped: "off", archived: "off",
+};
+const toneClass = (state) => (STATE_TONE[state] ? `tone-${STATE_TONE[state]}` : "");
+
 function stateBadge(item) {
   // the state's title (as on the move buttons), not its id
-  return item.state ? UI.pill(stateTitle(flowOf(metaOf(item.collection)), item.state)) : "";
+  return item.state ? UI.pill(stateTitle(flowOf(metaOf(item.collection)), item.state), toneClass(item.state)) : "";
 }
 
 const metaOf = (id) => (info.collections || []).find((c) => c.id === id);
@@ -445,7 +457,7 @@ async function pageBoard(id) {
     + `<div class="board">${flow.states.map((st) => {
       const items = data.items.filter((i) => i.state === st.id);
       const shown = items.slice(0, COLUMN_CARDS), hidden = items.slice(COLUMN_CARDS);
-      return `<section class="col" data-state="${esc(st.id)}"><h3>${esc(st.title)} ${UI.pill(items.length)}</h3>${shown.map(card).join("") || '<p class="muted empty-col">Empty</p>'}${hidden.length ? `<template>${hidden.map(card).join("")}</template>${UI.button(`Show ${hidden.length} more`, { class: "more", "data-more": true })}` : ""}</section>`;
+      return `<section class="${`col ${toneClass(st.id)}`.trim()}" data-state="${esc(st.id)}"><h3>${esc(st.title)} ${UI.pill(items.length)}</h3>${shown.map(card).join("") || '<p class="muted empty-col">Empty</p>'}${hidden.length ? `<template>${hidden.map(card).join("")}</template>${UI.button(`Show ${hidden.length} more`, { class: "more", "data-more": true })}` : ""}</section>`;
     }).join("")}</div>`
     + (data.truncated ? `<p class="muted">Showing ${data.items.length} of ${data.total}; pick a project to narrow it.</p>` : "");
   const move = guard(async (itemId, state) => {
@@ -498,12 +510,14 @@ async function pageItem(collection, id) {
   // drawn as Markdown: headings and lists stay readable, and nothing in it becomes HTML of its own
   const plain = () => ({ html: `<p style="white-space: pre-line">${esc(item.description)}</p>` }); // a server still on older code
   const about = item.description ? (await api("/api/render", { markdown: item.description }).catch(plain)).html : "";
+  const moves = targets.length ? `<span class="moves"><span class="muted">Move to</span>${targets.map((t) => UI.button(stateTitle(flow, t), { kind: toneClass(t), "data-move": t })).join("")}</span>` : "";
+  const shown = details.filter(([, value]) => value);
   main.innerHTML = UI.back(`${L("c/")}${collection}`, meta ? meta.title : collection)
-    + UI.header({ title: item.title, badgeHtml: stateBadge(item),
+    + UI.header({ title: item.title, badgeHtml: stateBadge(item) + moves,
         actionsHtml: (collection === "todos" ? crewLink(item) : "") + UI.button("Edit", { href: `${L("edit/")}${collection}/${id}` }) + UI.button("Delete", { kind: "danger-outline", id: "delete" }) })
-    + (targets.length ? `<div class="row moves"><span class="muted">Move to</span>${targets.map((t) => UI.button(stateTitle(flow, t), { "data-move": t })).join("")}</div>` : "")
     + (about ? UI.card({ html: `<div class="doc about">${about}</div>` }) : "")
-    + UI.card({ html: UI.kv(details) })
+    // an id on its own needs no panel
+    + (shown.length === 1 ? `<p class="muted item-id">ID <code>${esc(item.id)}</code></p>` : UI.card({ html: UI.kv(details) }))
     + `<div id="doc"></div>`
     + (hasNotes ? UI.section("Notes") + UI.card({ html: ((item.fields || {}).notes ? `<pre class="notes">${esc(item.fields.notes)}</pre>` : '<p class="muted">No notes yet. A note records what was tried or what to do next, so the next session resumes from it.</p>')
         + `<form id="note-form" class="row"><input type="text" id="note-text" placeholder="Add a note" aria-label="Add a note" maxlength="500" required>${UI.submit("Add note", { kind: "" })}</form>` }) : "")

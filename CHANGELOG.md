@@ -4,6 +4,7 @@ Notable changes to Keel. Versions follow [PEP 440](https://peps.python.org/pep-0
 
 ## Unreleased
 
+- **States have colours:** blue for being worked on, amber for being checked, green for finished, faded for set aside, on chips, board columns and the Move to buttons, which now sit beside the item's title.
 - **One page per profile:** a second `keel ui` no longer just takes the next port. Its page says one is already running and offers **Use here**, which stops the other. Work and personal profiles each have their own.
 - A `Budget:` line in a job's words is that job's spending limit, and files changed outside its `Files:` line are listed on the job page.
 - **Chat:** one conversation about all your projects, on a new Chat page. It reads your projects and Keel's records and searches the web, but changes nothing: a change it proposes is a card, and only Start crew makes a job of it. Pick haiku, sonnet, opus or fable for each message.

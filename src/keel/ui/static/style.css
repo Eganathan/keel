@@ -115,10 +115,18 @@ textarea { width: 100%; min-height: 90px; resize: vertical; }
 .hint { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 .form details { margin-top: 18px; padding-top: 4px; border-top: 1px dashed var(--line-2); } .form summary { cursor: pointer; color: var(--accent); font-weight: 500; padding: 8px 0; }
 .filters { margin: 4px 0 16px; } .filters input[type=text] { min-width: 260px; }
-.moves { margin: 0 0 16px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.moves { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 8px; }
 .moves .muted { font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: .12em; }
-.moves button { padding: 4px 12px; border-radius: 999px; font-size: 12.5px; }
+.moves button { padding: 3px 11px; border-radius: 999px; font-size: 12.5px; }
 .moves button:hover { border-color: var(--accent); color: var(--accent); }
+/* what a state means has one colour: STATE_TONE in app.js */
+.tone-info { --tone: var(--info); } .tone-warn { --tone: var(--warn); } .tone-ok { --tone: var(--ok); } .tone-off { --tone: var(--muted); }
+.pill.tone-info, .pill.tone-warn, .pill.tone-ok { border-color: transparent; background: color-mix(in srgb, var(--tone) 16%, transparent); color: var(--tone); }
+.pill.tone-off { color: var(--muted); border-style: dashed; background: transparent; }
+.moves button.tone-info, .moves button.tone-warn, .moves button.tone-ok { color: var(--tone); border-color: color-mix(in srgb, var(--tone) 45%, transparent); background: color-mix(in srgb, var(--tone) 9%, transparent); }
+.moves button.tone-info:hover, .moves button.tone-warn:hover, .moves button.tone-ok:hover { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 20%, transparent); }
+.moves button.tone-off { color: var(--muted); border-style: dashed; background: transparent; }
+.item-id { font-size: 12px; margin: 10px 2px; }
 
 /* code */
 pre, code { background: var(--code); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.5 var(--mono); }
@@ -193,7 +201,9 @@ tbody input[type=checkbox] { margin: 0; }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 12px; }
 .col { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; min-height: 140px; }
 .col.over { border-color: var(--accent); background: var(--accent-soft); }
-.col h3 { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); border: 0; padding: 0; }
+.col h3 { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--tone, var(--muted)); border: 0; padding: 0; }
+.col.tone-info, .col.tone-warn, .col.tone-ok { border-top: 3px solid var(--tone); }
+.col.tone-off { border-top: 3px dashed var(--line-2); }
 .kcard { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; box-shadow: var(--shadow); cursor: grab; overflow-wrap: anywhere; }
 .kcard.dragging { opacity: .45; }
 .kcard a:not(.button) { font-weight: 550; }
@@ -297,7 +307,6 @@ nav details.fold[data-fold="tools"] { margin-top: 10px; border-top: 1px solid va
 .about h2::after { display: none; }
 .about > :first-child { margin-top: 0; }
 .about > :last-child { margin-bottom: 0; }
-.moves { margin-top: 10px; }
 .crew-doc figure { margin: 0 0 12px; }
 .crew-doc img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 .crew-role textarea, .crew-role input { width: 100%; }
