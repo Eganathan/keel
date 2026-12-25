@@ -453,3 +453,10 @@ nav h4 a.head, nav h4 a.head:hover { color: inherit; font: inherit; letter-spaci
 
 .issue { padding: 7px 0; border-top: 1px solid var(--line); }
 .issue:first-child { border-top: 0; }
+.talk { margin: 8px 0 4px; }
+.talk .said { border-left: 2px solid var(--line-2); padding: 2px 0 2px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+.talk textarea { width: 100%; box-sizing: border-box; margin: 6px 0; }
+.issue-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.issue-what { flex: 1 1 340px; min-width: 0; overflow-wrap: anywhere; }
+.issue-acts { display: flex; gap: 8px; margin-left: auto; }
+dialog select { margin-bottom: 14px; }

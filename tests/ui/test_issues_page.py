@@ -47,3 +47,18 @@ def test_the_page_reads_the_cache_and_refreshes_on_request(live: Client) -> None
 def test_the_page_is_served(live: Client) -> None:
     assert "/static/issues.js" in live.request("GET", "/")[1].decode()
     assert live.request("GET", "/static/issues.js")[0] == 200
+
+
+def test_comment_and_close_are_the_owners_clicks(live: Client) -> None:
+    live.post("/api/issues/refresh", {})
+    what = {"repo": "example/app", "number": 3}
+    assert live.post("/api/issues/comment", {**what, "text": "hi"}, api_header=False)[0] == 403
+    assert (
+        live.post("/api/issues/close", {**what, "reason": "completed"}, api_header=False)[0] == 403
+    )
+    assert live.post("/api/issues/comment", {**what, "text": "hi"})[0] == 200
+    assert live.post("/api/issues/close", {**what, "reason": "completed"})[0] == 200
+    assert (
+        live.post("/api/issues/comment", {"repo": "example/app", "number": 9, "text": "hi"})[0]
+        == 404
+    )

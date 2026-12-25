@@ -13,6 +13,7 @@ from keel import issues, jobtext
 from keel.briefing import briefing
 from keel.briefing_text import render
 from keel.cli import main
+from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.presets import install_tracker
 from keel.store import Workspace
 
@@ -128,3 +129,40 @@ def test_the_command_lists_them(
     assert main(["issues", "-w", str(ws.root.parent)]) == 0
     out = capsys.readouterr().out
     assert "example/app" in out and "#3" in out and "Login loops" in out
+
+
+def test_the_thread_is_read_for_the_page(ws: Workspace, github: dict[str, Any]) -> None:
+    issues.refresh(ws)
+    github["answer"] = {"body": "**It loops.**", "comments": [
+        {"author": {"login": "stranger"}, "body": "<script>x</script>", "createdAt": "2026-12-21T10:00:00Z"}]}  # fmt: skip
+    seen = issues.thread(ws, "example/app", 3)
+    assert seen["body"] == "**It loops.**" and seen["comments"][0]["author"] == "stranger"
+    assert github["asked"][-1][:3] == ["issue", "view", "3"]
+
+
+def test_a_comment_and_a_close_are_sent_as_written(ws: Workspace, github: dict[str, Any]) -> None:
+    issues.refresh(ws)
+    issues.comment(ws, "example/app", 3, "  -- looks fixed  ")
+    sent = next(a for a in github["asked"] if a[:2] == ["issue", "comment"])
+    assert sent[2] == "3" and sent[sent.index("--body") + 1] == "-- looks fixed"
+    issues.close(ws, "example/app", 3, "not planned", "no longer wanted")
+    sent = next(a for a in github["asked"] if a[:2] == ["issue", "close"])
+    assert sent[sent.index("--reason") + 1] == "not planned"
+    assert sent[sent.index("--comment") + 1] == "no longer wanted"
+
+
+def test_nothing_is_said_on_an_issue_that_was_never_shown(
+    ws: Workspace, github: dict[str, Any]
+) -> None:
+    issues.refresh(ws)
+    with pytest.raises(NotFoundError):
+        issues.comment(ws, "example/app", 99, "hello")
+    with pytest.raises(NotFoundError):
+        issues.close(ws, "other/repo", 3, "completed")
+    with pytest.raises(ValidationError):
+        issues.comment(ws, "example/app", 3, "   ")
+    with pytest.raises(ValidationError):
+        issues.close(ws, "example/app", 3, "because")
+    github["error"] = "GraphQL: Resource not accessible"
+    with pytest.raises(KeelError, match="not accessible"):
+        issues.comment(ws, "example/app", 3, "hello")

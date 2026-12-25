@@ -461,6 +461,10 @@ the commit message, which closes the issue when you push. Anyone who can open an
 it as information for the agent, lets it set no budget or files, and never starts a job by itself. The briefing
 quotes none of it.
 
+**Discussion** shows the issue's text and comments, read when you open it and not kept. Below them you can post a
+**Comment**, or **Close issue** as done or not planned, with what you typed as the last word. Both go to GitHub under
+your own name, only on your click: no command, MCP tool or agent can do either.
+
 ## Pull requests: review and merge
 
 The **Pull requests** page lists what is open on the same repositories, with the author, branches, size, checks and

@@ -20,11 +20,11 @@ async function pagePulls() {
       pr.decision ? UI.pill(pr.decision, pr.decision === "approved" ? "tone-ok" : "tone-warn") : ""].join(" ");
     const why = blocked(pr);
     const at = { "data-repo": repo.repo, "data-number": pr.number };
-    return `<div class="row issue">
-      <div><a href="${esc(safeUrl(pr.url) || "#")}" target="_blank" rel="noopener noreferrer">#${esc(pr.number)} ${esc(pr.title)}</a> ${pills}
+    return `<div class="issue"><div class="issue-line">
+      <div class="issue-what"><a href="${esc(safeUrl(pr.url) || "#")}" target="_blank" rel="noopener noreferrer">#${esc(pr.number)} ${esc(pr.title)}</a> ${pills}
         <div class="muted">${esc(pr.author)} · ${esc(pr.head)} → ${esc(pr.base)} · +${esc(pr.added)} −${esc(pr.removed)} in ${esc(pr.files)} file(s) · ${esc(pr.created.slice(0, 10))}</div></div>
-      <span class="spacer"></span>${repo.projects.length ? UI.button("Review", { "data-review-pr": true, ...at }) : ""}
-      ${UI.button("Merge", { "data-merge-pr": true, ...at, ...(why ? { disabled: true, title: why } : {}) })}</div>`;
+      <div class="issue-acts">${repo.projects.length ? UI.button("Review", { "data-review-pr": true, ...at }) : ""}
+      ${UI.button("Merge", { "data-merge-pr": true, ...at, ...(why ? { disabled: true, title: why } : {}) })}</div></div></div>`;
   };
   const found = (button) => {
     const repo = data.repos.find((r) => r.repo === button.dataset.repo);
