@@ -20,6 +20,7 @@ from typing import Any
 
 from keel import actions, logbook, pai, private
 from keel.assets import asset_problems
+from keel.carried import WHY, carried
 from keel.errors import ConflictError, KeelError, ValidationError
 from keel.gitlinks import link_problems
 from keel.leaks import problems as leak_problems
@@ -270,6 +271,9 @@ def _check_parents(
 
 def _check_connectors(run: _Run) -> None:
     path = run.root / "local" / "connectors.json"
+    if carried(run.root):
+        run.warn("secret", run.root / "local", WHY)
+        return
     if not path.is_file():
         return
     document = run.load(path, "connectors")

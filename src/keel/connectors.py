@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 import truststore
 
 from keel import pai
+from keel.carried import WHY, carried
 from keel.errors import KeelError, NotFoundError, ValidationError
 from keel.secrets import SecretRef, keychain_has
 from keel.spec import validate
@@ -48,7 +49,7 @@ def connectors_path(root: Path) -> Path:
 
 def load_connectors(root: Path) -> dict[str, Any]:
     path = connectors_path(root)
-    if not path.is_file():
+    if not path.is_file() or carried(root):  # one that came with a clone sends nothing
         fresh: dict[str, Any] = json.loads(json.dumps(DEFAULT))
         return fresh
     try:
@@ -62,6 +63,8 @@ def load_connectors(root: Path) -> dict[str, Any]:
 
 
 def save_connectors(root: Path, document: dict[str, Any]) -> None:
+    if carried(root):
+        raise ValidationError(WHY)
     validate("connectors", document)
     _write_json(connectors_path(root), document)
     gitignore = root / ".gitignore"
@@ -153,13 +156,34 @@ def _check_url(url: str) -> None:
         raise SendError("the address must be https (plain http only to this machine)")
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> Any:
+        _check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # the secret is for this address only
+
+
+def open_url(request: urllib.request.Request, seconds: float, follow: bool = False) -> Any:
+    """Open an address that was checked. A page may move to another https address when `follow` is set; anything
+    that carries a secret goes nowhere else."""
+    moved = _HttpsOnly() if follow else _NoRedirect()
+    secure = urllib.request.HTTPSHandler(context=tls_context())
+    return urllib.request.build_opener(moved, secure).open(request, timeout=seconds)
+
+
 def _request(url: str, body: bytes, content_type: str) -> None:
     _check_url(url)
     request = urllib.request.Request(  # noqa: S310 - the scheme was checked above
         url, data=body, headers={"Content-Type": content_type}, method="POST"
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT, context=tls_context()) as response:  # noqa: S310
+        with open_url(request, TIMEOUT) as response:
             response.read(65536)
     except urllib.error.HTTPError as error:
         raise SendError(f"the service answered HTTP {error.code}") from None

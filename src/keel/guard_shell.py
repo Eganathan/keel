@@ -203,7 +203,7 @@ def parse(text: str) -> tuple[list[Command], list[str]]:
 # -- protected files -------------------------------------------------------------------------------------------------
 
 _HOOK_FILES = re.compile(r"(^|/)\.git(/[^/]+)*/(hooks|keel-guard)(/|$)|(^|/)\.git/config$")
-_OWNER_FILES = re.compile(r"(^|/)\.keel/(guard|crew)(/|$)")
+_OWNER_FILES = re.compile(r"(^|/)\.keel/(guard|crew|local)(/|$)")
 
 
 def protected(path: str, folder: str = "") -> Finding | None:

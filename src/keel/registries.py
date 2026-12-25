@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from keel.connectors import _check_url, tls_context
+from keel.connectors import _check_url, open_url
 from keel.errors import KeelError, ValidationError
 from keel.projectkey import user_dir
 
@@ -92,7 +92,7 @@ def fetch(url: str) -> list[Entry]:
         ) from None
     request = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310 - scheme checked above
     try:
-        with urllib.request.urlopen(request, timeout=15, context=tls_context()) as response:  # noqa: S310
+        with open_url(request, 15, follow=True) as response:
             raw = response.read(MAX_BYTES + 1)
     except urllib.error.HTTPError as error:
         raise ValidationError(f"the registry answered HTTP {error.code}") from None

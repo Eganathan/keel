@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from keel.connectors import TIMEOUT, SendError, _check_url, _is_loopback, tls_context
+from keel.connectors import TIMEOUT, SendError, _check_url, _is_loopback, open_url, tls_context
 from keel.errors import KeelError
 from keel.store import _write_json
 
@@ -62,7 +62,7 @@ def _telegram(connector: dict[str, Any], token: str, method: str, payload: dict[
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT, context=tls_context()) as response:  # noqa: S310
+        with open_url(request, TIMEOUT) as response:
             document = json.loads(response.read(1_000_000) or b"{}")
     except urllib.error.HTTPError as error:
         raise SendError(_telegram_problem(error.code)) from None
@@ -141,9 +141,7 @@ def check_smtp(connector: dict[str, Any], password: str | None) -> None:
     port = int(connector.get("port", 465 if security == "ssl" else 587))
     try:
         if security == "ssl":
-            server: smtplib.SMTP = smtplib.SMTP_SSL(
-                host, port, timeout=TIMEOUT, context=tls_context()
-            )
+            server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=tls_context())
         else:
             server = smtplib.SMTP(host, port, timeout=TIMEOUT)
         with server:

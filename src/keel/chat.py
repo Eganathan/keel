@@ -166,8 +166,12 @@ def command(ws: Workspace, text: str, session: str, model: str, sites: list[str]
         text = f" {text}"
     line = ["claude", "-p", text, "--output-format", "stream-json", "--verbose"]
     line += ["--model", model, "--permission-mode", "default", "--setting-sources", ""]
+    base = project_dir(ws).resolve()
     for where in project_paths(ws).values():
-        line += ["--add-dir", str((project_dir(ws) / where).resolve())]
+        folder = (base / where).resolve()
+        # a path outside the hub came with the repository: it counts where the owner installed the guard
+        if folder.is_relative_to(base) or guard.workspace_of(folder) == ws.root.resolve():
+            line += ["--add-dir", str(folder)]
     line += ["--tools", ",".join(tools), "--allowedTools", ",".join(allowed)]
     line += ["--disallowedTools", ",".join(refused)]
     line += ["--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": {"keel": keel}})]
