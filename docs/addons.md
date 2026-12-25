@@ -101,7 +101,7 @@ In a poll answer:
 
 A setting reaches the program as an environment variable of the same name. Apart from its settings it gets only what a program needs to run (`PATH`, `HOME`, language, temporary folder, certificate and proxy variables).
 
-For a secret, Keel stores only where it is kept: `env:NAME` or `keychain:NAME`, never the value. With nothing set, it looks for the setting's name in the environment, in pai and in the keychain, so there is nothing to type in Keel. The keychain is the surer place, because Keel is often started by other programs:
+For a secret, Keel stores only where it is kept: `env:NAME` or `keychain:NAME`, never the value. With nothing set, it looks for the setting's name in the environment, in pai and in the keychain, so there is nothing to type in Keel. To keep tokens apart, give each its own name on the Add-ons page: this Keel then uses only the one you named. Each Keel folder (`KEEL_HOME`, or a profile) has its own choice, so work and personal can use different tokens. The keychain is the surer place, because Keel is often started by other programs:
 
 ```sh
 security add-generic-password -s keel -a discord-token -w          # macOS: asks for the value
