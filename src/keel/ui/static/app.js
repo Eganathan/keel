@@ -101,7 +101,7 @@ function wireQuickLinks() {
 // pages that share one entry in the sidebar, shown there as tabs
 const SECTION_TABS = {
   library: [["library", "Skills, specs and resources"], ["modes", "Modes"], ["tool-lists", "Tool lists"]],
-  settings: [["addons", "Add-ons"], ["connectors", "Connections"], ["extensions", "Telegram"], ["reports", "Reports"], ["secrets", "Secrets"],
+  settings: [["addons", "Add-ons"], ["connectors", "Connections"], ["phone", "Phone"], ["extensions", "Telegram"], ["reports", "Reports"], ["secrets", "Secrets"],
     ["controls", "Controls"], ["hooks", "Hooks"], ["links", "Quick links"], ["setup", "Setup"], ["import", "Import"]],
 };
 const sectionOf = (key) => Object.keys(SECTION_TABS).find((id) => SECTION_TABS[id].some(([page]) => page === key)) || key;
@@ -1652,6 +1652,7 @@ async function route() {
     else if (parts[0] === "pulls") await pagePulls();
     else if (parts[0] === "addons") await pageAddons();
     else if (parts[0] === "numbers") await pageNumbers();
+    else if (parts[0] === "phone") await pagePhone();
     else if (parts[0] === "search") await pageSearch(parts.slice(1).join("/"));
     else if (parts[0] === "setup") await pageSetup();
     else if (parts[0] === "help") await pageHelp(parts[1]);

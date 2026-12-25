@@ -87,6 +87,7 @@ from keel.ui import (
     issues_api,
     modes_api,
     pulls_api,
+    remote,
     running,
     unattended_api,
 )
@@ -99,6 +100,9 @@ CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webmanifest": "application/manifest+json",
 }
 AGENT_CHOICES = {"skill", "agents-md", "hooks", "mcp", "all"}
 REPORT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$")
@@ -1022,8 +1026,49 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def _phone(self) -> bool:
+        """The request came by the phone's address. This computer's session does not count there, nor a phone's here."""
+        return not self._host_ok() and remote.is_phone(self.headers.get("Host", ""))
+
+    def _guard_phone(self, api: bool) -> bool:
+        if not remote.known(self.headers.get("Cookie") or ""):
+            if api:
+                self._text(401, "This phone is not added to Keel, or was removed.")
+            else:
+                self._send(401, remote.page("").encode("utf-8"), "text/html; charset=utf-8")
+            return False
+        path = self.path.split("?")[0]
+        if api and self.headers.get("X-Keel") != "1":
+            self._text(403, "missing header")
+            return False
+        if api and (why := remote.refused(self.command, path)):
+            self._json(403, {"error": why})
+            return False
+        return True
+
+    def _refused_phone(self, path: str, body: dict[str, Any]) -> str:
+        reads = False
+        if path == "/api/call" and self.state.exists:
+            tools = {t.name: t.tier for t in Toolbox(self.state.workspace(), client="ui").tools()}
+            reads = tools.get(str(body.get("tool"))) == "read"
+        return remote.refused("POST", path, body, reads)
+
+    def _pair(self, given: dict[str, list[str]]) -> None:
+        """Adding a phone: the link shows a page, its button uses the code up."""
+        code = (given.get("c") or [""])[0]
+        if self.command == "GET":
+            self._send(200, remote.page(code).encode("utf-8"), "text/html; charset=utf-8")
+            return
+        cookie = remote.add(code, (given.get("name") or [""])[0])
+        if cookie is None:
+            self._send(401, remote.page("").encode("utf-8"), "text/html; charset=utf-8")
+        else:
+            self._send(303, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie})
+
     def _guard(self, api: bool) -> bool:
         """True when the request may proceed; otherwise the refusal has been sent."""
+        if self._phone():
+            return self._guard_phone(api)
         if not self._host_ok():
             self._text(403, "unexpected host name")
             return False
@@ -1042,6 +1087,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         url = urlparse(self.path)
+        if url.path == "/pair" and self._phone():
+            self._pair(parse_qs(url.query))
+            return
+        if url.path == "/api/phone":
+            if self._guard(api=True):
+                port = self.server.server_address[1]  # type: ignore[index]
+                self._run(lambda: remote.view(int(port)))
+            return
         token = (parse_qs(url.query).get("t") or [""])[0]
         if token:
             if not self._host_ok() or not hmac.compare_digest(token, self.state.token):
@@ -1135,6 +1188,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/api/keel-ui/"):
             self._between_servers(url.path.removeprefix("/api/keel-ui/"))
             return
+        if url.path == "/pair" and self._phone():
+            self.close_connection = True
+            length = min(int(self.headers.get("Content-Length") or 0), 2000)
+            self._pair(parse_qs(self.rfile.read(length).decode("utf-8", "replace")))
+            return
         if not self._guard(api=True):
             self.close_connection = True  # the body was not read, and is not the next request
             return
@@ -1143,7 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
             self._one_server(url.path)
             return
         handler = POST_ROUTES.get(url.path)
-        if handler is None:
+        if handler is None and url.path != "/api/phone":
             self.close_connection = True
             self._text(404, "not found")
             return
@@ -1164,6 +1222,13 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._text(400, "the body must be a JSON object")
             return
+        if self._phone() and (why := self._refused_phone(url.path, body)):
+            self._json(403, {"error": why})
+            return
+        if url.path == "/api/phone":
+            self._run(lambda: remote.act(body))
+            return
+        assert handler is not None
         unlocked = UNLOCKED
         held = contextlib.nullcontext() if url.path in unlocked else _LOCK
         with held:

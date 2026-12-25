@@ -16,6 +16,22 @@ One `keel ui` runs for each profile. If you start a second one, its page asks: *
 carries on in the new window, **Keep the other one** closes the new one. Work and personal profiles each have their
 own page. A server started by an older Keel is not noticed: stop it with Ctrl+C in its terminal.
 
+### On your phone
+
+Keel listens on your computer only. To open the same page on a phone, bring a private https address to it, then add the
+phone under **Settings**, **Phone**:
+
+1. Put [Tailscale](https://tailscale.com/download) on the computer and the phone, signed in to the same account, and run
+   `tailscale serve --bg 8765` once. It prints an address only your own devices can open.
+2. Enter that address on the Phone page and press **Check**.
+3. Press **Add a phone** and scan the code. It works once, for five minutes. Then choose *Add to Home Screen*.
+
+Another https tunnel of your own works too, if it passes the host name on. The computer must be on, with `keel ui` running.
+
+A phone sees the work, answers and starts jobs, allows the commands a job asks for, chats, and adds and moves items. It
+cannot allow everything, change add-ons, secrets or settings, ship or merge. Its key lasts 90 days, is kept here only as a
+hash, and stops working the moment you press **Remove**.
+
 ## Quick start (about ten minutes)
 
 You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/).

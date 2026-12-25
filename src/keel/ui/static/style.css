@@ -522,3 +522,10 @@ select { max-width: 100%; }
 .permit-all { flex-wrap: wrap; margin: 0 0 10px; }
 .platform-may { flex: 1 1 100%; font-size: 13px; }
 .platform-may .chip { font: 12px var(--mono); padding: 2px 8px; }
+
+/* phone */
+@media (max-width: 600px) { .top #to-help { display: none; } }
+.phone-address { flex-wrap: wrap; } .phone-address code { overflow-wrap: anywhere; }
+.phone-invite { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-top: 14px; }
+.phone-invite > div { flex: 1 1 240px; min-width: 0; }
+.qr { width: 220px; height: 220px; border-radius: 8px; flex: none; }
