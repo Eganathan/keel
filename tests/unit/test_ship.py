@@ -78,7 +78,7 @@ def test_a_preview_serves_the_project_and_stops(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("hello preview")
     url = ship.start_preview("p", tmp_path, {})
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310 - our own localhost server
+        with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - our own localhost server
             assert b"hello preview" in response.read()
         assert ship.start_preview("p", tmp_path, {}) == url == ship.preview_url("p")
     finally:

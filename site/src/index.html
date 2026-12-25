@@ -59,7 +59,7 @@
     <div class="split">
       <div>
         <p>A <strong>harness</strong> is everything around a model that turns it into a dependable worker: what it remembers, which tools it may use, which rules it follows, what it must ask you first, and how its work is recorded.</p>
-        <p>Keel is a small, open harness for project work. It is not an agent and it does not call a model. It is the place the agent <em>reads from</em>, <em>writes to</em> and <em>is held to</em>, and the same place you look at yourself.</p>
+        <p>Keel is a small, open harness for project work. The workspace itself is not an agent and never calls a model: only the crew, the chat and the numbers page do, through your own Claude Code, when you ask. It is the place the agent <em>reads from</em>, <em>writes to</em> and <em>is held to</em>, and the same place you look at yourself.</p>
         <ul class="ticks">
           <li><strong>Memory</strong>: items, docs and notes in plain files you can read and commit.</li>
           <li><strong>Tools</strong>: 45 MCP tools, split into read, write and outbound.</li>
@@ -126,16 +126,16 @@
   <section id="see" aria-labelledby="see-h">
     <div class="section-heading"><h2 id="see-h">See it</h2></div>
     <p class="lead">The web page you get from <code>keel ui</code>. It runs on your machine and shows the same data your agent works with. These screens use made-up data.</p>
-    <figure class="shot wide"><img src="img/home.png" width="1360" height="860" loading="lazy" alt="The Keel home page: a sidebar with pinned quick links, projects and collections, and cards for what is in flight across four projects"><figcaption><strong>Home.</strong> What is in flight across every project, with your pinned quick links and projects in the sidebar.</figcaption></figure>
+    <figure class="shot wide"><img src="img/home.png" width="1360" height="860" loading="lazy" alt="The Keel home page: jobs and todos that need you, each with a button, then what is running and what is in progress"><figcaption><strong>Home.</strong> What needs you, with the button to deal with it. Then which agents are working and what is in progress.</figcaption></figure>
     <div class="shots">
-      <figure class="shot"><img src="img/board.png" width="1360" height="860" loading="lazy" alt="A board of the backlog with columns for open, in progress, testing and done"><figcaption><strong>Board.</strong> Drag a card to the next column, or use its Move select. Rules still apply.</figcaption></figure>
-      <figure class="shot"><img src="img/project.png" width="1360" height="860" loading="lazy" alt="A project page showing what is in flight and its docs"><figcaption><strong>A project.</strong> Everything for one folder, and the sidebar keeps that filter.</figcaption></figure>
-      <figure class="shot"><img src="img/quick-links.png" width="1360" height="860" loading="lazy" alt="The quick links page with the pinned order and forms to add a link or a group"><figcaption><strong>Quick links.</strong> Pin the places your work lives, in the order you want them.</figcaption></figure>
-      <figure class="shot"><img src="img/connectors.png" width="1360" height="860" loading="lazy" alt="The connectors page with a verified Telegram bot and a guided setup for each kind"><figcaption><strong>Connectors.</strong> A guided setup, a check that proves each one works, and a test message.</figcaption></figure>
-      <figure class="shot"><img src="img/modes.png" width="1360" height="860" loading="lazy" alt="The modes page listing built-in ways of working such as plan, review and audit"><figcaption><strong>Modes.</strong> Built-in ways of working for your agents, and your own, which upgrades never touch.</figcaption></figure>
+      <figure class="shot"><img src="img/crew.png" width="1360" height="860" loading="lazy" alt="The Crew page: a box to type a job, one job at work, two that need you and one to check"><figcaption><strong>Crew.</strong> Type a job and agents work it. The page says who is working and which job needs you.</figcaption></figure>
+      <figure class="shot"><img src="img/crew-job.png" width="1360" height="860" loading="lazy" alt="One crew job as a timeline: what was asked, the worker's turn, the QA turn and an Accept button"><figcaption><strong>A job.</strong> One line from what you asked to what you got, with every step to open.</figcaption></figure>
+      <figure class="shot"><img src="img/board.png" width="1360" height="860" loading="lazy" alt="A board of the backlog with coloured columns for open, in progress, testing and done"><figcaption><strong>Board.</strong> Drag a card to the next column, or use its Move select. Rules still apply.</figcaption></figure>
+      <figure class="shot"><img src="img/project.png" width="1360" height="860" loading="lazy" alt="A project page with what needs you, what is in progress and its docs"><figcaption><strong>A project.</strong> One switch at the top of the sidebar shows one project or all of them.</figcaption></figure>
+      <figure class="shot"><img src="img/settings.png" width="1360" height="860" loading="lazy" alt="The settings page: add-ons, phone, Telegram, crew, actions and hooks, each with its state"><figcaption><strong>Settings.</strong> What Keel is connected to and what agents may do, on one page.</figcaption></figure>
       <figure class="shot"><img src="img/home-light.png" width="1360" height="860" loading="lazy" alt="The home page in the light theme"><figcaption><strong>Light or dark.</strong> It follows your system.</figcaption></figure>
     </div>
-    <figure class="shot wide"><img src="img/controls.png" width="1360" height="860" loading="lazy" alt="The controls page with a local server running, its Open and Stop buttons, and saved actions with Run and Switch off"><figcaption><strong>Controls.</strong> Run saved scripts and local servers yourself, stop them, and switch off what your agent should not use.</figcaption></figure>
+    <figure class="shot wide"><img src="img/controls.png" width="1360" height="860" loading="lazy" alt="The actions page with a local server running, its Open and Stop buttons, and saved actions with Start and Switch off"><figcaption><strong>Actions.</strong> Run saved scripts and local servers yourself, stop them, and switch off what your agent should not use.</figcaption></figure>
   </section>
 
   <!-- What is inside -->
@@ -152,6 +152,10 @@
       <article class="panel card"><h3>Work you can hand over</h3><p>Start, note and finish work in a way the next session can resume. Claims keep two agents off the same item. Verification records what passed at which commit, and only a person ever runs an item's own command.</p></article>
       <article class="panel card"><h3>A doctor</h3><p>Checks every file, probes every read tool, warns about work that names an untracked project, a branch that merged while its item stayed open, or a stale agent file. Safe repairs come with an undo.</p></article>
       <article class="panel card"><h3>Reports and messages</h3><p>PDF reports from Markdown using a browser you already have, and messages to Telegram, Cliq or email, with the secret kept as a reference and a preview before every send.</p></article>
+      <article class="panel card"><h3>GitHub, and your own add-ons</h3><p>Read issues and pull requests beside your work, start a job from an issue, and have an agent that only reads review a pull request. GitHub, Discord, Smriti and Sabha are small programs you switch on. <a href="https://github.com/Eganathan/keel/blob/main/docs/addons.md">Write your own</a> in any language.</p></article>
+      <article class="panel card"><h3>On your phone</h3><p>Open the same page through a private network such as Tailscale: scan a code once, then answer, start and follow jobs. Or let Telegram ping you when Claude Code stops, and reply to go on. Allowing everything, secrets and shipping stay at the computer.</p></article>
+      <article class="panel card"><h3>Numbers you can act on</h3><p>What the crew costs by role and by job, how often it fails or asks, and whether it beat plain Claude on a job you already finished. <strong>Look now</strong> asks Claude once for suggestions, each with its evidence, and waits for you.</p></article>
+      <article class="panel card"><h3>One chat over every project</h3><p>Ask about all your projects in one conversation. It reads and never changes: when something should be done it proposes a job, and only your click starts it.</p></article>
     </div>
   </section>
 
@@ -174,7 +178,7 @@
           <li><code>dry_run</code> on writes: find out if a change would pass, without making it.</li>
           <li>Git is the undo. The workspace is plain files you commit, so <code>git diff .keel</code> shows what changed.</li>
           <li>A workspace written by a newer Keel is refused, never written to.</li>
-          <li>Everything is local. Nothing leaves your machine except messages you approve.</li>
+          <li>The workspace stays on your machine. What leaves it is what you choose: messages you approve, add-ons you switch on, and what your own agent sends to its model.</li>
         </ul></article>
     </div>
   </section>
@@ -226,7 +230,7 @@ keel ui</code></pre></div>
   <!-- Status -->
   <section id="status" aria-labelledby="status-h">
     <div class="section-heading"><h2 id="status-h">Where it stands</h2></div>
-    <p class="lead">Keel is an <strong>alpha</strong>. It is tested and I use it on my own projects, but data formats may still change between alphas (the upgrade command exists for exactly that). Good for trying on a real project; not yet for depending on.</p>
+    <p class="lead">Keel is an <strong>alpha</strong>. It is tested and I use it on my own projects, and its data format has been frozen since 0.1.0a3, but commands and pages may still change between alphas. Good for trying on a real project; not yet for depending on.</p>
     <div class="grid two">
       <article class="panel card"><h3>Built</h3>
         <ul class="plain">
@@ -236,13 +240,17 @@ keel ui</code></pre></div>
           <li>Claims, hand-over notes, git links and verification</li>
           <li>Agent-led setup, upgrades, a doctor, reports and messages</li>
           <li>Saved actions and local servers you run and stop without an agent, with switches for actions and skills</li>
+          <li>A crew of agents that plan, build and check a job, and cannot push</li>
+          <li>Replying to Claude Code and the crew from Telegram, and the web page on your phone</li>
+          <li>Issues, pull requests and add-ons for GitHub, Discord, Smriti and Sabha</li>
+          <li>A chat over every project, a numbers page, and hooks for your own scripts</li>
+          <li>Editing a collection's fields from the web page</li>
           <li><code>keel feedback</code> to report a problem on the repository</li>
         </ul></article>
       <article class="panel card"><h3>Not yet</h3>
         <ul class="plain">
-          <li>Inbound messages (replying in Telegram to drive a session)</li>
-          <li>Plugins, and sprints with carry-over</li>
-          <li>Editing a collection's fields from the web page</li>
+          <li>A crew that runs on agents other than Claude Code</li>
+          <li>Windows, and sprints with carry-over</li>
           <li>A session hook for agents other than Claude Code (they are told to call the briefing first)</li>
           <li>A hosted, multi-user version with a full audit trail</li>
         </ul></article>

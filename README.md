@@ -12,11 +12,11 @@ New to Keel? [Start here](https://github.com/Eganathan/keel/blob/main/docs/start
 
 The web page (`keel ui`) runs on your machine and shows the same data your agent works with. These screens use made-up data.
 
-![The Keel home page: pinned quick links, projects and collections in the sidebar, and what is in flight across four projects](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/home.png)
+![The Keel home page: jobs and todos that need you, each with a button, then what is running and in progress](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/home.png)
 
-| Board | Connectors | Modes | Controls |
+| Crew | A job | Board | Actions |
 |---|---|---|---|
-| ![A board of the backlog: open, in progress, testing and done](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/board.png) | ![A verified Telegram bot and a guided setup for each kind of connector](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/connectors.png) | ![Built-in ways of working for your agents: plan, review, audit and more](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/modes.png) | ![Saved actions with a local server running, its Open and Stop buttons, and the switches](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/controls.png) |
+| ![A box to type a job, one job at work, two that need you and one to check](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/crew.png) | ![One job as a timeline, from what was asked to the Accept button](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/crew-job.png) | ![A board of the backlog: open, in progress, testing and done](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/board.png) | ![Saved actions with a local server running, its Open and Stop buttons, and the switches](https://raw.githubusercontent.com/Eganathan/keel/main/site/src/img/controls.png) |
 
 ## Why
 

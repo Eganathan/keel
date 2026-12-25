@@ -9,8 +9,10 @@ real page in a headless browser and writes PNGs to `site/src/img/`. Run it again
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,7 +21,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from keel import actions, permissions, quicklinks, runs, setup_guided  # noqa: E402
+from keel import (  # noqa: E402
+    actions,
+    crew,
+    crew_cli,
+    crew_log,
+    guard,
+    permissions,
+    quicklinks,
+    runs,
+    setup_guided,
+)
 from keel.agents import plan_agent_files, write_plans  # noqa: E402
 from keel.cli import main as keel  # noqa: E402
 from keel.connector_checks import record  # noqa: E402
@@ -206,6 +218,117 @@ ACTIONS = [  # id, what the manifest says, the instructions, the script
 ]
 
 
+# jobs of the crew: project, flow, the job, its state, and what was said: minutes ago, who, text
+JOBS: list[tuple[str, str, str, dict[str, object], list[tuple[float, str, str]]]] = [
+    (
+        "android",
+        "quick",
+        "Show progress while a login is retried",
+        {"status": "done", "step": 1, "total_cost": 0.62},
+        [
+            (64, "you", "Show progress while a login is retried"),
+            (64, "keel", "Worker started on sonnet"),
+            (62, "tool", "Read app/login.js"),
+            (61, "worker", "The retry already waits longer each time; nothing tells the person."),
+            (58, "tool", "Edit app/login.js"),
+            (
+                56,
+                "worker",
+                "The button now shows a spinner and the number of the try. 41 tests pass.",
+            ),
+            (
+                56,
+                "keel",
+                "Worker: The button shows a spinner and the number of the try. 41 tests pass.",
+            ),
+            (56, "keel", "QA started on sonnet"),
+            (53, "qa", "Checked with the network off, slow and back. It recovers and says so."),
+            (52, "keel", "Ready to check: a login that is retried now shows its progress."),
+        ],
+    ),
+    (
+        "web",
+        "full",
+        "Add a comparison table to the pricing page",
+        {
+            "status": "approval",
+            "step": 0,
+            "total_cost": 0.21,
+            "question": "plan.md is ready for your approval: one table, no new dependency.",
+        },
+        [
+            (22, "you", "Add a comparison table to the pricing page"),
+            (22, "keel", "Planner started on opus"),
+            (18, "keel", "plan.md is ready for your approval: one table, no new dependency."),
+        ],
+    ),
+    (
+        "ios",
+        "quick",
+        "Ask for push permission after the first finished task",
+        {
+            "status": "waiting",
+            "step": 0,
+            "total_cost": 0.18,
+            "question": "Should people who said no be asked again? I recommend once, after a week.",
+        },
+        [
+            (15, "you", "Ask for push permission after the first finished task"),
+            (15, "keel", "Worker started on sonnet"),
+            (
+                12,
+                "keel",
+                "Should people who said no be asked again? I recommend once, after a week.",
+            ),
+        ],
+    ),
+    (
+        "server",
+        "quick",
+        "Limit sign-ups to ten a minute for each address",
+        {"status": "running", "step": 0, "total_cost": 0.24, "ran": "sonnet"},
+        [
+            (6, "you", "Limit sign-ups to ten a minute for each address"),
+            (6, "keel", "Worker started on sonnet"),
+            (1, "worker", "The limit works; now the friendly error."),
+            (0.2, "tool", "Edit src/signup/limit.js"),
+        ],
+    ),
+]
+
+
+def add_crew(ws: Workspace, hub: Path) -> None:
+    """Jobs in every state. No agent runs: their records are written as an agent's work would have left them."""
+    for name in PROJECTS:
+        repo = hub / "projects" / name
+        for line in (
+            ["init", "-q", "-b", "main"],
+            ["add", "README.md", "package.json"],
+            ["-c", "user.name=Demo", "-c", "user.email=demo@example.com", "commit", "-qm", "Start"],
+        ):
+            subprocess.run(["git", "-C", str(repo), *line], check=True)
+        guard.install(repo, ws.root, [sys.executable, "-m", "keel"])
+    for project, flow, job, state, said in JOBS:
+        task = crew_cli.add_task(ws, project, job, flow)
+        crew.remember(ws.root, task, pid=os.getpid(), **state)
+        now = datetime.datetime.now().astimezone()
+        rows = [
+            {
+                "at": (now - datetime.timedelta(minutes=ago)).isoformat(timespec="seconds"),
+                "who": who,
+                "text": text,
+            }
+            for ago, who, text in said
+        ]
+        crew_log.path(ws.root, task).write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        if state["status"] == "running":
+            crew.remember(ws.root, task, since=now.timestamp() - 6 * 60)
+        if state["status"] == "done":
+            ws.move_through(crew.TODOS, task, "testing")
+
+
 def build(hub: Path) -> Workspace:
     for name in PROJECTS:
         (hub / "projects" / name).mkdir(parents=True)
@@ -324,6 +447,7 @@ def build(hub: Path) -> Workspace:
             ws.root, action_id, {**fields, "run": f"{action_id}.py"}, instructions, script
         )
         actions.approve(ws.root, action_id, by="demo")
+    add_crew(ws, hub)
     return ws
 
 
@@ -335,9 +459,9 @@ def shoot(url: str) -> None:
         ("home-light", "#/home", "light", None),
         ("project", "#/p/android/home", "dark", None),
         ("board", "#/board/todos", "dark", None),
-        ("quick-links", "#/links", "dark", None),
-        ("connectors", "#/connectors", "dark", None),
-        ("modes", "#/modes", "dark", None),
+        ("crew", "#/crew", "dark", None),
+        ("crew-job", "#/crew/android-show-progress-while-a-login-is-retried", "dark", None),
+        ("settings", "#/settings", "dark", None),
         ("controls", "#/controls", "dark", None),
     ]
     with sync_playwright() as p:
@@ -378,7 +502,8 @@ def main() -> int:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             actions.run(ws.root, "preview")  # so the Controls page shows something running
-            shoot(f"http://127.0.0.1:{server.server_address[1]}/?t={token}")
+            with crew.project_lock(ws.root, "server"):  # its agent is at work
+                shoot(f"http://127.0.0.1:{server.server_address[1]}/?t={token}")
         finally:
             runs.stop(ws.root, "preview")
             server.shutdown()
